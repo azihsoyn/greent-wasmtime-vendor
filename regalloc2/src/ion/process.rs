@@ -13,7 +13,7 @@
 //! Main allocation loop that processes bundles.
 
 use super::{
-    spill_weight_from_constraint, Env, LiveBundleIndex, LiveBundleVec, LiveRangeFlag,
+    Env, LiveBundleIndex, LiveBundleVec, LiveRangeFlag,
     LiveRangeIndex, LiveRangeKey, LiveRangeList, LiveRangeListEntry, PRegIndex, RegTraversalIter,
     Requirement, SpillWeight, UseList, VRegIndex,
 };
@@ -1303,15 +1303,15 @@ impl<'a, F: Function> Env<'a, F> {
                             lowest_cost_evict_conflict_set.extend(bundles);
                         }
 
-                        let loop_depth = self.ctx.cfginfo.spill_weight_loop_depth(
-                            self.ctx.cfginfo.insn_block[first_conflict_point.inst().index()],
-                        );
-                        let move_cost = spill_weight_from_constraint(
-                            OperandConstraint::Reg,
-                            loop_depth as usize,
-                            /* is_def = */ true,
-                        )
-                        .to_int();
+                        let move_cost = self
+                            .ctx
+                            .cfginfo
+                            .spill_weight(
+                                OperandConstraint::Reg,
+                                self.ctx.cfginfo.insn_block[first_conflict_point.inst().index()],
+                                /* is_def = */ true,
+                            )
+                            .to_int();
                         if lowest_cost_split_conflict_cost.is_none()
                             || (conflict_cost + move_cost)
                                 < lowest_cost_split_conflict_cost.unwrap()
@@ -1330,15 +1330,15 @@ impl<'a, F: Function> Env<'a, F> {
                         let point_block = self.ctx.cfginfo.insn_block[point.inst().index()];
                         cold_fixed_conflict |= self.ctx.cfginfo.cold[point_block.index()];
 
-                        let loop_depth = self.ctx.cfginfo.spill_weight_loop_depth(
-                            self.ctx.cfginfo.insn_block[point.inst().index()],
-                        );
-                        let move_cost = spill_weight_from_constraint(
-                            OperandConstraint::Reg,
-                            loop_depth as usize,
-                            /* is_def = */ true,
-                        )
-                        .to_int();
+                        let move_cost = self
+                            .ctx
+                            .cfginfo
+                            .spill_weight(
+                                OperandConstraint::Reg,
+                                self.ctx.cfginfo.insn_block[point.inst().index()],
+                                /* is_def = */ true,
+                            )
+                            .to_int();
 
                         if lowest_cost_split_conflict_cost.is_none()
                             || (max_cost + move_cost) < lowest_cost_split_conflict_cost.unwrap()
