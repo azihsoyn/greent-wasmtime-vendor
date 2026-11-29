@@ -1468,6 +1468,19 @@ impl<M: ABIMachineSpec> Callee<M> {
             return;
         }
 
+        // greent patch (on unless `GREENT_CRANELIFT_STACK_SLACK=0`): a frame of
+        // at most `STACK_SLACK` bytes checks the stack pointer against the
+        // limit without adding its size. Such a frame may then end up to
+        // `STACK_SLACK` bytes below the limit, which is safe because the stack
+        // continues past the limit (Wasmtime leaves `async_stack_size -
+        // max_wasm_stack` bytes, 1.5 MiB by default, for host calls), and
+        // every function it calls checks again and traps.
+        // A handler may grow the stack, so it must see every overflow.
+        if self.stack_limit_handler.is_none() && stack_size <= STACK_SLACK && stack_slack_enabled() {
+            check(insts, stack_limit);
+            return;
+        }
+
         // Note that the 32k stack size here is pretty special. See the
         // documentation in x86/abi.rs for why this is here. The general idea is
         // that we're protecting against overflow in the addition that happens
@@ -1492,6 +1505,20 @@ impl<M: ABIMachineSpec> Callee<M> {
         ));
         check(insts, scratch.to_reg());
     }
+}
+
+/// greent patch: the most bytes a frame may extend past the stack limit.
+const STACK_SLACK: u32 = 4096;
+
+#[cfg(feature = "std")]
+fn stack_slack_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_STACK_SLACK").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn stack_slack_enabled() -> bool {
+    false
 }
 
 /// Generates the instructions necessary for the `gv` to be materialized into a
