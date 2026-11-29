@@ -1843,7 +1843,14 @@ mod parallel {
                             bail_bug!("corrupt object size in gc heap");
                         }
                         // Until now it may be only the chunk's first object.
-                        shared.note_object(obj, size);
+                        // Once for each object: a large array may have many
+                        // marked cards.
+                        let last = (obj + size).div_ceil(1 << CARD_SHIFT) - 1;
+                        if last << CARD_SHIFT >= obj
+                            && shared.object_at(last).load(Ordering::Relaxed) != obj
+                        {
+                            shared.note_object(obj, size);
+                        }
                         obj += size;
                     }
                 }
