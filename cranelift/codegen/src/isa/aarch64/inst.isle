@@ -5566,7 +5566,7 @@
 (rule 6 (emit_icmp cond rn @ (value_type (ty_32_or_64 ty)) (u64_from_iconst (imm12_from_u64 c)))
   (CondResult.Cond (cmp_imm (operand_size ty) rn c) (cond_code cond)))
 
-;; greent patch (off unless `GREENT_CRANELIFT_SADD_OVERFLOW=1`): the signed
+;; greent patch (on unless `GREENT_CRANELIFT_SADD_OVERFLOW=0`): the signed
 ;; overflow check of `s = a + b` written as `((a ^ s) & (b ^ s)) < 0` (how
 ;; wasm, which has no overflow flag, says it) as `adds` and `b.vs`; the `adds`
 ;; also gives `s` when nothing else needs it computed.

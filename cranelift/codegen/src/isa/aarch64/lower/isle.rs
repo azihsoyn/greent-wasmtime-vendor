@@ -1219,10 +1219,10 @@ fn ccmp_enabled() -> bool {
 #[cfg(feature = "std")]
 fn sadd_overflow_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_SADD_OVERFLOW").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_SADD_OVERFLOW").is_none_or(|v| v != "0"))
 }
 
 #[cfg(not(feature = "std"))]
 fn sadd_overflow_enabled() -> bool {
-    false
+    true
 }
