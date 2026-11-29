@@ -559,6 +559,14 @@ impl<'a, Offsets> Field<'a, Offsets> {
         self
     }
 
+    /// greent patch: load this field again after any store or call, even if
+    /// it is declared `readonly` and `can_move`.
+    pub fn reloaded(mut self) -> Self {
+        self.flags.set_readonly(false);
+        self.flags.set_can_move(false);
+        self
+    }
+
     /// Get-or-create this field's alias region.
     pub fn region(&mut self, func: &mut ir::Function) -> ir::AliasRegion {
         self.regions.region(func, self.key)

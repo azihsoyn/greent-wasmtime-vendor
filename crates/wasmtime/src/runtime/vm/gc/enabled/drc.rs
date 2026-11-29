@@ -44,6 +44,7 @@
 //! Examination of Deferred Reference Counting and Cycle Detection* by Quinane:
 //! <https://openresearch-repository.anu.edu.au/bitstream/1885/42030/2/hon-thesis.pdf>
 
+use super::WaitqueueKeys;
 use super::VMArrayRef;
 use super::free_list::{ALIGN_U32, FreeList};
 use super::is_poisoned;
@@ -188,6 +189,9 @@ struct DrcHeap {
 
     /// Running total of bytes currently allocated (live objects) in this heap.
     allocated_bytes: usize,
+
+    /// greent patch: the keys of the waitqueues in this heap.
+    waitqueues: WaitqueueKeys,
 }
 
 struct TracingAllocs {
@@ -225,6 +229,7 @@ impl DrcHeap {
                 to_dealloc: Vec::with_capacity(1),
             }),
             allocated_bytes: 0,
+            waitqueues: WaitqueueKeys::default(),
         })
     }
 
@@ -345,6 +350,7 @@ impl DrcHeap {
                 // Extract type and size from the header we already read (avoiding
                 // re-reading from heap).
                 let ty = drc_header.header.ty();
+                let is_waitqueue = drc_header.header.kind() == Some(VMGcKind::WaitqueueRef);
 
                 // Trace: enqueue child GC refs for dec-ref'ing.
                 if let Some(ty) = ty {
@@ -389,11 +395,15 @@ impl DrcHeap {
                             gc_ref_elems: false,
                         } => {}
                     }
+                } else if is_waitqueue {
+                    // greent patch: a waitqueue, the other object with no type.
+                    let key = this.index::<VMDrcWaitqueue>(gc_ref.as_typed_unchecked())?.key;
+                    this.waitqueues.give_back(key);
                 } else {
                     // Handle `externref` host data. Only `externref`s have host
-                    // data, and `ty` is `None` only for `externref`s, so we skip
-                    // this for `struct` and `array` objects entirely.
-                    debug_assert!(drc_header.header.matches_kind(VMGcKind::ExternRef));
+                    // data, and `ty` is `None` only for `externref`s and
+                    // waitqueues, so we skip this for `struct` and `array`
+                    // objects entirely.
                     let externref = match gc_ref.as_typed::<VMDrcExternRef>(this) {
                         Some(r) => r,
                         None => bail_bug!("expected externref"),
@@ -861,6 +871,20 @@ struct VMDrcExternRef {
     host_data: u32,
 }
 
+/// greent patch: the representation of a waitqueue in the DRC collector.
+#[repr(C)]
+struct VMDrcWaitqueue {
+    header: VMDrcHeader,
+    key: u32,
+}
+
+unsafe impl GcHeapObject for VMDrcWaitqueue {
+    #[inline]
+    fn is(header: &VMGcHeader) -> bool {
+        header.kind() == Some(VMGcKind::WaitqueueRef)
+    }
+}
+
 unsafe impl GcHeapObject for VMDrcExternRef {
     #[inline]
     fn is(header: &VMGcHeader) -> bool {
@@ -912,9 +936,11 @@ unsafe impl GcHeap for DrcHeap {
             vmmemory,
             allocated_bytes,
             trace_infos,
+            waitqueues,
         } = self;
 
         *no_gc_count = 0;
+        waitqueues.give_back_all();
         **vmctx_data = VMDrcHeapDataCell::default();
         *free_list = None;
         *vmmemory = None;
@@ -1029,6 +1055,25 @@ unsafe impl GcHeap for DrcHeap {
         self.index_mut::<VMDrcExternRef>(gc_ref.as_typed_unchecked())?
             .host_data = host_data.into_raw();
         Ok(Ok(gc_ref.into_externref_unchecked()))
+    }
+
+    fn alloc_waitqueue(&mut self, key: u32) -> Result<Result<VMGcRef, u64>> {
+        let header = VMGcHeader::waitqueue();
+        let gc_ref = match self.alloc_raw(header, Layout::new::<VMDrcWaitqueue>())? {
+            Err(n) => return Ok(Err(n)),
+            Ok(gc_ref) => gc_ref,
+        };
+        self.index_mut::<VMDrcWaitqueue>(gc_ref.as_typed_unchecked())?
+            .key = key;
+        self.waitqueues.insert(key);
+        Ok(Ok(gc_ref))
+    }
+
+    fn waitqueue_key(&self, gc_ref: &VMGcRef) -> Result<u32> {
+        let Some(typed) = gc_ref.as_typed::<VMDrcWaitqueue>(self) else {
+            bail_bug!("not a waitqueue");
+        };
+        Ok(self.index(typed)?.key)
     }
 
     fn externref_host_data(&self, externref: &VMExternRef) -> Result<ExternRefHostDataId> {

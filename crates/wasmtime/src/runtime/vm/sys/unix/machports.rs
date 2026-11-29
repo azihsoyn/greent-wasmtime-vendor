@@ -294,6 +294,14 @@ unsafe fn handle_exception(request: &mut ExceptionRequest) -> bool {
         None
     };
 
+    // greent patch: an instruction fetch from code whose GC safepoint sites
+    // are being patched; the thread retries it once the code is executable.
+    if let Some(addr) = faulting_addr
+        && crate::runtime::code_memory::wait_for_code_patch(addr)
+    {
+        return true;
+    }
+
     // Depending on the current architecture various bits and pieces of this
     // will change. This is expected to get filled out for other macos
     // platforms as necessary.
