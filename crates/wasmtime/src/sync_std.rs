@@ -37,17 +37,11 @@ impl<T> Default for OnceLock<T> {
 }
 
 /// Small wrapper around `std::sync::Mutex` which undoes poisoning.
-#[cfg_attr(
-    not(feature = "component-model-async"),
-    expect(dead_code, reason = "only used by component-model-async at this time")
-)]
+#[allow(dead_code, reason = "used by some features only")]
 #[derive(Debug, Default)]
 pub struct Mutex<T>(std::sync::Mutex<T>);
 
-#[cfg_attr(
-    not(feature = "component-model-async"),
-    expect(dead_code, reason = "only used by component-model-async at this time")
-)]
+#[allow(dead_code, reason = "used by some features only")]
 impl<T> Mutex<T> {
     #[inline]
     pub const fn new(val: T) -> Mutex<T> {

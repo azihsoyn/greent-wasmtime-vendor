@@ -623,6 +623,31 @@ unsafe fn handoff_swap(
     }
 }
 
+/// greent patch: trace the GC roots in the wasm frames of `store`'s parked
+/// fiber. While it is suspended its activations, and the store context's
+/// last-exit fields that describe the youngest one, are saved on its stack.
+///
+/// # Safety
+///
+/// The parked fiber must stay suspended while the roots are used.
+#[cfg(feature = "gc")]
+pub(crate) unsafe fn trace_parked_fiber_roots(
+    store: &mut StoreOpaque,
+    gc_roots_list: &mut crate::vm::GcRootsList,
+) {
+    let Some(fiber) = store.fiber_async_state_mut().parked_fiber else {
+        return;
+    };
+    // SAFETY: a parked fiber lives until it is resumed or dropped, and the
+    // caller keeps it suspended.
+    let fiber = unsafe { &mut *fiber.as_ptr() };
+    let Some(state) = fiber.state.as_mut() else {
+        return;
+    };
+    let unwind = store.unwinder();
+    state.get_mut().tls.trace_gc_roots(store.modules(), unwind, gc_roots_list);
+}
+
 /// greent patch: undo `install` for the fiber that just returned to a
 /// resumer, and park it (or release its stack if it finished).
 unsafe fn uninstall(back: Installed, finished: bool) {

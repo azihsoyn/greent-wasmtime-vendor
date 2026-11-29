@@ -1094,12 +1094,17 @@ impl Instance {
     pub(crate) fn thread_template(&self) -> crate::Result<ThreadTemplate> {
         let module = self.env_module();
         let mut tables = Vec::new();
+        let mut passive = Vec::new();
+        // Only a module that writes its tables keeps them per thread.
+        if !module.per_thread_tables {
+            return Ok(ThreadTemplate { tables, passive, modules: None });
+        }
         for (def, (_, table)) in self.tables.iter() {
-            ensure!(
-                table.element_type() == TableElementType::Func,
-                "per-thread tables hold funcrefs only"
-            );
             let ty = module.tables[module.table_index(def)].clone();
+            ensure!(
+                table.element_type() == TableElementType::Func && !ty.shared,
+                "per-thread tables hold funcrefs only, and cannot be shared"
+            );
             let elems = (0..u64::try_from(table.size()).unwrap())
                 .map(|i| {
                     table
@@ -1112,7 +1117,6 @@ impl Instance {
                 .collect();
             tables.push((ty, elems));
         }
-        let mut passive = Vec::new();
         for seg in self.passive_elements.iter() {
             ensure!(!seg.needs_gc_rooting, "per-thread element segments hold funcrefs only");
             passive.push(seg.elements.iter().copied().collect());
