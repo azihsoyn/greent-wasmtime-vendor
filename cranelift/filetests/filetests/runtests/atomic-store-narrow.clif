@@ -1,0 +1,19 @@
+test interpret
+test run
+target x86_64
+target aarch64
+
+; Each store writes its own bytes only, and keeps the value it wrote.
+function %store(i64, i64) -> i64, i64 {
+    ss0 = explicit_slot 8
+
+block0(v0: i64, v1: i64):
+    v2 = stack_addr.i64 ss0
+    atomic_store.i64 v0, v2
+    v3 = ireduce.i16 v1
+    atomic_store.i16 v3, v2
+    v4 = load.i64 v2
+    v5 = uextend.i64 v3
+    return v4, v5
+}
+; run: %store(0x1122334455667788, 0xaaaaaaaaaaaa9999) == [0x1122334455669999, 0x9999]

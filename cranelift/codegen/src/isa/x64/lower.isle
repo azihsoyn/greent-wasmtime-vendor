@@ -3685,6 +3685,16 @@
       (side_effect (side_effect_concat
        (x64_movrm ty (to_amode flags address (zero_offset)) value)
        (x64_mfence_zo))))
+;; greent patch (on unless `GREENT_CRANELIFT_STORE_XCHG=0`): `xchg` stores and is
+;; a full barrier, and takes less time than a store and an `mfence`.
+(rule 2 (lower (atomic_store (little_or_native_endian flags)
+                             value @ (value_type (and (fits_in_64 ty) (ty_int _)))
+                             address))
+      (if-let true (store_xchg))
+      (let ((_ Gpr (x64_xchg ty (to_amode flags address (zero_offset)) value)))
+        (output_none)))
+(decl pure store_xchg () bool)
+(extern constructor store_xchg store_xchg)
 ;; Lower 128-bit `atomic_store` using `cmpxchg16b`.
 (rule 1 (lower (atomic_store (little_or_native_endian flags) value @ (value_type $I128) address))
       (if-let true (has_cmpxchg16b))

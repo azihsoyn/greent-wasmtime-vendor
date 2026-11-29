@@ -307,6 +307,17 @@ fn mul_lea_enabled() -> bool {
     true
 }
 
+#[cfg(feature = "std")]
+fn store_xchg_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_STORE_XCHG").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn store_xchg_enabled() -> bool {
+    true
+}
+
 impl Context for IsleContext<'_, '_, MInst, X64Backend> {
     fn test_band_enabled(&mut self) -> bool {
         test_band_enabled()
@@ -317,6 +328,11 @@ impl Context for IsleContext<'_, '_, MInst, X64Backend> {
 
     fn mask32_enabled(&mut self) -> bool {
         mask32_enabled()
+    }
+
+    /// greent patch: whether an atomic store is an `xchg`.
+    fn store_xchg(&mut self) -> bool {
+        store_xchg_enabled()
     }
 
     /// greent patch: `s`, when `c` is `(1 + (1 << s)) << mul_lea_amount(c)`.
