@@ -427,6 +427,10 @@ pub trait MachInst: Clone + Debug {
     /// architecture.
     fn function_alignment() -> FunctionAlignment;
 
+    /// greent patch: whether a spill also copies the value to the register that
+    /// soon reloads it.
+    const EARLY_RELOAD: bool = false;
+
     /// Is this a low-level, one-way branch, not meant for use in a
     /// VCode body? These instructions are meant to be used only when
     /// directly emitted, i.e. when `MachInst` is used as an assembler
