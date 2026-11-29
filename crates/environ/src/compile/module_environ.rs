@@ -778,6 +778,8 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
 
                 for (index, entry) in elements.into_iter().enumerate() {
                     let wasmparser::Element {
+                        // Checked by the validator, and only matters to it.
+                        shared: _,
                         kind,
                         items,
                         range: _,
@@ -980,11 +982,18 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
 
                 for (index, entry) in data.into_iter().enumerate() {
                     let wasmparser::Data {
+                        shared,
                         kind,
                         data,
                         range: _,
                     } = entry?;
                     let data_index = DataIndex::from_u32(index.try_into().unwrap());
+                    // The validator cannot check that shared functions only
+                    // refer to shared data segments, since the data section
+                    // comes after the code; the translation does.
+                    if shared {
+                        self.result.module.shared_data.insert(data_index);
+                    }
                     match kind {
                         DataKind::Active {
                             memory_index,
@@ -1804,7 +1813,8 @@ impl ModuleTranslation<'_> {
                 WasmHeapTopType::Any
                 | WasmHeapTopType::Extern
                 | WasmHeapTopType::Cont
-                | WasmHeapTopType::Exn => break,
+                | WasmHeapTopType::Exn
+                | WasmHeapTopType::Waitqueue => break,
             }
 
             // Function indices can be optimized here, but fully general

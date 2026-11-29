@@ -446,7 +446,9 @@ impl VMGcRef {
                     HeapTopType::Extern => {
                         Val::from(Unrooted::<ExternRef>::from_raw_u32(store, raw))
                     }
-                    HeapTopType::Any => Val::from(Unrooted::<AnyRef>::from_raw_u32(store, raw)),
+                    HeapTopType::Any | HeapTopType::Waitqueue => {
+                        Val::from(Unrooted::<AnyRef>::from_raw_u32(store, raw))
+                    }
                     HeapTopType::Exn => Val::from(Unrooted::<ExnRef>::from_raw_u32(store, raw)),
                     HeapTopType::Func => {
                         let func_ref_id = match FuncRefTableId::from_raw(raw) {

@@ -27,8 +27,15 @@
     (global.atomic.rmw.cmpxchg acqrel $g64 (i64.const 0x1_0000_0001) (i64.const -1))
     (global.atomic.get acqrel $g64))
 
-  ;; TODO(greent): an eqref global's xchg and cmpxchg once wasmparser accepts
-  ;; shared reference types in the global atomics.
+  (global $gref (shared mut (ref null (shared eq))) (ref.null (shared eq)))
+  (func (export "gref") (result i32 i32 i32 i32)
+    (ref.is_null
+      (global.atomic.rmw.xchg seqcst $gref (ref.i31_shared (i32.const 1))))
+    (i31.get_s (ref.cast (ref (shared i31))
+      (global.atomic.rmw.cmpxchg seqcst $gref (ref.i31_shared (i32.const 1)) (ref.i31_shared (i32.const 2)))))
+    (i31.get_s (ref.cast (ref (shared i31))
+      (global.atomic.rmw.cmpxchg seqcst $gref (ref.i31_shared (i32.const 7)) (ref.i31_shared (i32.const 3)))))
+    (i31.get_s (ref.cast (ref (shared i31)) (global.atomic.get seqcst $gref))))
 )
 
 (assert_return (invoke "g32-rmw")
@@ -36,6 +43,7 @@
   (i32.const 7) (i32.const 2) (i32.const 9) (i32.const 9))
 (assert_return (invoke "g32") (i32.const 8))
 (assert_return (invoke "g64-rmw") (i64.const 0x1_0000_0000) (i64.const 0x1_0000_0001) (i64.const -1))
+(assert_return (invoke "gref") (i32.const 1) (i32.const 1) (i32.const 2) (i32.const 2))
 
 (module
   (table $t shared 2 (ref null (shared eq)))

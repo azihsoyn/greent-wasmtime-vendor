@@ -29,6 +29,16 @@ macro_rules! foreach_builtin_function {
             // Returns an index for wasm's `memory.atomic.wait64` instruction.
             #[cfg(feature = "threads")]
             memory_atomic_wait64(vmctx: vmctx, memory: u32, addr: u64, expected: u64, timeout: u64) -> u64;
+            // Waiter queues (shared-everything-threads). A queue is passed as
+            // its raw i31-tagged reference, a location as a checked address.
+            #[cfg(feature = "threads")]
+            waitqueue_new(vmctx: vmctx) -> u64;
+            #[cfg(feature = "threads")]
+            waitqueue_notify(vmctx: vmctx, queue: u32, count: u32) -> u64;
+            #[cfg(feature = "threads")]
+            waitqueue_wait32(vmctx: vmctx, queue: u32, addr: pointer, expected: u32, timeout: u64) -> u64;
+            #[cfg(feature = "threads")]
+            waitqueue_wait64(vmctx: vmctx, queue: u32, addr: pointer, expected: u64, timeout: u64) -> u64;
             // Invoked when fuel has run out while executing a function.
             out_of_gas(vmctx: vmctx) -> bool;
             // Invoked when we reach a new epoch.
@@ -426,6 +436,10 @@ impl BuiltinFunctionIndex {
             (@get memory_atomic_notify u64) => (TrapSentinel::Negative);
             (@get memory_atomic_wait32 u64) => (TrapSentinel::Negative);
             (@get memory_atomic_wait64 u64) => (TrapSentinel::Negative);
+            (@get waitqueue_new u64) => (TrapSentinel::Negative);
+            (@get waitqueue_notify u64) => (TrapSentinel::Negative);
+            (@get waitqueue_wait32 u64) => (TrapSentinel::Negative);
+            (@get waitqueue_wait64 u64) => (TrapSentinel::Negative);
 
             // GC allocation functions return a u32 which is zero to indicate a
             // trap.

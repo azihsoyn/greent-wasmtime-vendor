@@ -386,6 +386,7 @@ impl<'a> Module<'a> {
                 val_type: ValType::I32,
                 mutable: true,
                 shared: false,
+                thread_local: false,
             },
             CoreDef::InstanceFlags(*instance),
         );
@@ -915,6 +916,7 @@ impl<'a> Module<'a> {
                     val_type: ValType::I64,
                     mutable: true,
                     shared: false,
+                    thread_local: false,
                 },
                 &ConstExpr::i64_const(0),
             );

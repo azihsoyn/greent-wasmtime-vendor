@@ -2757,6 +2757,9 @@ impl<'a, 'func, 'module_env> Call<'a, 'func, 'module_env> {
         // there's no need to perform a typecheck.
         match table.ref_type.heap_type.unshared() {
             WasmHeapType::Shared(_) => unreachable!("unshared() is never Shared"),
+            WasmHeapType::Waitqueue | WasmHeapType::NoWaitqueue => {
+                unreachable!("validation rejects call_indirect through a waitqueue table")
+            }
             // Functions do not have a statically known type in the table, a
             // typecheck is required. Fall through to below to perform the
             // actual typecheck.
@@ -3277,6 +3280,12 @@ impl FuncEnvironment<'_> {
             // Function types.
             WasmHeapTopType::Func => Ok(self.table_get_funcref(builder, table_index, index, false)),
 
+            // An i31-tagged key with no object behind it: no barriers.
+            WasmHeapTopType::Waitqueue => {
+                let (src, flags) = table_data.prepare_table_addr(self, builder, index, table_index);
+                Ok(builder.ins().load(ir::types::I32, flags, src, 0))
+            }
+
             // Continuation types.
             WasmHeapTopType::Cont => {
                 let (elem_addr, flags) =
@@ -3337,8 +3346,8 @@ impl FuncEnvironment<'_> {
                 Ok(())
             }
 
-            // Continuation types.
-            WasmHeapTopType::Cont => {
+            // Continuation types, and waitqueues (i31-tagged keys).
+            WasmHeapTopType::Cont | WasmHeapTopType::Waitqueue => {
                 builder.ins().store(flags, value, addr, 0);
                 Ok(())
             }
@@ -3811,9 +3820,10 @@ impl FuncEnvironment<'_> {
         Ok(match ht.top() {
             WasmHeapTopType::Func => pos.ins().iconst(self.pointer_type(), 0),
             // NB: null GC references don't need to be in stack maps.
-            WasmHeapTopType::Any | WasmHeapTopType::Extern | WasmHeapTopType::Exn => {
-                pos.ins().iconst(types::I32, 0)
-            }
+            WasmHeapTopType::Any
+            | WasmHeapTopType::Extern
+            | WasmHeapTopType::Exn
+            | WasmHeapTopType::Waitqueue => pos.ins().iconst(types::I32, 0),
             WasmHeapTopType::Cont => {
                 let zero = pos.ins().iconst(self.pointer_type(), 0);
                 stack_switching::fatpointer::construct(self, &mut pos, zero, zero)
@@ -5271,7 +5281,8 @@ impl FuncEnvironment<'_> {
                 WasmHeapTopType::Extern
                 | WasmHeapTopType::Any
                 | WasmHeapTopType::Exn
-                | WasmHeapTopType::Cont => ty.heap_type.is_vmgcref_type_and_not_i31(),
+                | WasmHeapTopType::Cont
+                | WasmHeapTopType::Waitqueue => ty.heap_type.is_vmgcref_type_and_not_i31(),
 
                 // `funcref` is stored differently in tables and the GC heap, so
                 // futher inspection is necessary of where the copy is
@@ -5373,6 +5384,9 @@ impl FuncEnvironment<'_> {
                         match ty.heap_type.top() {
                             WasmHeapTopType::Func => {
                                 builder.ins().load(this.pointer_type(), flags, src, 0)
+                            }
+                            WasmHeapTopType::Waitqueue => {
+                                builder.ins().load(ir::types::I32, flags, src, 0)
                             }
                             WasmHeapTopType::Extern
                             | WasmHeapTopType::Any
@@ -5837,6 +5851,112 @@ impl FuncEnvironment<'_> {
         );
         let ret = pos.func.dfg.inst_results(call_inst)[0];
         Ok(builder.ins().ireduce(ir::types::I32, ret))
+    }
+
+    /// `waitqueue.new`: a fresh queue, as its i31-tagged reference.
+    pub fn translate_waitqueue_new(&mut self, builder: &mut FunctionBuilder<'_>) -> ir::Value {
+        let mut pos = builder.cursor();
+        let f = self.builtin_functions.waitqueue_new(&mut pos.func);
+        let vmctx = self.vmctx_val(&mut pos);
+        let call = self.call_builtin(&mut pos, f, &[vmctx]);
+        let ret = pos.func.dfg.inst_results(call)[0];
+        builder.ins().ireduce(ir::types::I32, ret)
+    }
+
+    /// `waitqueue.notify`: wakes up to `count` waiters of `queue`.
+    pub fn translate_waitqueue_notify(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        queue: ir::Value,
+        count: ir::Value,
+    ) -> ir::Value {
+        let mut pos = builder.cursor();
+        let f = self.builtin_functions.waitqueue_notify(&mut pos.func);
+        let vmctx = self.vmctx_val(&mut pos);
+        let call = self.call_builtin(&mut pos, f, &[vmctx, queue, count]);
+        let ret = pos.func.dfg.inst_results(call)[0];
+        builder.ins().ireduce(ir::types::I32, ret)
+    }
+
+    /// Waits on `queue` while the shared location at the native address
+    /// `addr` holds `expected` (an `i32`, an `i64`, or a raw `eqref`).
+    pub fn translate_waitqueue_wait(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        queue: ir::Value,
+        addr: ir::Value,
+        expected: ir::Value,
+        timeout: ir::Value,
+    ) -> ir::Value {
+        let mut pos = builder.cursor();
+        let f = match pos.func.dfg.value_type(expected) {
+            I32 => self.builtin_functions.waitqueue_wait32(&mut pos.func),
+            I64 => self.builtin_functions.waitqueue_wait64(&mut pos.func),
+            x => panic!("waitqueue wait on unsupported type {x:?}"),
+        };
+        let vmctx = self.vmctx_val(&mut pos);
+        let call = self.call_builtin(&mut pos, f, &[vmctx, queue, addr, expected, timeout]);
+        let ret = pos.func.dfg.inst_results(call)[0];
+        builder.ins().ireduce(ir::types::I32, ret)
+    }
+
+    /// Rejects an access from a shared function to an unshared data segment
+    /// (shared-everything-threads). The validator cannot check this, since
+    /// the data section comes after the code.
+    pub fn check_data_segment_access(&self, data_index: u32) -> WasmResult<()> {
+        let FuncKey::DefinedWasmFunction(_, def_index) = self.key else {
+            return Ok(());
+        };
+        let func_index = self.module.func_index(def_index);
+        let sig = self.module.functions[func_index]
+            .signature
+            .unwrap_module_type_index();
+        if self.types[sig].composite_type.shared
+            && !self
+                .module
+                .shared_data
+                .contains(&DataIndex::from_u32(data_index))
+        {
+            return Err(wasmtime_environ::WasmError::InvalidWebAssembly {
+                message: format!(
+                    "shared functions cannot access unshared data segment {data_index}"
+                ),
+                offset: self.func_body_offset,
+            });
+        }
+        Ok(())
+    }
+
+    /// Whether the type at `index` is declared `shared`.
+    pub fn is_shared_type(&self, index: TypeIndex) -> bool {
+        let index = self.module.types[index].unwrap_module_type_index();
+        self.types[index].composite_type.shared
+    }
+
+    /// The native address of a global, for `global.wait`.
+    pub fn global_addr(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        index: GlobalIndex,
+    ) -> ir::Value {
+        let (base, offset) = self.get_global_location(&mut builder.cursor(), index);
+        builder.ins().iadd_imm_s(base, i64::from(offset))
+    }
+
+    /// The bounds-checked native address of a table element, for `table.wait`.
+    pub fn table_elem_addr(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        table_index: TableIndex,
+        index: ir::Value,
+    ) -> ir::Value {
+        let table_data = self.get_or_create_table(builder.func, table_index);
+        let (addr, flags) = table_data.prepare_table_addr(self, builder, index, table_index);
+        // An out-of-bounds index yields an address that faults (the Spectre
+        // guard) instead of trapping; the runtime must not be the one to
+        // touch it, so probe it here, where the fault is a wasm trap.
+        builder.ins().load(ir::types::I32, flags, addr, 0);
+        addr
     }
 
     pub fn translate_atomic_notify(
@@ -6850,7 +6970,9 @@ impl FuncEnvironment<'_> {
                                 Initialized::No,
                             )?;
                         }
-                        WasmHeapTopType::Func | WasmHeapTopType::Cont => {
+                        WasmHeapTopType::Func
+                        | WasmHeapTopType::Cont
+                        | WasmHeapTopType::Waitqueue => {
                             builder.ins().store(
                                 flags,
                                 val,
@@ -7191,6 +7313,7 @@ impl FuncEnvironment<'_> {
                 }
                 ConstOp::ExternConvertAny => {}
                 ConstOp::AnyConvertExtern => {}
+                ConstOp::WaitqueueNew => stack.push(self.translate_waitqueue_new(builder)),
             }
         }
         let ret = stack.pop().unwrap();

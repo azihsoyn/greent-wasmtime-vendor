@@ -491,6 +491,12 @@ pub enum WasmHeapType {
     ConcreteStruct(EngineOrModuleTypeIndex),
     None,
 
+    // Waiter queues (shared-everything-threads). Only `(shared waitqueue)` is
+    // inhabited; a waitqueue is represented as an i31-tagged `VMGcRef` holding
+    // a process-wide key, never as an object in a GC heap.
+    Waitqueue,
+    NoWaitqueue,
+
     /// The shared counterpart of an abstract type (the shared-everything-threads
     /// proposal). Shared and unshared types are separate hierarchies, but a
     /// shared reference is represented exactly as its unshared counterpart, so
@@ -517,6 +523,8 @@ pub enum WasmAbstractHeapType {
     Array,
     Struct,
     None,
+    Waitqueue,
+    NoWaitqueue,
 }
 
 impl WasmAbstractHeapType {
@@ -538,6 +546,8 @@ impl WasmAbstractHeapType {
             Self::Array => WasmHeapType::Array,
             Self::Struct => WasmHeapType::Struct,
             Self::None => WasmHeapType::None,
+            Self::Waitqueue => WasmHeapType::Waitqueue,
+            Self::NoWaitqueue => WasmHeapType::NoWaitqueue,
         }
     }
 
@@ -559,6 +569,8 @@ impl WasmAbstractHeapType {
             WasmHeapType::Array => Self::Array,
             WasmHeapType::Struct => Self::Struct,
             WasmHeapType::None => Self::None,
+            WasmHeapType::Waitqueue => Self::Waitqueue,
+            WasmHeapType::NoWaitqueue => Self::NoWaitqueue,
             _ => return None,
         })
     }
@@ -573,6 +585,7 @@ impl From<WasmHeapTopType> for WasmHeapType {
             WasmHeapTopType::Func => Self::Func,
             WasmHeapTopType::Cont => Self::Cont,
             WasmHeapTopType::Exn => Self::Exn,
+            WasmHeapTopType::Waitqueue => Self::Waitqueue,
         }
     }
 }
@@ -586,6 +599,7 @@ impl From<WasmHeapBottomType> for WasmHeapType {
             WasmHeapBottomType::NoFunc => Self::NoFunc,
             WasmHeapBottomType::NoCont => Self::NoCont,
             WasmHeapBottomType::NoExn => Self::NoExn,
+            WasmHeapBottomType::NoWaitqueue => Self::NoWaitqueue,
         }
     }
 }
@@ -612,6 +626,8 @@ impl fmt::Display for WasmHeapType {
             Self::ConcreteExn(i) => write!(f, "exn {i}"),
             Self::NoExn => write!(f, "noexn"),
             Self::None => write!(f, "none"),
+            Self::Waitqueue => write!(f, "waitqueue"),
+            Self::NoWaitqueue => write!(f, "nowaitqueue"),
             Self::Shared(t) => write!(f, "(shared {})", t.unshared()),
         }
     }
@@ -644,6 +660,8 @@ impl TypeTrace for WasmHeapType {
             | Self::Exn
             | Self::NoExn
             | Self::None
+            | Self::Waitqueue
+            | Self::NoWaitqueue
             | Self::Shared(_) => Ok(()),
         }
     }
@@ -674,6 +692,8 @@ impl TypeTrace for WasmHeapType {
             | Self::Exn
             | Self::NoExn
             | Self::None
+            | Self::Waitqueue
+            | Self::NoWaitqueue
             | Self::Shared(_) => Ok(()),
         }
     }
@@ -699,6 +719,9 @@ impl WasmHeapType {
             // `VMGcRef`s.
             WasmHeapTopType::Any | WasmHeapTopType::Extern | WasmHeapTopType::Exn => true,
 
+            // Waitqueues are i31-tagged `VMGcRef`s.
+            WasmHeapTopType::Waitqueue => true,
+
             // All `t <: (ref null func)` are not.
             WasmHeapTopType::Func => false,
             WasmHeapTopType::Cont => false,
@@ -712,7 +735,9 @@ impl WasmHeapType {
     /// GC heap?
     #[inline]
     pub fn is_vmgcref_type_and_not_i31(&self) -> bool {
-        self.is_vmgcref_type() && self.unshared() != Self::I31
+        self.is_vmgcref_type()
+            && self.unshared() != Self::I31
+            && self.top() != WasmHeapTopType::Waitqueue
     }
 
     /// Is this heap type the top of its type hierarchy?
@@ -749,6 +774,8 @@ impl WasmHeapType {
             | WasmHeapType::Struct
             | WasmHeapType::ConcreteStruct(_)
             | WasmHeapType::None => WasmHeapTopType::Any,
+
+            WasmHeapType::Waitqueue | WasmHeapType::NoWaitqueue => WasmHeapTopType::Waitqueue,
         }
     }
 
@@ -786,6 +813,10 @@ impl WasmHeapType {
             | WasmHeapType::Struct
             | WasmHeapType::ConcreteStruct(_)
             | WasmHeapType::None => WasmHeapBottomType::None,
+
+            WasmHeapType::Waitqueue | WasmHeapType::NoWaitqueue => {
+                WasmHeapBottomType::NoWaitqueue
+            }
         }
     }
 }
@@ -803,6 +834,8 @@ pub enum WasmHeapTopType {
     Exn,
     /// The common supertype of all continuation references.
     Cont,
+    /// The common supertype of all waiter queues (shared-everything-threads).
+    Waitqueue,
 }
 
 /// A bottom heap type.
@@ -818,6 +851,8 @@ pub enum WasmHeapBottomType {
     NoExn,
     /// The common subtype of all continuation references.
     NoCont,
+    /// The common subtype of all waiter queues (shared-everything-threads).
+    NoWaitqueue,
 }
 
 /// WebAssembly function type -- equivalent of `wasmparser`'s FuncType.
@@ -1994,6 +2029,9 @@ pub struct Global {
     /// Whether threads share the global (shared-everything-threads); an
     /// unshared global is per thread where threads run one instance.
     pub shared: bool,
+    /// Whether every thread has its own value (a `thread_local` global of
+    /// shared-everything-threads); never set together with `shared`.
+    pub thread_local: bool,
 }
 
 impl TypeTrace for Global {
@@ -2005,6 +2043,7 @@ impl TypeTrace for Global {
             wasm_ty,
             mutability: _,
             shared: _,
+            thread_local: _,
         } = self;
         wasm_ty.trace(func)
     }
@@ -2017,6 +2056,7 @@ impl TypeTrace for Global {
             wasm_ty,
             mutability: _,
             shared: _,
+            thread_local: _,
         } = self;
         wasm_ty.trace_mut(func)
     }
@@ -2166,6 +2206,7 @@ pub enum ConstOp {
     },
     ExternConvertAny,
     AnyConvertExtern,
+    WaitqueueNew,
 }
 
 impl ConstOp {
@@ -2215,6 +2256,7 @@ impl ConstOp {
             },
             O::ExternConvertAny => Self::ExternConvertAny,
             O::AnyConvertExtern => Self::AnyConvertExtern,
+            O::WaitqueueNew => Self::WaitqueueNew,
             op => {
                 return Err(wasm_unsupported!(
                     "unsupported opcode in const expression at offset {offset:#x}: {op:?}",
@@ -2281,6 +2323,7 @@ impl ConstOp {
             },
             ConstOp::ExternConvertAny => Operator::ExternConvertAny,
             ConstOp::AnyConvertExtern => Operator::AnyConvertExtern,
+            ConstOp::WaitqueueNew => Operator::WaitqueueNew,
         }
     }
 
@@ -2312,6 +2355,9 @@ impl ConstOp {
             | ConstOp::ArrayNew { .. }
             | ConstOp::ArrayNewDefault { .. }
             | ConstOp::ArrayNewFixed { .. } => true,
+
+            // Traps once every key has been handed out.
+            ConstOp::WaitqueueNew => true,
         }
     }
 }
@@ -2664,6 +2710,7 @@ pub trait TypeConvert {
             wasm_ty: self.convert_valtype(ty.content_type)?,
             mutability: ty.mutable,
             shared: ty.shared,
+            thread_local: ty.thread_local,
         })
     }
 
@@ -2816,6 +2863,8 @@ pub trait TypeConvert {
                 wasmparser::AbstractHeapType::NoCont => WasmHeapType::NoCont,
                 wasmparser::AbstractHeapType::Exn => WasmHeapType::Exn,
                 wasmparser::AbstractHeapType::NoExn => WasmHeapType::NoExn,
+                wasmparser::AbstractHeapType::Waitqueue => WasmHeapType::Waitqueue,
+                wasmparser::AbstractHeapType::NoWaitqueue => WasmHeapType::NoWaitqueue,
             },
             wasmparser::HeapType::Abstract { ty, shared: true } => {
                 let unshared = self.convert_heap_type(wasmparser::HeapType::Abstract { ty, shared: false })?;

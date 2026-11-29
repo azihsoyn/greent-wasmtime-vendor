@@ -93,6 +93,8 @@ pub const TRAP_CAST_FAILURE: TrapCode =
     TrapCode::unwrap_user(Trap::CastFailure as u8 + TRAP_OFFSET);
 pub const TRAP_UNCAUGHT_EXCEPTION: TrapCode =
     TrapCode::unwrap_user(Trap::UncaughtException as u8 + TRAP_OFFSET);
+pub const TRAP_ATOMIC_WAIT_NON_SHARED: TrapCode =
+    TrapCode::unwrap_user(Trap::AtomicWaitNonSharedMemory as u8 + TRAP_OFFSET);
 
 /// The CLIF trap code for a Wasmtime trap code.
 ///
@@ -278,7 +280,10 @@ fn wasm_call_signature(
 fn reference_type(wasm_ht: WasmHeapType, pointer_type: ir::Type) -> ir::Type {
     match wasm_ht.top() {
         WasmHeapTopType::Func => pointer_type,
-        WasmHeapTopType::Any | WasmHeapTopType::Extern | WasmHeapTopType::Exn => ir::types::I32,
+        WasmHeapTopType::Any
+        | WasmHeapTopType::Extern
+        | WasmHeapTopType::Exn
+        | WasmHeapTopType::Waitqueue => ir::types::I32,
         WasmHeapTopType::Cont => {
             // VMContObj is 2 * pointer_size (pointer + usize revision)
             ir::Type::int((2 * pointer_type.bits()).try_into().unwrap()).unwrap()

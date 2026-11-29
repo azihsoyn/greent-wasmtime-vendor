@@ -829,6 +829,13 @@ pub enum HeapType {
     /// This is the bottom type for the exception objects type hierarchy.
     NoExn,
 
+    /// The `waitqueue` heap type (shared-everything-threads): a queue that
+    /// threads wait on and notify. Only `(shared waitqueue)` is inhabited.
+    Waitqueue,
+
+    /// The `nowaitqueue` heap type, the bottom of the waitqueue hierarchy.
+    NoWaitqueue,
+
     /// The shared counterpart of an abstract heap type (the
     /// shared-everything-threads proposal). Shared types form hierarchies of
     /// their own, parallel to the unshared ones.
@@ -848,6 +855,8 @@ pub enum HeapTopType {
     Exn,
     /// The common supertype of all continuation references.
     Cont,
+    /// The common supertype of all waiter queues.
+    Waitqueue,
 }
 
 /// A bottom heap type.
@@ -863,6 +872,8 @@ pub enum HeapBottomType {
     NoExn,
     /// The common subtype of all continuation references.
     NoCont,
+    /// The common subtype of all waiter queues.
+    NoWaitqueue,
 }
 
 impl From<HeapTopType> for HeapType {
@@ -873,6 +884,7 @@ impl From<HeapTopType> for HeapType {
             HeapTopType::Func => Self::Func,
             HeapTopType::Exn => Self::Exn,
             HeapTopType::Cont => Self::Cont,
+            HeapTopType::Waitqueue => Self::Waitqueue,
         }
     }
 }
@@ -885,6 +897,7 @@ impl From<HeapBottomType> for HeapType {
             HeapBottomType::NoFunc => Self::NoFunc,
             HeapBottomType::NoExn => Self::NoExn,
             HeapBottomType::NoCont => Self::NoCont,
+            HeapBottomType::NoWaitqueue => Self::NoWaitqueue,
         }
     }
 }
@@ -911,6 +924,8 @@ impl Display for HeapType {
             HeapType::NoCont => write!(f, "nocont"),
             HeapType::Exn => write!(f, "exn"),
             HeapType::NoExn => write!(f, "noexn"),
+            HeapType::Waitqueue => write!(f, "waitqueue"),
+            HeapType::NoWaitqueue => write!(f, "nowaitqueue"),
         }
     }
 }
@@ -1118,6 +1133,8 @@ impl HeapType {
             HeapType::Cont | HeapType::ConcreteCont(_) | HeapType::NoCont => HeapTopType::Cont,
 
             HeapType::Exn | HeapType::NoExn => HeapTopType::Exn,
+
+            HeapType::Waitqueue | HeapType::NoWaitqueue => HeapTopType::Waitqueue,
         }
     }
 
@@ -1125,9 +1142,13 @@ impl HeapType {
     #[inline]
     pub fn is_top(&self) -> bool {
         match self {
-            HeapType::Any | HeapType::Extern | HeapType::Func | HeapType::Cont | HeapType::Exn => {
-                true
-            }
+            HeapType::Any
+            | HeapType::Extern
+            | HeapType::Func
+            | HeapType::Cont
+            | HeapType::Exn
+            | HeapType::Waitqueue => true,
+            HeapType::Shared(_) => self.unshared().is_top(),
             _ => false,
         }
     }
@@ -1156,6 +1177,8 @@ impl HeapType {
             HeapType::Cont | HeapType::ConcreteCont(_) | HeapType::NoCont => HeapBottomType::NoCont,
 
             HeapType::Exn | HeapType::NoExn => HeapBottomType::NoExn,
+
+            HeapType::Waitqueue | HeapType::NoWaitqueue => HeapBottomType::NoWaitqueue,
         }
     }
 
@@ -1167,7 +1190,9 @@ impl HeapType {
             | HeapType::NoExtern
             | HeapType::NoFunc
             | HeapType::NoCont
-            | HeapType::NoExn => true,
+            | HeapType::NoExn
+            | HeapType::NoWaitqueue => true,
+            HeapType::Shared(_) => self.unshared().is_bottom(),
             _ => false,
         }
     }
@@ -1275,6 +1300,12 @@ impl HeapType {
 
             (HeapType::Exn, HeapType::Exn) => true,
             (HeapType::Exn, _) => false,
+
+            (HeapType::NoWaitqueue, HeapType::NoWaitqueue | HeapType::Waitqueue) => true,
+            (HeapType::NoWaitqueue, _) => false,
+
+            (HeapType::Waitqueue, HeapType::Waitqueue) => true,
+            (HeapType::Waitqueue, _) => false,
         }
     }
 
@@ -1318,6 +1349,8 @@ impl HeapType {
             | HeapType::Exn
             | HeapType::NoExn
             | HeapType::None
+            | HeapType::Waitqueue
+            | HeapType::NoWaitqueue
             | HeapType::Shared(_) => true,
             HeapType::ConcreteFunc(ty) => ty.comes_from_same_engine(engine),
             HeapType::ConcreteArray(ty) => ty.comes_from_same_engine(engine),
@@ -1354,6 +1387,8 @@ impl HeapType {
             }
             HeapType::Exn => WasmHeapType::Exn,
             HeapType::NoExn => WasmHeapType::NoExn,
+            HeapType::Waitqueue => WasmHeapType::Waitqueue,
+            HeapType::NoWaitqueue => WasmHeapType::NoWaitqueue,
             HeapType::Shared(t) => WasmHeapType::Shared(*t),
         }
     }
@@ -1404,6 +1439,8 @@ impl HeapType {
                 HeapType::Exn
             }
             WasmHeapType::NoExn => HeapType::NoExn,
+            WasmHeapType::Waitqueue => HeapType::Waitqueue,
+            WasmHeapType::NoWaitqueue => HeapType::NoWaitqueue,
         }
     }
 
@@ -1438,6 +1475,8 @@ impl HeapType {
                 A::Array => HeapType::Array,
                 A::Struct => HeapType::Struct,
                 A::None => HeapType::None,
+                A::Waitqueue => HeapType::Waitqueue,
+                A::NoWaitqueue => HeapType::NoWaitqueue,
             },
             t => t.clone(),
         }
@@ -1464,7 +1503,9 @@ impl HeapType {
             | HeapType::NoCont
             | HeapType::Exn
             | HeapType::NoExn
-            | HeapType::None => None,
+            | HeapType::None
+            | HeapType::Waitqueue
+            | HeapType::NoWaitqueue => None,
         }
     }
 
@@ -1472,6 +1513,8 @@ impl HeapType {
     pub(crate) fn is_vmgcref_type(&self) -> bool {
         match self.top() {
             HeapTopType::Any | HeapTopType::Extern | HeapTopType::Exn => true,
+            // An i31-tagged key, never an object.
+            HeapTopType::Waitqueue => true,
             HeapTopType::Func | HeapTopType::Cont => false,
         }
     }
@@ -1483,7 +1526,12 @@ impl HeapType {
         self.is_vmgcref_type()
             && !matches!(
                 self.unshared(),
-                HeapType::I31 | HeapType::NoExtern | HeapType::NoFunc | HeapType::None
+                HeapType::I31
+                    | HeapType::NoExtern
+                    | HeapType::NoFunc
+                    | HeapType::None
+                    | HeapType::Waitqueue
+                    | HeapType::NoWaitqueue
             )
     }
 
@@ -1496,7 +1544,7 @@ impl HeapType {
             ConcreteStruct(ty) => Some(ty.registered_type),
             ConcreteCont(ty) => Some(ty.registered_type),
             Extern | NoExtern | Func | NoFunc | Any | Eq | I31 | Array | Struct | Cont | NoCont
-            | Exn | NoExn | None => Option::None,
+            | Exn | NoExn | None | Waitqueue | NoWaitqueue => Option::None,
         }
     }
 }
@@ -3086,6 +3134,7 @@ pub struct GlobalType {
     content: ValType,
     mutability: Mutability,
     shared: bool,
+    thread_local: bool,
 }
 
 impl GlobalType {
@@ -3096,6 +3145,7 @@ impl GlobalType {
             content,
             mutability,
             shared: false,
+            thread_local: false,
         }
     }
 
@@ -3109,6 +3159,18 @@ impl GlobalType {
     /// Returns whether threads share this global.
     pub fn is_shared(&self) -> bool {
         self.shared
+    }
+
+    /// The same type, with a value per thread or not (a `thread_local` global
+    /// of the shared-everything-threads proposal).
+    pub fn with_thread_local(mut self, thread_local: bool) -> GlobalType {
+        self.thread_local = thread_local;
+        self
+    }
+
+    /// Returns whether every thread has its own value of this global.
+    pub fn is_thread_local(&self) -> bool {
+        self.thread_local
     }
 
     /// Returns the value type of this global descriptor.
@@ -3130,7 +3192,9 @@ impl GlobalType {
         } else {
             Mutability::Const
         };
-        GlobalType::new(ty, mutability).with_shared(global.shared)
+        GlobalType::new(ty, mutability)
+            .with_shared(global.shared)
+            .with_thread_local(global.thread_local)
     }
     /// Construct a new global import with this type’s default value.
     ///

@@ -366,7 +366,10 @@ impl Val {
                     HeapType::Exn => ExnRef::_from_raw(store, raw.get_exnref()).into(),
                     HeapType::NoExn => Ref::Exn(None),
 
-                    HeapType::None => Ref::Any(None),
+                    HeapType::None | HeapType::NoWaitqueue => Ref::Any(None),
+
+                    // The host sees a waitqueue as the i31 key it is.
+                    HeapType::Waitqueue => AnyRef::_from_raw(store, raw.get_anyref()).into(),
                 };
                 if !ref_ty.is_nullable() && ref_.is_null() {
                     bail_bug!("a value of non-nullable type {ref_ty} is null");
@@ -403,7 +406,7 @@ impl Val {
                 store,
                 raw.get_externref(),
             )),
-            HeapTopType::Any => {
+            HeapTopType::Any | HeapTopType::Waitqueue => {
                 Ref::from(Unrooted::<AnyRef>::from_raw_u32(store, raw.get_anyref()))
             }
             HeapTopType::Exn => {
@@ -1483,7 +1486,7 @@ impl Ref {
     #[inline]
     pub fn null(heap_type: &HeapType) -> Self {
         match heap_type.top() {
-            HeapTopType::Any => Ref::Any(None),
+            HeapTopType::Any | HeapTopType::Waitqueue => Ref::Any(None),
             HeapTopType::Extern => Ref::Extern(None),
             HeapTopType::Func => Ref::Func(None),
             HeapTopType::Exn => Ref::Exn(None),
@@ -1700,6 +1703,19 @@ impl Ref {
         assert!(ty.comes_from_same_engine(store.engine()));
         if self.is_null() && !ty.is_nullable() {
             return Ok(false);
+        }
+        // The host sees a waitqueue as the i31 key it is, and only shared
+        // waitqueues have values.
+        if ty.heap_type().top() == HeapTopType::Waitqueue {
+            return Ok(match self {
+                Ref::Any(None) => true,
+                Ref::Any(Some(a)) => {
+                    matches!(ty.heap_type().unshared(), HeapType::Waitqueue)
+                        && ty.heap_type().is_shared()
+                        && a.try_gc_ref(store)?.is_i31()
+                }
+                _ => false,
+            });
         }
         // A null is the same in the shared and unshared hierarchies. A
         // non-null value is shared only if its (concrete) type is.

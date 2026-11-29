@@ -94,6 +94,7 @@ fn build_raw_intrinsics() -> Vec<u8> {
             val_type: ValType::I32,
             mutable: true,
             shared: false,
+            thread_local: false,
         },
         &ConstExpr::i32_const(0),
     );
@@ -103,6 +104,7 @@ fn build_raw_intrinsics() -> Vec<u8> {
             val_type: ValType::I32,
             mutable: true,
             shared: false,
+            thread_local: false,
         },
         &ConstExpr::i32_const(0),
     );

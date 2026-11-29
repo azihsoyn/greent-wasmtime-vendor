@@ -275,7 +275,10 @@ impl From<DynamicContTable> for Table {
 pub(crate) fn wasm_to_table_type(ty: WasmRefType) -> TableElementType {
     match ty.heap_type.top() {
         WasmHeapTopType::Func => TableElementType::Func,
-        WasmHeapTopType::Any | WasmHeapTopType::Extern => TableElementType::GcRef,
+        // Waitqueues are i31-tagged references.
+        WasmHeapTopType::Any | WasmHeapTopType::Extern | WasmHeapTopType::Waitqueue => {
+            TableElementType::GcRef
+        }
         WasmHeapTopType::Cont => TableElementType::Cont,
         WasmHeapTopType::Exn => TableElementType::GcRef,
     }
