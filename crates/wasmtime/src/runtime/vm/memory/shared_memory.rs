@@ -32,12 +32,26 @@ struct SharedMemoryInner {
     bare_info: crate::sync::OnceLock<ModuleRuntimeInfo>,
 }
 
+/// greent patch: the most address space a 64-bit shared memory created
+/// by [`SharedMemory::new`] reserves (1 TiB). Only the accessible part takes
+/// memory; macOS and Linux leave 64 TiB or more to a process.
+const MAX_SHARED_MEMORY64_RESERVATION: u64 = 1 << 40;
+
 impl SharedMemory {
     /// Construct a new [`SharedMemory`].
     pub fn new(engine: &Engine, ty: &wasmtime_environ::Memory) -> Result<Self> {
-        let tunables = engine.tunables();
+        // greent patch: a shared memory cannot move, so it can grow only
+        // within its reservation. Reserve a 64-bit one up to its maximum, at
+        // most `MAX_SHARED_MEMORY64_RESERVATION`, instead of the 4 GiB a
+        // 32-bit memory needs.
+        let mut tunables = engine.tunables().clone();
+        if ty.idx_type == wasmtime_environ::IndexType::I64 {
+            let max = ty.maximum_byte_size().unwrap_or(u64::MAX);
+            let want = max.min(MAX_SHARED_MEMORY64_RESERVATION);
+            tunables.memory_reservation = tunables.memory_reservation.max(want);
+        }
         let memory_tunables = wasmtime_environ::MemoryTunables::new(
-            tunables,
+            &tunables,
             wasmtime_environ::MemoryKind::LinearMemory,
         );
         // Note that without a limiter being passed to `limit_new` this
