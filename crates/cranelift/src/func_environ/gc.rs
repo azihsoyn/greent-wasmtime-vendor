@@ -190,7 +190,7 @@ fn unbarriered_load_gc_ref(
 ) -> WasmResult<ir::Value> {
     debug_assert!(ty.is_vmgcref_type());
     let gc_ref = builder.ins().load(ir::types::I32, flags, ptr_to_gc_ref, 0);
-    if ty != WasmHeapType::I31 {
+    if ty.unshared() != WasmHeapType::I31 {
         builder.declare_value_needs_stack_map(gc_ref);
     }
     Ok(gc_ref)
@@ -388,7 +388,7 @@ pub fn intern_func_ref(
         .builtin_functions
         .intern_func_ref_for_gc_heap(builder.func);
 
-    let func_ref = if ref_type.heap_type == WasmHeapType::NoFunc {
+    let func_ref = if ref_type.heap_type.unshared() == WasmHeapType::NoFunc {
         let null = builder.ins().iconst(func_env.pointer_type(), 0);
         if !ref_type.nullable {
             // Because `nofunc` is uninhabited, and this reference is
@@ -417,7 +417,7 @@ fn intern_cont_ref(
 ) -> ir::Value {
     assert_eq!(ref_type.heap_type.top(), WasmHeapTopType::Cont);
 
-    if ref_type.heap_type == WasmHeapType::NoCont {
+    if ref_type.heap_type.unshared() == WasmHeapType::NoCont {
         let zero = builder.ins().iconst(ir::types::I32, 0);
 
         if !ref_type.nullable {
@@ -594,6 +594,189 @@ pub fn translate_struct_new_default(
         .map(|f| default_value(&mut builder.cursor(), func_env, &f.element_type))
         .collect::<StructFieldsVec>();
     gc_compiler(func_env)?.alloc_struct(func_env, builder, struct_type_index, &fields)
+}
+
+/// greent patch: the shared-everything-threads atomic accesses to a struct
+/// field or array element.
+pub enum AtomicFieldOp {
+    Get(Option<Extension>),
+    Set(ir::Value),
+    Rmw(ir::AtomicRmwOp, ir::Value),
+    Cmpxchg(ir::Value, ir::Value),
+}
+
+/// greent patch: `struct.atomic.*`.
+pub fn translate_struct_atomic(
+    func_env: &mut FuncEnvironment<'_>,
+    builder: &mut FunctionBuilder<'_>,
+    struct_type_index: TypeIndex,
+    field_index: u32,
+    struct_ref: ir::Value,
+    op: AtomicFieldOp,
+) -> WasmResult<Option<ir::Value>> {
+    func_env.trapz(builder, struct_ref, crate::TRAP_NULL_REFERENCE);
+    emit_gc_kind_assert(func_env, builder, struct_ref, VMGcKind::StructRef);
+
+    let interned_type_index = func_env.module.types[struct_type_index].unwrap_module_type_index();
+    let struct_layout = func_env.struct_or_exn_layout(interned_type_index);
+    let struct_size = struct_layout.size;
+    let field_offset = struct_layout.fields[usize::try_from(field_index).unwrap()].offset;
+    let field_ty = func_env.types.unwrap_struct(interned_type_index)?.fields
+        [usize::try_from(field_index).unwrap()]
+    .element_type;
+    let field_size = wasmtime_environ::byte_size_of_wasm_ty_in_gc_heap(&field_ty);
+
+    let field_addr = func_env.prepare_gc_ref_access(
+        builder,
+        struct_ref,
+        BoundsCheck::StaticObjectField {
+            offset: field_offset,
+            access_size: u8::try_from(field_size).unwrap(),
+            object_size: struct_size,
+        },
+    );
+    atomic_field_op(
+        func_env,
+        builder,
+        field_ty,
+        field_addr,
+        GcAccess::StructField {
+            ty: interned_type_index,
+            field: field_index,
+        },
+        op,
+    )
+}
+
+/// greent patch: `array.atomic.*`.
+pub fn translate_array_atomic(
+    func_env: &mut FuncEnvironment<'_>,
+    builder: &mut FunctionBuilder<'_>,
+    array_type_index: TypeIndex,
+    array_ref: ir::Value,
+    index: ir::Value,
+    op: AtomicFieldOp,
+) -> WasmResult<Option<ir::Value>> {
+    emit_gc_kind_assert(func_env, builder, array_ref, VMGcKind::ArrayRef);
+    let array_type_index = func_env.module.types[array_type_index].unwrap_module_type_index();
+    let elem_addr = array_elem_addr(func_env, builder, array_type_index, array_ref, index)?;
+    let elem_ty = func_env.types.unwrap_array(array_type_index)?.0.element_type;
+    atomic_field_op(
+        func_env,
+        builder,
+        elem_ty,
+        elem_addr,
+        GcAccess::ArrayElements {
+            ty: array_type_index,
+        },
+        op,
+    )
+}
+
+/// Integer fields use machine atomics; GC objects align every field to its
+/// size. Reference fields keep their read and write barriers, so they use
+/// plain accesses between fences.
+fn atomic_field_op(
+    func_env: &mut FuncEnvironment<'_>,
+    builder: &mut FunctionBuilder<'_>,
+    ty: WasmStorageType,
+    addr: ir::Value,
+    access: GcAccess,
+    op: AtomicFieldOp,
+) -> WasmResult<Option<ir::Value>> {
+    let access_ty = match ty {
+        WasmStorageType::I8 => Some(ir::types::I8),
+        WasmStorageType::I16 => Some(ir::types::I16),
+        WasmStorageType::Val(WasmValType::I32) => Some(ir::types::I32),
+        WasmStorageType::Val(WasmValType::I64) => Some(ir::types::I64),
+        _ => None,
+    };
+    if let Some(access_ty) = access_ty {
+        let flags = func_env.gc_memflags(&mut builder.func, access);
+        let packed = access_ty.bits() < 32;
+        let narrow = |builder: &mut FunctionBuilder<'_>, v: ir::Value| {
+            if packed {
+                builder.ins().ireduce(access_ty, v)
+            } else {
+                v
+            }
+        };
+        let widen = |builder: &mut FunctionBuilder<'_>, v: ir::Value| {
+            if packed {
+                builder.ins().uextend(ir::types::I32, v)
+            } else {
+                v
+            }
+        };
+        return Ok(match op {
+            AtomicFieldOp::Get(extension) => {
+                let v = builder.ins().atomic_load(access_ty, flags, addr);
+                Some(match extension {
+                    Some(Extension::Sign) => builder.ins().sextend(ir::types::I32, v),
+                    Some(Extension::Zero) => builder.ins().uextend(ir::types::I32, v),
+                    None => v,
+                })
+            }
+            AtomicFieldOp::Set(v) => {
+                let v = narrow(builder, v);
+                builder.ins().atomic_store(flags, v, addr);
+                None
+            }
+            AtomicFieldOp::Rmw(op, v) => {
+                let v = narrow(builder, v);
+                let old = builder.ins().atomic_rmw(access_ty, flags, op, addr, v);
+                Some(widen(builder, old))
+            }
+            AtomicFieldOp::Cmpxchg(expected, replacement) => {
+                let expected = narrow(builder, expected);
+                let replacement = narrow(builder, replacement);
+                let old = builder.ins().atomic_cas(flags, addr, expected, replacement);
+                Some(widen(builder, old))
+            }
+        });
+    }
+
+    builder.ins().fence();
+    let result = match op {
+        AtomicFieldOp::Get(_) => Some(read_field_at_addr(
+            func_env, builder, ty, addr, access, None,
+        )?),
+        AtomicFieldOp::Set(v) => {
+            write_field_at_addr(func_env, builder, ty, addr, access, v, Initialized::Yes)?;
+            None
+        }
+        // Validation allows only `xchg` on a reference.
+        AtomicFieldOp::Rmw(_, v) => {
+            let old = read_field_at_addr(func_env, builder, ty, addr, access, None)?;
+            write_field_at_addr(func_env, builder, ty, addr, access, v, Initialized::Yes)?;
+            Some(old)
+        }
+        // An `eqref` field: compared by identity, which is the raw reference.
+        AtomicFieldOp::Cmpxchg(expected, replacement) => {
+            let old = read_field_at_addr(func_env, builder, ty, addr, access, None)?;
+            let equal = builder.ins().icmp(IntCC::Equal, old, expected);
+            let set_block = builder.create_block();
+            let done_block = builder.create_block();
+            builder.ins().brif(equal, set_block, &[], done_block, &[]);
+            builder.seal_block(set_block);
+            builder.switch_to_block(set_block);
+            write_field_at_addr(
+                func_env,
+                builder,
+                ty,
+                addr,
+                access,
+                replacement,
+                Initialized::Yes,
+            )?;
+            builder.ins().jump(done_block, &[]);
+            builder.seal_block(done_block);
+            builder.switch_to_block(done_block);
+            Some(old)
+        }
+    };
+    builder.ins().fence();
+    Ok(result)
 }
 
 pub fn translate_struct_get(
@@ -1245,7 +1428,7 @@ pub fn translate_ref_test(
 
     // `i31ref`s are a little interesting because they don't point to GC
     // objects; we test the bit pattern of the reference itself.
-    if test_ty.heap_type == WasmHeapType::I31 {
+    if test_ty.heap_type.unshared() == WasmHeapType::I31 {
         let i31_mask = builder.ins().iconst(
             ir::types::I32,
             i64::from(wasmtime_environ::I31_DISCRIMINANT),
@@ -1349,7 +1532,8 @@ pub fn translate_ref_test(
             .icmp(ir::condcodes::IntCC::Equal, and, expected_kind);
         builder.ins().uextend(ir::types::I32, kind_matches)
     };
-    let result = match test_ty.heap_type {
+    let result = match test_ty.heap_type.unshared() {
+        WasmHeapType::Shared(_) => unreachable!("unshared() is never Shared"),
         WasmHeapType::Any
         | WasmHeapType::None
         | WasmHeapType::Extern
@@ -1382,7 +1566,7 @@ pub fn translate_ref_test(
             // `any.convert_extern`, and such an object's header holds the
             // reserved type index rather than a real one, so check the object's
             // kind before reading it.
-            if val_ty.heap_type == WasmHeapType::Any {
+            if val_ty.heap_type.unshared() == WasmHeapType::Any {
                 let expected_kind = match test_ty.heap_type {
                     WasmHeapType::ConcreteArray(_) => VMGcKind::ArrayRef,
                     WasmHeapType::ConcreteStruct(_) => VMGcKind::StructRef,
@@ -1542,7 +1726,6 @@ fn initialize_struct_fields(
     let field_offsets: SmallVec<[_; 8]> = struct_layout.fields.iter().map(|f| f.offset).collect();
     assert_eq!(field_offsets.len(), field_values.len());
 
-    assert!(!func_env.types[struct_ty].composite_type.shared);
     // Struct and exception payloads use different alias region keys.
     let (fields, is_exn) = match &func_env.types[struct_ty].composite_type.inner {
         WasmCompositeInnerType::Struct(s) => (&s.fields, false),
@@ -1810,7 +1993,8 @@ impl FuncEnvironment<'_> {
         assert_eq!(builder.func.dfg.value_type(gc_ref), ir::types::I32);
         assert!(ty.is_vmgcref_type_and_not_i31());
 
-        let might_be_i31 = match ty.heap_type {
+        let might_be_i31 = match ty.heap_type.unshared() {
+            WasmHeapType::Shared(_) => unreachable!("unshared() is never Shared"),
             // If we are definitely dealing with an i31, we shouldn't be
             // emitting dynamic checks for it, and the caller shouldn't call
             // this function. Should have been caught by the assertion at the
