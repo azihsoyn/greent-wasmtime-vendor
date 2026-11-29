@@ -83,6 +83,9 @@ pub struct ModuleTextBuilder<'a> {
     constants: Vec<(u32, &'a [u8])>,
 
     ctrl_plane: ControlPlane,
+
+    /// Where the last function or padding ends in the text section.
+    end: u64,
 }
 
 impl<'a> ModuleTextBuilder<'a> {
@@ -126,6 +129,7 @@ impl<'a> ModuleTextBuilder<'a> {
             num_funcs,
             constants: Vec::new(),
             ctrl_plane: ControlPlane::default(),
+            end: 0,
         }
     }
 
@@ -146,11 +150,19 @@ impl<'a> ModuleTextBuilder<'a> {
         resolve_reloc_target: impl Fn(wasmtime_environ::FuncKey) -> usize,
     ) -> (Option<SymbolId>, Range<u64>) {
         let body = compiled_func.buffer.data();
-        let alignment = compiled_func.alignment;
         let body_len = body.len() as u64;
+        let mut alignment = compiled_func.alignment;
+        if matches!(
+            self.compiler.triple().architecture,
+            target_lexicon::Architecture::Aarch64(_)
+        ) && page_fit()
+        {
+            alignment = page_fit_alignment(self.end, body_len, alignment);
+        }
         let off = self
             .text
             .append(true, &body, alignment, &mut self.ctrl_plane);
+        self.end = off + body_len;
 
         let symbol_id = if self.compiler.tunables().debug_symbols {
             Some(self.obj.add_symbol(Symbol {
@@ -262,8 +274,10 @@ impl<'a> ModuleTextBuilder<'a> {
         if padding == 0 {
             return;
         }
-        self.text
+        let off = self
+            .text
             .append(false, &vec![0; padding], 1, &mut self.ctrl_plane);
+        self.end = off + padding as u64;
     }
 
     /// Indicates that the text section has been written completely and this
@@ -689,5 +703,55 @@ impl<'a> UnwindInfoBuilder<'a> {
                 self.write_eh_pointer_data(val, eh_pe.format(), size)
             }
         }
+    }
+}
+
+/// greent patch (on unless `GREENT_CRANELIFT_PAGE_FIT=0`): on arm64, a function
+/// of up to 1 KiB does not cross a multiple of 2 KiB. Neoverse-V3 predicts the
+/// branches of a hot function that does less well.
+fn page_fit() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_PAGE_FIT").is_none_or(|v| v != "0"))
+}
+
+/// The alignment for a function of `len` bytes that comes after `end`:
+/// `alignment`, or `PAGE` if the function is small and would cross a multiple of
+/// it.
+///
+/// This is a guess where the text section puts veneers in front of the
+/// function. The function can then cross a multiple of `PAGE`, or be aligned to
+/// one without need. Both are correct code.
+fn page_fit_alignment(end: u64, len: u64, alignment: u32) -> u32 {
+    const PAGE: u32 = 2048;
+    const MAX_LEN: u64 = 1024;
+    if len == 0 || len > MAX_LEN || alignment >= PAGE {
+        return alignment;
+    }
+    let start = end.next_multiple_of(alignment.into());
+    if start / u64::from(PAGE) == (start + len - 1) / u64::from(PAGE) {
+        alignment
+    } else {
+        PAGE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::page_fit_alignment;
+
+    #[test]
+    fn small_functions_do_not_cross_2k() {
+        // Ends right at the multiple, or starts there.
+        assert_eq!(page_fit_alignment(1024, 1024, 16), 16);
+        assert_eq!(page_fit_alignment(2048, 1024, 16), 16);
+        // The alignment moves the start to the multiple.
+        assert_eq!(page_fit_alignment(2047, 100, 16), 16);
+        // Crosses it.
+        assert_eq!(page_fit_alignment(1025, 1024, 16), 2048);
+        assert_eq!(page_fit_alignment(6140, 8, 4), 2048);
+        // Too large, empty, or already aligned enough.
+        assert_eq!(page_fit_alignment(1040, 1025, 16), 16);
+        assert_eq!(page_fit_alignment(2047, 0, 1), 1);
+        assert_eq!(page_fit_alignment(100, 1024, 4096), 4096);
     }
 }
