@@ -2,9 +2,10 @@
 
 use crate::entity::SecondaryMap;
 use crate::flowgraph::{BlockPredecessor, ControlFlowGraph};
-use crate::ir::{Block, Function, Layout, ProgramPoint};
+use crate::ir::{Block, Function, Layout, Opcode, ProgramPoint};
 use crate::packed_option::PackedOption;
 use crate::timing;
+use crate::FxHashSet;
 use alloc::vec::Vec;
 use core::cmp;
 use core::cmp::Ordering;
@@ -45,6 +46,44 @@ pub(crate) trait DomTreeGraph {
     fn predecessors(&self, block: Block) -> impl Iterator<Item = Block>;
 }
 
+/// greent patch: the `br_table`s with at least this many entries have their
+/// targets laid out in the table's order.
+const MIN_ORDERED_TABLE: usize = 64;
+
+#[cfg(feature = "std")]
+fn table_order_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_TABLE_ORDER").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn table_order_enabled() -> bool {
+    true
+}
+
+impl ForwardGraph<'_> {
+    /// greent patch: the successors of `block` if it ends in a large
+    /// `br_table`, each target once, where the table has it first, and then
+    /// the default.
+    fn table_targets(&self, block: Block) -> Option<Vec<Block>> {
+        let inst = self.func.layout.last_inst(block)?;
+        if self.func.dfg.insts[inst].opcode() != Opcode::BrTable {
+            return None;
+        }
+        // The first successor is the default.
+        let mut entries = self.func.block_successors(block);
+        let default = entries.next()?;
+        let entries: Vec<Block> = entries.collect();
+        if entries.len() < MIN_ORDERED_TABLE || !table_order_enabled() {
+            return None;
+        }
+        let mut seen = FxHashSet::default();
+        let mut targets: Vec<Block> = entries.into_iter().filter(|b| seen.insert(*b)).collect();
+        targets.push(default);
+        Some(targets)
+    }
+}
+
 /// The forward control-flow graph, used to compute the standard
 /// `DominatorTree`.
 struct ForwardGraph<'a> {
@@ -69,7 +108,19 @@ impl DomTreeGraph for ForwardGraph<'_> {
         // linear instruction space. This heuristic doesn't have any effect on
         // the computation of dominators, and is purely for other consumers of
         // the postorder we cache here.
-        self.func.block_successors(block).rev()
+        //
+        // greent patch: the last one pushed is the last in the reverse
+        // postorder, so this lays the targets of a `br_table` out from last to
+        // first. CPUs fetch ahead in address order, so a large table keeps its
+        // own order instead.
+        let table = self.table_targets(block);
+        let others = table
+            .is_none()
+            .then(|| self.func.block_successors(block).rev());
+        table
+            .into_iter()
+            .flatten()
+            .chain(others.into_iter().flatten())
     }
 
     fn predecessors(&self, block: Block) -> impl Iterator<Item = Block> {
@@ -677,7 +728,8 @@ mod tests {
     use super::*;
     use crate::cursor::{Cursor, FuncCursor};
     use crate::ir::types::*;
-    use crate::ir::{InstBuilder, TrapCode};
+    use crate::ir::{InstBuilder, JumpTableData, TrapCode};
+    use alloc::vec;
 
     #[test]
     fn empty() {
@@ -687,6 +739,44 @@ mod tests {
         let dtree = DominatorTree::with_function(&func, &cfg);
         assert_eq!(0, dtree.nodes.keys().count());
         assert_eq!(dtree.cfg_postorder(), &[]);
+    }
+
+    /// greent patch: the targets of a large `br_table` keep the table's order.
+    #[test]
+    fn large_br_table_order() {
+        // Target 1 is in the table again at the end.
+        for (targets, ordered) in [(MIN_ORDERED_TABLE - 2, false), (MIN_ORDERED_TABLE - 1, true)] {
+            let mut func = Function::new();
+            let entry = func.dfg.make_block();
+            let index = func.dfg.append_block_param(entry, I32);
+            let blocks: Vec<Block> = (0..targets).map(|_| func.dfg.make_block()).collect();
+            let default = func.dfg.make_block();
+            let call = |func: &mut Function, b: Block| func.dfg.block_call(b, &[]);
+            let default_call = call(&mut func, default);
+            let mut table: Vec<_> = blocks.iter().map(|b| call(&mut func, *b)).collect();
+            table.push(call(&mut func, blocks[1]));
+            let table = func.create_jump_table(JumpTableData::new(default_call, &table));
+
+            let mut cur = FuncCursor::new(&mut func);
+            cur.insert_block(entry);
+            cur.ins().br_table(index, table);
+            for block in blocks.iter().chain([&default]) {
+                cur.insert_block(*block);
+                cur.ins().return_(&[]);
+            }
+
+            let cfg = ControlFlowGraph::with_function(&func);
+            let dt = DominatorTree::with_function(&func, &cfg);
+            let rpo: Vec<Block> = dt.cfg_rpo().copied().collect();
+            let mut expected = vec![entry];
+            if ordered {
+                expected.extend(&blocks);
+            } else {
+                expected.extend(blocks.iter().rev());
+            }
+            expected.push(default);
+            assert_eq!(rpo, expected);
+        }
     }
 
     #[test]
