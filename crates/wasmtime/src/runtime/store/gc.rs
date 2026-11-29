@@ -820,6 +820,8 @@ impl StoreOpaque {
             } = self;
             store_data
                 .components
+                .as_deref_mut()
+                .expect("concurrent state needs the component model")
                 .task_state_mut()
                 .concurrent_state_mut()
                 .trace_fiber_roots(modules, unwind, gc_roots_list);
