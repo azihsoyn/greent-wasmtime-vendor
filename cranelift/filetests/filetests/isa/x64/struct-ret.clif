@@ -1,0 +1,111 @@
+test compile precise-output
+target x86_64
+
+function %f0(i64 sret) {
+block0(v0: i64):
+    v1 = iconst.i64 42
+    store v1, v0
+    return
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   mov qword ptr [rdi], 0x2a
+;   mov rax, rdi
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movq $0x2a, (%rdi) ; trap: heap_oob
+;   movq %rdi, %rax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %f1(i64, i64) -> i64 {
+    fn0 = %f2(i64 sret)
+
+block0(v0: i64, v1: i64):
+    call fn0(v1)
+    return v1
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+;   sub rsp, 0x10
+;   mov qword ptr [rsp], r12
+; block0:
+;   mov r12, rsi
+;   load_ext_name %f2+0, rdx
+;   mov rdi, r12
+;   call    *rdx
+;   mov rax, r12
+;   mov r12, qword ptr [rsp]
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+;   subq $0x10, %rsp
+;   movq %r12, (%rsp)
+; block1: ; offset 0xc
+;   movq %rsi, %r12
+;   movabsq $0, %rdx ; reloc_external Abs8 %f2 0
+;   movq %r12, %rdi
+;   callq *%rdx
+;   movq %r12, %rax
+;   movq (%rsp), %r12
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %f3(i64 sret) {
+    fn0 = %f4(i64 sret)
+
+block0(v0: i64):
+    call fn0(v0)
+    return
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+;   sub rsp, 0x10
+;   mov qword ptr [rsp], r12
+; block0:
+;   mov r12, rdi
+;   load_ext_name %f4+0, rdx
+;   call    *rdx
+;   mov rax, r12
+;   mov r12, qword ptr [rsp]
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+;   subq $0x10, %rsp
+;   movq %r12, (%rsp)
+; block1: ; offset 0xc
+;   movq %rdi, %r12
+;   movabsq $0, %rdx ; reloc_external Abs8 %f4 0
+;   callq *%rdx
+;   movq %r12, %rax
+;   movq (%rsp), %r12
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+

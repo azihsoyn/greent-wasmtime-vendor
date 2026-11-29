@@ -1,0 +1,22 @@
+#[link(wasm_import_module = "wasi:clocks/monotonic-clock@0.3.2")]
+unsafe extern "C" {
+    #[link_name = "[async-lower]wait-for"]
+    fn wait_for(dur: u64) -> u32;
+}
+
+fn main() {
+    wit_bindgen::block_on(async {
+        // Execute it once to ensure we get type information pulled in.
+        wasip3::clocks::monotonic_clock::wait_for(0).await;
+
+        // Execute the raw function without Rust bindings to stress invoking it
+        // many times.
+        for _ in 0..1000 {
+            unsafe {
+                wait_for(1 << 60);
+            }
+        }
+
+        panic!("should have trapped before now");
+    })
+}

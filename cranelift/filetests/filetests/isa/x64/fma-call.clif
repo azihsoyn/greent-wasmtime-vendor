@@ -1,0 +1,221 @@
+test compile precise-output
+target x86_64 sse41
+
+function %fma_f32(f32, f32, f32) -> f32 {
+block0(v0: f32, v1: f32, v2: f32):
+    v3 = fma v0, v1, v2
+    return v3
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   load_ext_name %FmaF32+0, rsi
+;   call    *rsi
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movabsq $0, %rsi ; reloc_external Abs8 %FmaF32 0
+;   callq *%rsi
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %fma_f64(f64, f64, f64) -> f64 {
+block0(v0: f64, v1: f64, v2: f64):
+    v3 = fma v0, v1, v2
+    return v3
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   load_ext_name %FmaF64+0, rsi
+;   call    *rsi
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movabsq $0, %rsi ; reloc_external Abs8 %FmaF64 0
+;   callq *%rsi
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %fma_f32x4(f32x4, f32x4, f32x4) -> f32x4 {
+block0(v0: f32x4, v1: f32x4, v2: f32x4):
+    v3 = fma v0, v1, v2
+    return v3
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+;   sub rsp, 0x60
+; block0:
+;   movdqu xmmword ptr [rsp+<offset:1>], xmm0
+;   movdqu xmmword ptr [rsp+<offset:1>+0x10], xmm1
+;   movdqu xmmword ptr [rsp+<offset:1>+0x20], xmm2
+;   load_ext_name %FmaF32+0, rsi
+;   call    *rsi
+;   movdqu xmm1, xmmword ptr [rsp+<offset:1>]
+;   movdqu xmmword ptr [rsp+<offset:1>+0x50], xmm0
+;   pshufd xmm0, xmm1, 0x1
+;   movdqu xmm1, xmmword ptr [rsp+<offset:1>+0x10]
+;   pshufd xmm1, xmm1, 0x1
+;   movdqu xmm2, xmmword ptr [rsp+<offset:1>+0x20]
+;   pshufd xmm2, xmm2, 0x1
+;   load_ext_name %FmaF32+0, rax
+;   call    *rax
+;   movdqu xmm1, xmmword ptr [rsp+<offset:1>]
+;   movdqu xmmword ptr [rsp+<offset:1>+0x30], xmm0
+;   pshufd xmm0, xmm1, 0x2
+;   movdqu xmm1, xmmword ptr [rsp+<offset:1>+0x10]
+;   pshufd xmm1, xmm1, 0x2
+;   movdqu xmm2, xmmword ptr [rsp+<offset:1>+0x20]
+;   pshufd xmm2, xmm2, 0x2
+;   load_ext_name %FmaF32+0, rax
+;   call    *rax
+;   movdqu xmm1, xmmword ptr [rsp+<offset:1>]
+;   movdqu xmmword ptr [rsp+<offset:1>+0x40], xmm0
+;   pshufd xmm0, xmm1, 0x3
+;   movdqu xmm1, xmmword ptr [rsp+<offset:1>+0x10]
+;   pshufd xmm1, xmm1, 0x3
+;   movdqu xmm2, xmmword ptr [rsp+<offset:1>+0x20]
+;   pshufd xmm2, xmm2, 0x3
+;   load_ext_name %FmaF32+0, rax
+;   call    *rax
+;   movdqa xmm2, xmm0
+;   movdqu xmm1, xmmword ptr [rsp+<offset:1>+0x30]
+;   movdqu xmm0, xmmword ptr [rsp+<offset:1>+0x50]
+;   insertps xmm0, xmm1, 0x10
+;   movdqu xmm1, xmmword ptr [rsp+<offset:1>+0x40]
+;   insertps xmm0, xmm1, 0x20
+;   movdqa xmm4, xmm2
+;   insertps xmm0, xmm4, 0x30
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+;   subq $0x60, %rsp
+; block1: ; offset 0x8
+;   movdqu %xmm0, (%rsp)
+;   movdqu %xmm1, 0x10(%rsp)
+;   movdqu %xmm2, 0x20(%rsp)
+;   movabsq $0, %rsi ; reloc_external Abs8 %FmaF32 0
+;   callq *%rsi
+;   movdqu (%rsp), %xmm1
+;   movdqu %xmm0, 0x50(%rsp)
+;   pshufd $1, %xmm1, %xmm0
+;   movdqu 0x10(%rsp), %xmm1
+;   pshufd $1, %xmm1, %xmm1
+;   movdqu 0x20(%rsp), %xmm2
+;   pshufd $1, %xmm2, %xmm2
+;   movabsq $0, %rax ; reloc_external Abs8 %FmaF32 0
+;   callq *%rax
+;   movdqu (%rsp), %xmm1
+;   movdqu %xmm0, 0x30(%rsp)
+;   pshufd $2, %xmm1, %xmm0
+;   movdqu 0x10(%rsp), %xmm1
+;   pshufd $2, %xmm1, %xmm1
+;   movdqu 0x20(%rsp), %xmm2
+;   pshufd $2, %xmm2, %xmm2
+;   movabsq $0, %rax ; reloc_external Abs8 %FmaF32 0
+;   callq *%rax
+;   movdqu (%rsp), %xmm1
+;   movdqu %xmm0, 0x40(%rsp)
+;   pshufd $3, %xmm1, %xmm0
+;   movdqu 0x10(%rsp), %xmm1
+;   pshufd $3, %xmm1, %xmm1
+;   movdqu 0x20(%rsp), %xmm2
+;   pshufd $3, %xmm2, %xmm2
+;   movabsq $0, %rax ; reloc_external Abs8 %FmaF32 0
+;   callq *%rax
+;   movdqa %xmm0, %xmm2
+;   movdqu 0x30(%rsp), %xmm1
+;   movdqu 0x50(%rsp), %xmm0
+;   insertps $0x10, %xmm1, %xmm0
+;   movdqu 0x40(%rsp), %xmm1
+;   insertps $0x20, %xmm1, %xmm0
+;   movdqa %xmm2, %xmm4
+;   insertps $0x30, %xmm4, %xmm0
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %fma_f64x2(f64x2, f64x2, f64x2) -> f64x2 {
+block0(v0: f64x2, v1: f64x2, v2: f64x2):
+    v3 = fma v0, v1, v2
+    return v3
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+;   sub rsp, 0x40
+; block0:
+;   movdqu xmmword ptr [rsp+<offset:1>], xmm0
+;   movdqu xmmword ptr [rsp+<offset:1>+0x10], xmm1
+;   movdqu xmmword ptr [rsp+<offset:1>+0x20], xmm2
+;   load_ext_name %FmaF64+0, rsi
+;   call    *rsi
+;   movdqu xmmword ptr [rsp+<offset:1>+0x30], xmm0
+;   movdqu xmm0, xmmword ptr [rsp+<offset:1>]
+;   pshufd xmm0, xmm0, 0xee
+;   movdqu xmm1, xmmword ptr [rsp+<offset:1>+0x10]
+;   pshufd xmm1, xmm1, 0xee
+;   movdqu xmm2, xmmword ptr [rsp+<offset:1>+0x20]
+;   pshufd xmm2, xmm2, 0xee
+;   load_ext_name %FmaF64+0, rax
+;   call    *rax
+;   movdqa xmm1, xmm0
+;   movdqu xmm0, xmmword ptr [rsp+<offset:1>+0x30]
+;   movlhps xmm0, xmm1
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+;   subq $0x40, %rsp
+; block1: ; offset 0x8
+;   movdqu %xmm0, (%rsp)
+;   movdqu %xmm1, 0x10(%rsp)
+;   movdqu %xmm2, 0x20(%rsp)
+;   movabsq $0, %rsi ; reloc_external Abs8 %FmaF64 0
+;   callq *%rsi
+;   movdqu %xmm0, 0x30(%rsp)
+;   movdqu (%rsp), %xmm0
+;   pshufd $0xee, %xmm0, %xmm0
+;   movdqu 0x10(%rsp), %xmm1
+;   pshufd $0xee, %xmm1, %xmm1
+;   movdqu 0x20(%rsp), %xmm2
+;   pshufd $0xee, %xmm2, %xmm2
+;   movabsq $0, %rax ; reloc_external Abs8 %FmaF64 0
+;   callq *%rax
+;   movdqa %xmm0, %xmm1
+;   movdqu 0x30(%rsp), %xmm0
+;   movlhps %xmm1, %xmm0
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+

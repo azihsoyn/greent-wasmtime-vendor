@@ -1,0 +1,38 @@
+use anyhow::Context;
+use wasip3::http::types::{Method, Scheme};
+
+fn main() {
+    wit_bindgen::block_on(async {
+        let addr = wasip3::cli::environment::get_environment()
+            .into_iter()
+            .find_map(|(k, v)| k.eq("HTTP_SERVER").then_some(v))
+            .unwrap();
+        let res = test_programs::p3::http::request(
+            Method::Get,
+            Scheme::Http,
+            &addr,
+            "/get?some=arg&goes=here",
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .context("/get")
+        .unwrap();
+
+        println!("{addr} /get: {res:?}");
+        assert_eq!(res.status, 200);
+        let method = res.header("x-wasmtime-test-method").unwrap();
+        assert_eq!(std::str::from_utf8(method).unwrap(), "GET");
+        let uri = res.header("x-wasmtime-test-uri").unwrap();
+        assert_eq!(
+            std::str::from_utf8(uri).unwrap(),
+            format!("/get?some=arg&goes=here")
+        );
+        assert_eq!(res.body, b"");
+        Ok::<(), ()>(())
+    })
+    .unwrap()
+}

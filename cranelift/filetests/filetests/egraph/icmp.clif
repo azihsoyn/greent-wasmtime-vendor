@@ -1,0 +1,2858 @@
+test optimize precise-output
+set opt_level=speed
+target x86_64
+
+;; Masking the result of a comparison with 1 always results in the comparison
+;; itself (comparisons in wasm may sometimes be hidden behind extensions):
+function %mask_icmp_result(i64, i64) -> i8 {
+block0(v1: i64, v2: i64):
+    v3 = icmp ult v1, v2
+    v4 = iconst.i8 1
+    v5 = band v3, v4
+    return v5
+}
+
+; function %mask_icmp_result(i64, i64) -> i8 fast {
+; block0(v1: i64, v2: i64):
+;     v3 = icmp ult v1, v2
+;     return v3
+; }
+
+function %mask_icmp_extend_result(i64, i64) -> i64 {
+block0(v1: i64, v2: i64):
+    v3 = icmp ult v1, v2
+    v4 = uextend.i64 v3
+    v5 = iconst.i64 1
+    v6 = band v4, v5
+    return v6
+}
+
+; function %mask_icmp_extend_result(i64, i64) -> i64 fast {
+; block0(v1: i64, v2: i64):
+;     v3 = icmp ult v1, v2
+;     v4 = uextend.i64 v3
+;     return v4
+; }
+
+function %icmp_simplify_does_not_build_iconst_i128() -> i8 {
+block0:
+    v0 = iconst.i64 0x6350_5050_5050_3750
+    v1 = iconcat v0, v0
+    v2 = bmask.i8 v1
+    v3 = iconst.i8 0
+    v4 = icmp ugt v2, v3
+    return v4
+}
+
+; function %icmp_simplify_does_not_build_iconst_i128() -> i8 fast {
+; block0:
+;     v0 = iconst.i64 0x6350_5050_5050_3750
+;     v1 = iconcat v0, v0  ; v0 = 0x6350_5050_5050_3750, v0 = 0x6350_5050_5050_3750
+;     v2 = bmask.i8 v1
+;     v3 = iconst.i8 0
+;     v5 = icmp ne v2, v3  ; v3 = 0
+;     return v5
+; }
+
+function %sge_one(i64) -> i8 {
+block0(v0: i64):
+    v1 = iconst.i64 1
+    v2 = icmp sge v0, v1
+    return v2
+}
+
+; function %sge_one(i64) -> i8 fast {
+; block0(v0: i64):
+;     v3 = iconst.i64 0
+;     v4 = icmp sgt v0, v3  ; v3 = 0
+;     return v4
+; }
+
+function %slt_one(i16) -> i8 {
+block0(v0: i16):
+    v1 = iconst.i16 1
+    v2 = icmp slt v0, v1
+    return v2
+}
+
+; function %slt_one(i16) -> i8 fast {
+; block0(v0: i16):
+;     v3 = iconst.i16 0
+;     v4 = icmp sle v0, v3  ; v3 = 0
+;     return v4
+; }
+
+function %uge_one(i32) -> i8 {
+block0(v0: i32):
+    v1 = iconst.i32 1
+    v2 = icmp uge v0, v1
+    return v2
+}
+
+; function %uge_one(i32) -> i8 fast {
+; block0(v0: i32):
+;     v3 = iconst.i32 0
+;     v4 = icmp ne v0, v3  ; v3 = 0
+;     return v4
+; }
+
+function %ult_one(i8) -> i8 {
+block0(v0: i8):
+    v1 = iconst.i8 1
+    v2 = icmp ult v0, v1
+    return v2
+}
+
+; function %ult_one(i8) -> i8 fast {
+; block0(v0: i8):
+;     v3 = iconst.i8 0
+;     v4 = icmp eq v0, v3  ; v3 = 0
+;     return v4
+; }
+
+function %byte_icmp_ucmp(i8) -> i8 {
+block0(v0: i8):
+    v1 = iconst.i8 0
+    v2 = icmp sge v0, v1
+    v3 = icmp eq v2, v1
+    return v3
+}
+
+; function %byte_icmp_ucmp(i8) -> i8 fast {
+; block0(v0: i8):
+;     v1 = iconst.i8 0
+;     v4 = icmp slt v0, v1  ; v1 = 0
+;     return v4
+; }
+
+function %eq_one_of_icmp(i8) -> i8 fast {
+block0(v0: i8):
+    v1 = iconst.i8 5
+    v2 = icmp eq v0, v1
+    v3 = iconst.i8 1
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %eq_one_of_icmp(i8) -> i8 fast {
+; block0(v0: i8):
+;     v1 = iconst.i8 5
+;     v2 = icmp eq v0, v1  ; v1 = 5
+;     return v2
+; }
+
+function %ne_one_of_icmp(i8) -> i8 fast {
+block0(v0: i8):
+    v1 = iconst.i8 5
+    v2 = icmp eq v0, v1
+    v3 = iconst.i8 1
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %ne_one_of_icmp(i8) -> i8 fast {
+; block0(v0: i8):
+;     v1 = iconst.i8 5
+;     v5 = icmp ne v0, v1  ; v1 = 5
+;     return v5
+; }
+
+function %negate_lt(i8, i8) -> i8 fast {
+block0(v0: i8, v1: i8):
+    v2 = icmp ult v0, v1
+    v3 = iconst.i8 1
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %negate_lt(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp uge v0, v1
+;     return v5
+; }
+
+;; `x == (x ^ y)` to `y == 0`.
+function %simplify_icmp_eq_x_bxor_x_y(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = bxor v0, v1
+    v3 = icmp eq v0, v2
+    return v3
+}
+
+; function %simplify_icmp_eq_x_bxor_x_y(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v4 = iconst.i32 0
+;     v5 = icmp eq v1, v4  ; v4 = 0
+;     return v5
+; }
+
+
+;; `x != (x ^ y)` to `y != 0`.
+function %simplify_icmp_ne_x_bxor_x_y(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = bxor v0, v1
+    v3 = icmp ne v0, v2
+    return v3
+}
+
+; function %simplify_icmp_ne_x_bxor_x_y(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v4 = iconst.i32 0
+;     v5 = icmp ne v1, v4  ; v4 = 0
+;     return v5
+; }
+
+;; `~x == x` to false.
+function %simplify_icmp_eq_bnot_x_x(i32) -> i8 fast {
+block0(v0: i32):
+    v1 = bnot v0
+    v2 = icmp eq v1, v0
+    return v2
+}
+
+; function %simplify_icmp_eq_bnot_x_x(i32) -> i8 fast {
+; block0(v0: i32):
+;     v3 = iconst.i8 0
+;     return v3  ; v3 = 0
+; }
+
+;; `~x != x` to true.
+function %simplify_icmp_ne_bnot_x_x(i32) -> i8 fast {
+block0(v0: i32):
+    v1 = bnot v0
+    v2 = icmp ne v1, v0
+    return v2
+}
+
+; function %simplify_icmp_ne_bnot_x_x(i32) -> i8 fast {
+; block0(v0: i32):
+;     v3 = iconst.i8 1
+;     return v3  ; v3 = 1
+; }
+
+function %issue_10929_no_crash_on_icmp_vectors() -> i32x4 {
+  const0 = 0x40ad3fb47cb16076c8cb1fdd8189d40f
+
+block0():
+  v1 = vconst.i32x4 const0
+  v4 = bnot v1
+  v2 = bxor v1, v4
+  v3 = icmp.i32x4 ne v1, v2
+  return v3
+}
+
+; function %issue_10929_no_crash_on_icmp_vectors() -> i32x4 fast {
+;     const0 = 0x40ad3fb47cb16076c8cb1fdd8189d40f
+;     const1 = 0xffffffffffffffffffffffffffffffff
+;
+; block0:
+;     v1 = vconst.i32x4 const0
+;     v7 = vconst.i32x4 const1
+;     v3 = icmp ne v1, v7  ; v1 = const0, v7 = const1
+;     return v3
+; }
+
+;; (x - y) u> x == y u> x
+function %ugt_isub_x_y_x(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = isub v0, v1
+    v3 = icmp ugt v2, v0
+    return v3
+}
+
+; function %ugt_isub_x_y_x(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v4 = icmp ugt v1, v0
+;     return v4
+; }
+
+;; (x - y) u<= x == y u<= x
+function %ule_isub_x_y_x(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = isub v0, v1
+    v3 = icmp ule v2, v0
+    return v3
+}
+
+; function %ule_isub_x_y_x(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v4 = icmp ule v1, v0
+;     return v4
+; }
+
+;; x >=_u (x - y) --> x >=_u y
+function %uge_x_isub_x_y(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = isub v0, v1
+    v3 = icmp uge v0, v2
+    return v3
+}
+
+; function %uge_x_isub_x_y(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v4 = icmp uge v0, v1
+;     return v4
+; }
+
+;; x <_u (x - y) --> x <_u y
+function %ult_x_isub_x_y(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = isub v0, v1
+    v3 = icmp ult v0, v2
+    return v3
+}
+
+; function %ult_x_isub_x_y(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v4 = icmp ult v0, v1
+;     return v4
+; }
+
+;; x >=_u (x >>_u y) --> true
+function %uge_x_ushr_x_y(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = ushr v0, v1
+    v3 = icmp uge v0, v2
+    return v3
+}
+
+; function %uge_x_ushr_x_y(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v4 = iconst.i8 1
+;     return v4  ; v4 = 1
+; }
+
+;; (x >>_u y) <=_u x --> true
+function %ule_ushr_x_y_x(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = ushr v0, v1
+    v3 = icmp ule v2, v0
+    return v3
+}
+
+; function %ule_ushr_x_y_x(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v4 = iconst.i8 1
+;     return v4  ; v4 = 1
+; }
+
+;; (x >>_u y) >_u x --> false
+function %ugt_ushr_x_y_x(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = ushr v0, v1
+    v3 = icmp ugt v2, v0
+    return v3
+}
+
+; function %ugt_ushr_x_y_x(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v4 = iconst.i8 0
+;     return v4  ; v4 = 0
+; }
+
+;; x <_u (x >>_u y) --> false
+function %ult_x_ushr_x_y(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = ushr v0, v1
+    v3 = icmp ult v0, v2
+    return v3
+}
+
+; function %ult_x_ushr_x_y(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v4 = iconst.i8 0
+;     return v4  ; v4 = 0
+; }
+
+function %ugt_ushr_x_y_x_i32x2(i32x2, i32) -> i32x2 fast {
+block0(v0: i32x2, v1: i32):
+    v2 = ushr v0, v1
+    v3 = icmp ugt v2, v0
+    return v3
+}
+
+; function %ugt_ushr_x_y_x_i32x2(i32x2, i32) -> i32x2 fast {
+;     const0 = 0x0000000000000000
+;
+; block0(v0: i32x2, v1: i32):
+;     v4 = vconst.i32x2 const0
+;     return v4  ; v4 = const0
+; }
+
+;; (ne cty (select ty (slt cty x y) x y) x) -> (sgt cty x y)
+function %simplify_select_slt_ne_i32(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = icmp slt v0, v1
+    v3 = select v2, v0, v1
+    v4 = icmp ne v3, v0
+    return v4
+}
+
+; function %simplify_select_slt_ne_i32(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v7 = icmp sgt v0, v1
+;     return v7
+; }
+
+;; (ne cty (select ty (ult cty x y) x y) x) -> (ugt cty x y)
+function %simplify_select_ult_ne_i64(i64, i64) -> i8 fast {
+block0(v0: i64, v1: i64):
+    v2 = icmp ult v0, v1
+    v3 = select v2, v0, v1
+    v4 = icmp ne v3, v0
+    return v4
+}
+
+; function %simplify_select_ult_ne_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v7 = icmp ugt v0, v1
+;     return v7
+; }
+
+;; (bxor ty (slt cty x y) (sgt cty x y)) -> (ne cty x y)
+function %test_bxor_slt_sgt(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = icmp slt v0, v1
+    v3 = icmp sgt v0, v1
+    v4 = bxor v2, v3
+    return v4
+}
+
+; function %test_bxor_slt_sgt(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+;; (bxor ty (ult cty x y) (ugt cty x y)) -> (ne cty x y)
+function %test_bxor_ult_ugt(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = icmp ult v0, v1
+    v3 = icmp ugt v0, v1
+    v4 = bxor v2, v3
+    return v4
+}
+
+; function %test_bxor_ult_ugt(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+;; Rule 1: (x <_s y) & (x >_s y) => false
+function %test_slt_sgt(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = icmp slt v0, v1
+    v3 = icmp sgt v0, v1
+    v4 = band v2, v3
+    return v4
+}
+
+; function %test_slt_sgt(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = iconst.i8 0
+;     return v5  ; v5 = 0
+; }
+
+;; Rule 2: (x <_u y) & (x >_u y) => false
+function %test_ult_ugt(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = icmp ult v0, v1
+    v3 = icmp ugt v0, v1
+    v4 = band v2, v3
+    return v4
+}
+
+; function %test_ult_ugt(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = iconst.i8 0
+;     return v5  ; v5 = 0
+; }
+
+;; Rule 3: (x <_s y_const) & (x >_u y_const) => false, if y_const < 0
+function %test_slt_ugt_neg_const_y(i32) -> i8 fast {
+block0(v0: i32):
+    v1 = iconst.i32 -10
+    v2 = icmp slt v0, v1
+    v3 = icmp ugt v0, v1
+    v4 = band v2, v3
+    return v4
+}
+
+; function %test_slt_ugt_neg_const_y(i32) -> i8 fast {
+; block0(v0: i32):
+;     v5 = iconst.i8 0
+;     return v5  ; v5 = 0
+; }
+
+;; Rule 4: (x_const <_s y) & (x_const >_u y) => false, if x_const >= 0
+function %test_slt_ugt_pos_const_x(i32) -> i8 fast {
+block0(v0: i32):
+    v1 = iconst.i32 10
+    v2 = icmp slt v1, v0
+    v3 = icmp ugt v1, v0
+    v4 = band v2, v3
+    return v4
+}
+
+; function %test_slt_ugt_pos_const_x(i32) -> i8 fast {
+; block0(v0: i32):
+;     v9 = iconst.i8 0
+;     return v9  ; v9 = 0
+; }
+
+;; Rule 5: (x <_u y_const) & (x >_s y_const) => false, if y_const >= 0
+function %test_ult_sgt_pos_const_y(i32) -> i8 fast {
+block0(v0: i32):
+    v1 = iconst.i32 10
+    v2 = icmp ult v0, v1
+    v3 = icmp sgt v0, v1
+    v4 = band v2, v3
+    return v4
+}
+
+; function %test_ult_sgt_pos_const_y(i32) -> i8 fast {
+; block0(v0: i32):
+;     v5 = iconst.i8 0
+;     return v5  ; v5 = 0
+; }
+
+;; Rule 6: (x_const <_u y) & (x_const >_s y) => false, if x_const < 0
+function %test_ult_sgt_neg_const_x(i32) -> i8 fast {
+block0(v0: i32):
+    v1 = iconst.i32 -10
+    v2 = icmp ult v1, v0
+    v3 = icmp sgt v1, v0
+    v4 = band v2, v3
+    return v4
+}
+
+; function %test_ult_sgt_neg_const_x(i32) -> i8 fast {
+; block0(v0: i32):
+;     v9 = iconst.i8 0
+;     return v9  ; v9 = 0
+; }
+
+;; (x <u y) & (x != -1) => (x <_u y)
+function %test_ult_ne_minus_one(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = icmp ult v0, v1
+    v3 = iconst.i32 -1
+    v4 = icmp ne v0, v3
+    v5 = band v2, v4
+    return v5
+}
+
+; function %test_ult_ne_minus_one(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v2 = icmp ult v0, v1
+;     return v2
+; }
+
+function %smin_sgt_smax(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = smin.i32 v0, v1
+    v3 = smax.i32 v0, v1
+    v4 = icmp sgt v2, v3
+    return v4
+}
+
+; function %smin_sgt_smax(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = iconst.i8 0
+;     return v5  ; v5 = 0
+; }
+
+function %umin_ugt_umax(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = umin.i32 v0, v1
+    v3 = umax.i32 v0, v1
+    v4 = icmp ugt v2, v3
+    return v4
+}
+
+; function %umin_ugt_umax(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = iconst.i8 0
+;     return v5  ; v5 = 0
+; }
+
+function %smin_sle_smax(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = smin.i32 v0, v1
+    v3 = smax.i32 v0, v1
+    v4 = icmp sle v2, v3
+    return v4
+}
+
+; function %smin_sle_smax(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = iconst.i8 1
+;     return v5  ; v5 = 1
+; }
+
+function %umin_ule_umax(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = umin.i32 v0, v1
+    v3 = umax.i32 v0, v1
+    v4 = icmp ule v2, v3
+    return v4
+}
+
+; function %umin_ule_umax(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = iconst.i8 1
+;     return v5  ; v5 = 1
+; }
+
+function %smin_eq_smax(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = smin.i32 v0, v1
+    v3 = smax.i32 v0, v1
+    v4 = icmp.i8 eq v2, v3
+    return v4
+}
+
+; function %smin_eq_smax(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %smin_ne_smax(i32, i32) -> i8 fast {
+block0(v0: i32, v1: i32):
+    v2 = smin.i32 v0, v1
+    v3 = smax.i32 v0, v1
+    v4 = icmp.i8 ne v2, v3
+    return v4
+}
+
+; function %smin_ne_smax(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+;; select(c, ~x, ~y) --> ~select(c, x, y)
+function %select_bnot_bnot(i32, i32, i32, i32) -> i32 {
+block0(v0: i32, v1: i32, v2: i32, v3: i32):
+    v4 = icmp.i8 eq v0, v1
+    v5 = bnot.i32 v2
+    v6 = bnot.i32 v3
+    v7 = select.i32 v4, v5, v6
+    return v7
+}
+
+; function %select_bnot_bnot(i32, i32, i32, i32) -> i32 fast {
+; block0(v0: i32, v1: i32, v2: i32, v3: i32):
+;     v4 = icmp eq v0, v1
+;     v8 = select v4, v2, v3
+;     v9 = bnot v8
+;     return v9
+; }
+
+;; select(c, -x, -y) --> -select(c, x, y)
+function %select_ineg_ineg(i32, i32, i32, i32) -> i32 {
+block0(v0: i32, v1: i32, v2: i32, v3: i32):
+    v4 = icmp eq v0, v1
+    v5 = ineg v2
+    v6 = ineg v3
+    v7 = select v4, v5, v6
+    return v7
+}
+
+; function %select_ineg_ineg(i32, i32, i32, i32) -> i32 fast {
+; block0(v0: i32, v1: i32, v2: i32, v3: i32):
+;     v4 = icmp eq v0, v1
+;     v8 = select v4, v2, v3
+;     v9 = ineg v8
+;     return v9
+; }
+
+;; (x - y) == 0 --> x == y
+function %eq_isub_zero(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = isub v0, v1
+    v3 = iconst.i32 0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %eq_isub_zero(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+;; (x - y) != 0 --> x != y
+function %ne_isub_zero(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = isub v0, v1
+    v3 = iconst.i32 0
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %ne_isub_zero(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+;; (x ^ y) == 0 --> x == y
+function %eq_bxor_zero(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = bxor v0, v1
+    v3 = iconst.i32 0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %eq_bxor_zero(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+;; (x ^ y) != 0 --> x != y
+function %ne_bxor_zero(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = bxor v0, v1
+    v3 = iconst.i32 0
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %ne_bxor_zero(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+;; (x ^ y) == x --> y == 0
+function %eq_bxor_x(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = bxor v0, v1
+    v3 = icmp eq v2, v0
+    return v3
+}
+
+; function %eq_bxor_x(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v4 = iconst.i32 0
+;     v5 = icmp eq v1, v4  ; v4 = 0
+;     return v5
+; }
+
+;; (x + y) != x --> y != 0
+function %ne_iadd_x(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = iadd v0, v1
+    v3 = icmp ne v2, v0
+    return v3
+}
+
+; function %ne_iadd_x(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v4 = iconst.i32 0
+;     v5 = icmp ne v1, v4  ; v4 = 0
+;     return v5
+; }
+
+;; -x != -y --> x != y
+function %ne_ineg(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = ineg v0
+    v3 = ineg v1
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %ne_ineg(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+function %shift_nonnegative_i32(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = sshr v0, v1
+    v3 = iconst.i32 -1
+    v4 = icmp sgt v2, v3
+    return v4
+}
+
+; function %shift_nonnegative_i32(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = iconst.i32 0
+;     v6 = icmp sge v0, v5  ; v5 = 0
+;     return v6
+; }
+
+function %eq_rotl_i32(i32, i32, i32) -> i8 {
+block0(v0: i32, v1: i32, v2: i32):
+    v3 = rotl v0, v2
+    v4 = rotl v1, v2
+    v5 = icmp eq v3, v4
+    return v5
+}
+
+; function %eq_rotl_i32(i32, i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32, v2: i32):
+;     v6 = icmp eq v0, v1
+;     return v6
+; }
+
+function %shift_nonnegative_zero(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = sshr v0, v1
+    v3 = iconst.i32 0
+    v4 = icmp sge v2, v3
+    return v4
+}
+
+; function %shift_nonnegative_zero(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v3 = iconst.i32 0
+;     v5 = icmp sge v0, v3  ; v3 = 0
+;     return v5
+; }
+
+function %eq_rotl_distinct_counts(i32, i32, i32, i32) -> i8 {
+block0(v0: i32, v1: i32, v2: i32, v3: i32):
+    v4 = rotl v0, v2
+    v5 = rotl v1, v3
+    v6 = icmp eq v4, v5
+    return v6
+}
+
+; function %eq_rotl_distinct_counts(i32, i32, i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32, v2: i32, v3: i32):
+;     v4 = rotl v0, v2
+;     v5 = rotl v1, v3
+;     v6 = icmp eq v4, v5
+;     return v6
+; }
+
+function %shift_nonnegative_zero_vector(i32x4, i32) -> i32x4 {
+block0(v0: i32x4, v1: i32):
+    v2 = sshr v0, v1
+    v3 = vconst.i32x4 0x00000000000000000000000000000000
+    v4 = icmp sge v2, v3
+    return v4
+}
+
+; function %shift_nonnegative_zero_vector(i32x4, i32) -> i32x4 fast {
+;     const0 = 0x00000000000000000000000000000000
+;
+; block0(v0: i32x4, v1: i32):
+;     v3 = vconst.i32x4 const0
+;     v5 = icmp sge v0, v3  ; v3 = const0
+;     return v5
+; }
+
+function %ult_zero_vector(i32x4) -> i32x4 {
+block0(v0: i32x4):
+    v1 = vconst.i32x4 0x00000000000000000000000000000000
+    v2 = icmp ult v0, v1
+    return v2
+}
+
+; function %ult_zero_vector(i32x4) -> i32x4 fast {
+;     const0 = 0x00000000000000000000000000000000
+;
+; block0(v0: i32x4):
+;     v1 = vconst.i32x4 const0
+;     return v1  ; v1 = const0
+; }
+
+function %uge_zero_vector(i32x4) -> i32x4 {
+block0(v0: i32x4):
+    v1 = vconst.i32x4 0x00000000000000000000000000000000
+    v2 = icmp uge v0, v1
+    return v2
+}
+
+; function %uge_zero_vector(i32x4) -> i32x4 fast {
+;     const0 = 0x00000000000000000000000000000000
+;     const1 = 0xffffffffffffffffffffffffffffffff
+;
+; block0(v0: i32x4):
+;     v5 = vconst.i32x4 const1
+;     return v5  ; v5 = const1
+; }
+
+function %signed_bounds_i8_limit100(i8) -> i8 {
+block0(v0: i8):
+    v1 = iconst.i8 0
+    v2 = iconst.i8 100
+    v3 = icmp sge v0, v1
+    v4 = icmp slt v0, v2
+    v5 = band v3, v4
+    return v5
+}
+
+; function %signed_bounds_i8_limit100(i8) -> i8 fast {
+; block0(v0: i8):
+;     v2 = iconst.i8 100
+;     v6 = icmp ult v0, v2  ; v2 = 100
+;     return v6
+; }
+
+function %signed_bounds_i32_limit100(i32) -> i8 {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    v2 = iconst.i32 100
+    v3 = icmp sge v0, v1
+    v4 = icmp slt v0, v2
+    v5 = band v3, v4
+    return v5
+}
+
+; function %signed_bounds_i32_limit100(i32) -> i8 fast {
+; block0(v0: i32):
+;     v2 = iconst.i32 100
+;     v6 = icmp ult v0, v2  ; v2 = 100
+;     return v6
+; }
+
+function %signed_bounds_i64_limit100(i64) -> i8 {
+block0(v0: i64):
+    v1 = iconst.i64 0
+    v2 = iconst.i64 100
+    v3 = icmp sge v0, v1
+    v4 = icmp slt v0, v2
+    v5 = band v4, v3
+    return v5
+}
+
+; function %signed_bounds_i64_limit100(i64) -> i8 fast {
+; block0(v0: i64):
+;     v2 = iconst.i64 100
+;     v6 = icmp ult v0, v2  ; v2 = 100
+;     return v6
+; }
+
+function %signed_bounds_i32_limitneg1(i32) -> i8 {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    v2 = iconst.i32 -1
+    v3 = icmp sge v0, v1
+    v4 = icmp slt v0, v2
+    v5 = band v3, v4
+    return v5
+}
+
+; function %signed_bounds_i32_limitneg1(i32) -> i8 fast {
+; block0(v0: i32):
+;     v1 = iconst.i32 0
+;     v3 = icmp sge v0, v1  ; v1 = 0
+;     v2 = iconst.i32 -1
+;     v4 = icmp slt v0, v2  ; v2 = -1
+;     v5 = band v3, v4
+;     return v5
+; }
+
+function %signed_bounds_i8_limit128(i8) -> i8 {
+block0(v0: i8):
+    v1 = iconst.i8 0
+    v2 = iconst.i8 128
+    v3 = icmp sge v0, v1
+    v4 = icmp slt v0, v2
+    v5 = band v3, v4
+    return v5
+}
+
+; function %signed_bounds_i8_limit128(i8) -> i8 fast {
+; block0(v0: i8):
+;     v1 = iconst.i8 0
+;     return v1  ; v1 = 0
+; }
+
+function %signed_bounds_i32_limit0(i32) -> i8 {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    v2 = iconst.i32 0
+    v3 = icmp sge v0, v1
+    v4 = icmp slt v0, v2
+    v5 = band v3, v4
+    return v5
+}
+
+; function %signed_bounds_i32_limit0(i32) -> i8 fast {
+; block0(v0: i32):
+;     v6 = iconst.i8 0
+;     return v6  ; v6 = 0
+; }
+
+function %signed_bounds_variable_limit(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 0
+    v3 = icmp sge v0, v2
+    v4 = icmp slt v0, v1
+    v5 = band v3, v4
+    return v5
+}
+
+; function %signed_bounds_variable_limit(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v2 = iconst.i32 0
+;     v3 = icmp sge v0, v2  ; v2 = 0
+;     v4 = icmp slt v0, v1
+;     v5 = band v3, v4
+;     return v5
+; }
+
+function %srem_zero_i8_divisor8(i8) -> i8 {
+block0(v0: i8):
+    v1 = iconst.i8 8
+    v2 = srem v0, v1
+    v3 = iconst.i8 0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %srem_zero_i8_divisor8(i8) -> i8 fast {
+; block0(v0: i8):
+;     v14 = iconst.i8 7
+;     v15 = band v0, v14  ; v14 = 7
+;     v3 = iconst.i8 0
+;     v16 = icmp eq v15, v3  ; v3 = 0
+;     return v16
+; }
+
+function %srem_zero_i16_divisor8(i16) -> i8 {
+block0(v0: i16):
+    v1 = iconst.i16 8
+    v2 = srem v0, v1
+    v3 = iconst.i16 0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %srem_zero_i16_divisor8(i16) -> i8 fast {
+; block0(v0: i16):
+;     v14 = iconst.i16 7
+;     v15 = band v0, v14  ; v14 = 7
+;     v3 = iconst.i16 0
+;     v16 = icmp eq v15, v3  ; v3 = 0
+;     return v16
+; }
+
+function %srem_zero_i32_divisor2(i32) -> i8 {
+block0(v0: i32):
+    v1 = iconst.i32 2
+    v2 = srem v0, v1
+    v3 = iconst.i32 0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %srem_zero_i32_divisor2(i32) -> i8 fast {
+; block0(v0: i32):
+;     v14 = iconst.i32 1
+;     v15 = band v0, v14  ; v14 = 1
+;     v5 = iconst.i32 0
+;     v16 = icmp eq v15, v5  ; v5 = 0
+;     return v16
+; }
+
+function %srem_zero_i32_divisor8(i32) -> i8 {
+block0(v0: i32):
+    v1 = iconst.i32 8
+    v2 = srem v0, v1
+    v3 = iconst.i32 0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %srem_zero_i32_divisor8(i32) -> i8 fast {
+; block0(v0: i32):
+;     v14 = iconst.i32 7
+;     v15 = band v0, v14  ; v14 = 7
+;     v3 = iconst.i32 0
+;     v16 = icmp eq v15, v3  ; v3 = 0
+;     return v16
+; }
+
+function %srem_zero_i64_divisor64(i64) -> i8 {
+block0(v0: i64):
+    v1 = iconst.i64 64
+    v2 = srem v0, v1
+    v3 = iconst.i64 0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %srem_zero_i64_divisor64(i64) -> i8 fast {
+; block0(v0: i64):
+;     v14 = iconst.i64 63
+;     v15 = band v0, v14  ; v14 = 63
+;     v3 = iconst.i64 0
+;     v16 = icmp eq v15, v3  ; v3 = 0
+;     return v16
+; }
+
+function %srem_zero_i32_divisorneg8(i32) -> i8 {
+block0(v0: i32):
+    v1 = iconst.i32 -8
+    v2 = srem v0, v1
+    v3 = iconst.i32 0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %srem_zero_i32_divisorneg8(i32) -> i8 fast {
+; block0(v0: i32):
+;     v13 = iconst.i32 7
+;     v14 = band v0, v13  ; v13 = 7
+;     v3 = iconst.i32 0
+;     v15 = icmp eq v14, v3  ; v3 = 0
+;     return v15
+; }
+
+function %srem_zero_i32_divisor7(i32) -> i8 {
+block0(v0: i32):
+    v1 = iconst.i32 7
+    v2 = srem v0, v1
+    v3 = iconst.i32 0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %srem_zero_i32_divisor7(i32) -> i8 fast {
+; block0(v0: i32):
+;     v5 = iconst.i32 -1840700269
+;     v6 = smulhi v0, v5  ; v5 = -1840700269
+;     v7 = iadd v6, v0
+;     v8 = iconst.i32 2
+;     v9 = sshr v7, v8  ; v8 = 2
+;     v10 = iconst.i32 31
+;     v11 = ushr v9, v10  ; v10 = 31
+;     v12 = iadd v9, v11
+;     v1 = iconst.i32 7
+;     v13 = imul v12, v1  ; v1 = 7
+;     v15 = icmp eq v0, v13
+;     return v15
+; }
+
+function %srem_zero_shared_remainder(i32) -> i32, i8 {
+block0(v0: i32):
+    v1 = iconst.i32 8
+    v2 = srem v0, v1
+    v3 = iconst.i32 0
+    v4 = icmp eq v2, v3
+    return v2, v4
+}
+
+; function %srem_zero_shared_remainder(i32) -> i32, i8 fast {
+; block0(v0: i32):
+;     v5 = iconst.i32 2
+;     v6 = sshr v0, v5  ; v5 = 2
+;     v7 = iconst.i32 29
+;     v8 = ushr v6, v7  ; v7 = 29
+;     v9 = iadd v0, v8
+;     v10 = iconst.i32 -8
+;     v11 = band v9, v10  ; v10 = -8
+;     v12 = isub v0, v11
+;     v2 -> v12
+;     v14 = iconst.i32 7
+;     v15 = band v0, v14  ; v14 = 7
+;     v3 = iconst.i32 0
+;     v16 = icmp eq v15, v3  ; v3 = 0
+;     return v12, v16
+; }
+
+function %rounding_eq_add0_eq0_shift29_mask8(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 29
+    v3 = ushr v1, v2
+    v4 = iadd v0, v3
+    v5 = iconst.i32 -8
+    v6 = band v4, v5
+    v7 = icmp eq v0, v6
+    return v7
+}
+
+; function %rounding_eq_add0_eq0_shift29_mask8(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v8 = iconst.i32 7
+;     v9 = band v0, v8  ; v8 = 7
+;     v10 = iconst.i32 0
+;     v11 = icmp eq v9, v10  ; v10 = 0
+;     return v11
+; }
+
+function %rounding_eq_add1_eq0_shift29_mask8(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 29
+    v3 = ushr v1, v2
+    v4 = iadd v3, v0
+    v5 = iconst.i32 -8
+    v6 = band v4, v5
+    v7 = icmp eq v0, v6
+    return v7
+}
+
+; function %rounding_eq_add1_eq0_shift29_mask8(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v8 = iconst.i32 7
+;     v9 = band v0, v8  ; v8 = 7
+;     v10 = iconst.i32 0
+;     v11 = icmp eq v9, v10  ; v10 = 0
+;     return v11
+; }
+
+function %rounding_eq_add0_eq1_shift29_mask8(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 29
+    v3 = ushr v1, v2
+    v4 = iadd v0, v3
+    v5 = iconst.i32 -8
+    v6 = band v4, v5
+    v7 = icmp eq v6, v0
+    return v7
+}
+
+; function %rounding_eq_add0_eq1_shift29_mask8(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v8 = iconst.i32 7
+;     v9 = band v0, v8  ; v8 = 7
+;     v10 = iconst.i32 0
+;     v11 = icmp eq v9, v10  ; v10 = 0
+;     return v11
+; }
+
+function %rounding_eq_add1_eq1_shift61_mask8(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 61
+    v3 = ushr v1, v2
+    v4 = iadd v3, v0
+    v5 = iconst.i32 -8
+    v6 = band v4, v5
+    v7 = icmp eq v6, v0
+    return v7
+}
+
+; function %rounding_eq_add1_eq1_shift61_mask8(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v11 = iconst.i32 7
+;     v12 = band v0, v11  ; v11 = 7
+;     v13 = iconst.i32 0
+;     v14 = icmp eq v12, v13  ; v13 = 0
+;     return v14
+; }
+
+function %rounding_eq_add0_eq0_shift28_mask8(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 28
+    v3 = ushr v1, v2
+    v4 = iadd v0, v3
+    v5 = iconst.i32 -8
+    v6 = band v4, v5
+    v7 = icmp eq v0, v6
+    return v7
+}
+
+; function %rounding_eq_add0_eq0_shift28_mask8(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v2 = iconst.i32 28
+;     v3 = ushr v1, v2  ; v2 = 28
+;     v4 = iadd v0, v3
+;     v5 = iconst.i32 -8
+;     v6 = band v4, v5  ; v5 = -8
+;     v7 = icmp eq v0, v6
+;     return v7
+; }
+
+function %rounding_eq_add0_eq0_shift29_mask12(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 29
+    v3 = ushr v1, v2
+    v4 = iadd v0, v3
+    v5 = iconst.i32 -12
+    v6 = band v4, v5
+    v7 = icmp eq v0, v6
+    return v7
+}
+
+; function %rounding_eq_add0_eq0_shift29_mask12(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v2 = iconst.i32 29
+;     v3 = ushr v1, v2  ; v2 = 29
+;     v4 = iadd v0, v3
+;     v5 = iconst.i32 -12
+;     v6 = band v4, v5  ; v5 = -12
+;     v7 = icmp eq v0, v6
+;     return v7
+; }
+
+function %xor_eq_one_i32(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = icmp eq v0, v1
+    v3 = iconst.i8 1
+    v4 = bxor v2, v3
+    return v4
+}
+
+; function %xor_eq_one_i32(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+function %xor_eq_one_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = icmp eq v0, v1
+    v3 = iconst.i8 1
+    v4 = bxor v2, v3
+    return v4
+}
+
+; function %xor_eq_one_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+function %ugt_sub_one_i32(i32) -> i8 {
+block0(v0: i32):
+    v1 = iconst.i32 1
+    v2 = isub v0, v1
+    v3 = icmp ugt v0, v2
+    return v3
+}
+
+; function %ugt_sub_one_i32(i32) -> i8 fast {
+; block0(v0: i32):
+;     v4 = iconst.i32 0
+;     v5 = icmp ne v0, v4  ; v4 = 0
+;     return v5
+; }
+
+function %ugt_sub_one_i64(i64) -> i8 {
+block0(v0: i64):
+    v1 = iconst.i64 1
+    v2 = isub v0, v1
+    v3 = icmp ugt v0, v2
+    return v3
+}
+
+; function %ugt_sub_one_i64(i64) -> i8 fast {
+; block0(v0: i64):
+;     v4 = iconst.i64 0
+;     v5 = icmp ne v0, v4  ; v4 = 0
+;     return v5
+; }
+
+function %ult_sub_one_i32(i32) -> i8 {
+block0(v0: i32):
+    v1 = iconst.i32 1
+    v2 = isub v0, v1
+    v3 = icmp ult v2, v0
+    return v3
+}
+
+; function %ult_sub_one_i32(i32) -> i8 fast {
+; block0(v0: i32):
+;     v4 = iconst.i32 0
+;     v5 = icmp ne v0, v4  ; v4 = 0
+;     return v5
+; }
+
+function %ult_sub_one_i64(i64) -> i8 {
+block0(v0: i64):
+    v1 = iconst.i64 1
+    v2 = isub v0, v1
+    v3 = icmp ult v2, v0
+    return v3
+}
+
+; function %ult_sub_one_i64(i64) -> i8 fast {
+; block0(v0: i64):
+;     v4 = iconst.i64 0
+;     v5 = icmp ne v0, v4  ; v4 = 0
+;     return v5
+; }
+
+function %eq_rotr_i32(i32, i32, i32) -> i8 {
+block0(v0: i32, v1: i32, v2: i32):
+    v3 = rotr v0, v2
+    v4 = rotr v1, v2
+    v5 = icmp eq v3, v4
+    return v5
+}
+
+; function %eq_rotr_i32(i32, i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32, v2: i32):
+;     v6 = icmp eq v0, v1
+;     return v6
+; }
+
+function %eq_rotr_i64(i64, i64, i64) -> i8 {
+block0(v0: i64, v1: i64, v2: i64):
+    v3 = rotr v0, v2
+    v4 = rotr v1, v2
+    v5 = icmp eq v3, v4
+    return v5
+}
+
+; function %eq_rotr_i64(i64, i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64, v2: i64):
+;     v6 = icmp eq v0, v1
+;     return v6
+; }
+
+function %eq_rotr_i32_i8_count(i32, i32, i8) -> i8 {
+block0(v0: i32, v1: i32, v2: i8):
+    v3 = rotr v0, v2
+    v4 = rotr v1, v2
+    v5 = icmp eq v3, v4
+    return v5
+}
+
+; function %eq_rotr_i32_i8_count(i32, i32, i8) -> i8 fast {
+; block0(v0: i32, v1: i32, v2: i8):
+;     v6 = icmp eq v0, v1
+;     return v6
+; }
+
+function %eq_rotr_different_counts(i32, i32, i32, i32) -> i8 {
+block0(v0: i32, v1: i32, v2: i32, v3: i32):
+    v4 = rotr v0, v2
+    v5 = rotr v1, v3
+    v6 = icmp eq v4, v5
+    return v6
+}
+
+; function %eq_rotr_different_counts(i32, i32, i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32, v2: i32, v3: i32):
+;     v4 = rotr v0, v2
+;     v5 = rotr v1, v3
+;     v6 = icmp eq v4, v5
+;     return v6
+; }
+
+function %eq_rotr_shared(i32, i32, i32) -> i8, i32 {
+block0(v0: i32, v1: i32, v2: i32):
+    v3 = rotr v0, v2
+    v4 = rotr v1, v2
+    v5 = icmp eq v3, v4
+    return v5, v3
+}
+
+; function %eq_rotr_shared(i32, i32, i32) -> i8, i32 fast {
+; block0(v0: i32, v1: i32, v2: i32):
+;     v6 = icmp eq v0, v1
+;     v3 = rotr v0, v2
+;     return v6, v3
+; }
+
+function %bor_ne_zero_i32(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 0
+    v3 = icmp ne v0, v2
+    v4 = icmp ne v1, v2
+    v5 = bor v3, v4
+    return v5
+}
+
+; function %bor_ne_zero_i32(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v6 = bor v0, v1
+;     v2 = iconst.i32 0
+;     v7 = icmp ne v6, v2  ; v2 = 0
+;     return v7
+; }
+
+function %band_eq_zero_i32(i32, i32) -> i8 {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 0
+    v3 = icmp eq v0, v2
+    v4 = icmp eq v1, v2
+    v5 = band v3, v4
+    return v5
+}
+
+; function %band_eq_zero_i32(i32, i32) -> i8 fast {
+; block0(v0: i32, v1: i32):
+;     v6 = bor v0, v1
+;     v2 = iconst.i32 0
+;     v7 = icmp eq v6, v2  ; v2 = 0
+;     return v7
+; }
+
+function %transplant_41371_i8(i8) -> i8 {
+block0(v0: i8):
+    v1 = iconst.i32 1
+    v2 = ishl v0, v1
+    v3 = icmp eq v2, v0
+    return v3
+}
+
+; function %transplant_41371_i8(i8) -> i8 fast {
+; block0(v0: i8):
+;     v4 = iconst.i8 0
+;     v5 = icmp eq v0, v4  ; v4 = 0
+;     return v5
+; }
+
+function %transplant_41371_i64(i64) -> i8 {
+block0(v0: i64):
+    v1 = iconst.i32 1
+    v2 = ishl v0, v1
+    v3 = icmp eq v2, v0
+    return v3
+}
+
+; function %transplant_41371_i64(i64) -> i8 fast {
+; block0(v0: i64):
+;     v4 = iconst.i64 0
+;     v5 = icmp eq v0, v4  ; v4 = 0
+;     return v5
+; }
+
+function %transplant_41371_i128(i128) -> i8 {
+block0(v0: i128):
+    v1 = iconst.i32 1
+    v2 = ishl v0, v1
+    v3 = icmp eq v2, v0
+    return v3
+}
+
+; function %transplant_41371_i128(i128) -> i8 fast {
+; block0(v0: i128):
+;     v4 = iconst.i64 0
+;     v5 = uextend.i128 v4  ; v4 = 0
+;     v6 = icmp eq v0, v5
+;     return v6
+; }
+
+function %transplant_41481_i8(i8) -> i8 {
+block0(v0: i8):
+    v1 = iconst.i32 1
+    v2 = ishl v0, v1
+    v3 = icmp eq v0, v2
+    return v3
+}
+
+; function %transplant_41481_i8(i8) -> i8 fast {
+; block0(v0: i8):
+;     v4 = iconst.i8 0
+;     v5 = icmp eq v0, v4  ; v4 = 0
+;     return v5
+; }
+
+function %transplant_41481_i64(i64) -> i8 {
+block0(v0: i64):
+    v1 = iconst.i32 1
+    v2 = ishl v0, v1
+    v3 = icmp eq v0, v2
+    return v3
+}
+
+; function %transplant_41481_i64(i64) -> i8 fast {
+; block0(v0: i64):
+;     v4 = iconst.i64 0
+;     v5 = icmp eq v0, v4  ; v4 = 0
+;     return v5
+; }
+
+function %transplant_41468_i8(i8) -> i8 {
+block0(v0: i8):
+    v1 = iconst.i32 1
+    v2 = ushr v0, v1
+    v3 = icmp eq v2, v0
+    return v3
+}
+
+; function %transplant_41468_i8(i8) -> i8 fast {
+; block0(v0: i8):
+;     v4 = iconst.i8 0
+;     v5 = icmp eq v0, v4  ; v4 = 0
+;     return v5
+; }
+
+function %transplant_41468_i64(i64) -> i8 {
+block0(v0: i64):
+    v1 = iconst.i32 1
+    v2 = ushr v0, v1
+    v3 = icmp eq v2, v0
+    return v3
+}
+
+; function %transplant_41468_i64(i64) -> i8 fast {
+; block0(v0: i64):
+;     v4 = iconst.i64 0
+;     v5 = icmp eq v0, v4  ; v4 = 0
+;     return v5
+; }
+
+function %transplant_41468_i128(i128) -> i8 {
+block0(v0: i128):
+    v1 = iconst.i32 1
+    v2 = ushr v0, v1
+    v3 = icmp eq v2, v0
+    return v3
+}
+
+; function %transplant_41468_i128(i128) -> i8 fast {
+; block0(v0: i128):
+;     v4 = iconst.i64 0
+;     v5 = uextend.i128 v4  ; v4 = 0
+;     v6 = icmp eq v0, v5
+;     return v6
+; }
+
+function %transplant_41521_i8(i8) -> i8 {
+block0(v0: i8):
+    v1 = iconst.i32 1
+    v2 = ushr v0, v1
+    v3 = icmp eq v0, v2
+    return v3
+}
+
+; function %transplant_41521_i8(i8) -> i8 fast {
+; block0(v0: i8):
+;     v4 = iconst.i8 0
+;     v5 = icmp eq v0, v4  ; v4 = 0
+;     return v5
+; }
+
+function %transplant_41521_i64(i64) -> i8 {
+block0(v0: i64):
+    v1 = iconst.i32 1
+    v2 = ushr v0, v1
+    v3 = icmp eq v0, v2
+    return v3
+}
+
+; function %transplant_41521_i64(i64) -> i8 fast {
+; block0(v0: i64):
+;     v4 = iconst.i64 0
+;     v5 = icmp eq v0, v4  ; v4 = 0
+;     return v5
+; }
+
+function %transplant_41309_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = bnot v0
+    v3 = band v2, v1
+    v4 = icmp eq v3, v1
+    return v4
+}
+
+; function %transplant_41309_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = band v1, v0
+;     v6 = iconst.i8 0
+;     v7 = icmp eq v5, v6  ; v6 = 0
+;     return v7
+; }
+
+function %transplant_41309_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = bnot v0
+    v3 = band v2, v1
+    v4 = icmp eq v3, v1
+    return v4
+}
+
+; function %transplant_41309_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = band v1, v0
+;     v6 = iconst.i64 0
+;     v7 = icmp eq v5, v6  ; v6 = 0
+;     return v7
+; }
+
+function %transplant_41309_i128(i128, i128) -> i8 {
+block0(v0: i128, v1: i128):
+    v2 = bnot v0
+    v3 = band v2, v1
+    v4 = icmp eq v3, v1
+    return v4
+}
+
+; function %transplant_41309_i128(i128, i128) -> i8 fast {
+; block0(v0: i128, v1: i128):
+;     v5 = band v1, v0
+;     v6 = iconst.i64 0
+;     v7 = uextend.i128 v6  ; v6 = 0
+;     v8 = icmp eq v5, v7
+;     return v8
+; }
+
+function %transplant_41318_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = bnot v1
+    v3 = band v0, v2
+    v4 = icmp eq v3, v0
+    return v4
+}
+
+; function %transplant_41318_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = band v0, v1
+;     v6 = iconst.i8 0
+;     v7 = icmp eq v5, v6  ; v6 = 0
+;     return v7
+; }
+
+function %transplant_41318_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = bnot v1
+    v3 = band v0, v2
+    v4 = icmp eq v3, v0
+    return v4
+}
+
+; function %transplant_41318_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = band v0, v1
+;     v6 = iconst.i64 0
+;     v7 = icmp eq v5, v6  ; v6 = 0
+;     return v7
+; }
+
+function %transplant_41469_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = bnot v1
+    v3 = band v2, v0
+    v4 = icmp eq v0, v3
+    return v4
+}
+
+; function %transplant_41469_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = band v0, v1
+;     v6 = iconst.i8 0
+;     v7 = icmp eq v5, v6  ; v6 = 0
+;     return v7
+; }
+
+function %transplant_41469_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = bnot v1
+    v3 = band v2, v0
+    v4 = icmp eq v0, v3
+    return v4
+}
+
+; function %transplant_41469_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = band v0, v1
+;     v6 = iconst.i64 0
+;     v7 = icmp eq v5, v6  ; v6 = 0
+;     return v7
+; }
+
+function %transplant_41472_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = bnot v1
+    v3 = band v0, v2
+    v4 = icmp eq v0, v3
+    return v4
+}
+
+; function %transplant_41472_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = band v0, v1
+;     v6 = iconst.i8 0
+;     v7 = icmp eq v5, v6  ; v6 = 0
+;     return v7
+; }
+
+function %transplant_41472_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = bnot v1
+    v3 = band v0, v2
+    v4 = icmp eq v0, v3
+    return v4
+}
+
+; function %transplant_41472_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = band v0, v1
+;     v6 = iconst.i64 0
+;     v7 = icmp eq v5, v6  ; v6 = 0
+;     return v7
+; }
+
+function %transplant_41459_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = umax v0, v1
+    v3 = iconst.i8 0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %transplant_41459_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = bor v0, v1
+;     v3 = iconst.i8 0
+;     v6 = icmp eq v5, v3  ; v3 = 0
+;     return v6
+; }
+
+function %transplant_41459_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = umax v0, v1
+    v3 = iconst.i64 0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %transplant_41459_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = bor v0, v1
+;     v3 = iconst.i64 0
+;     v6 = icmp eq v5, v3  ; v3 = 0
+;     return v6
+; }
+
+function %transplant_41459_i128(i128, i128) -> i8 {
+block0(v0: i128, v1: i128):
+    v2 = umax v0, v1
+    v3 = iconst.i64 0
+    v4 = sextend.i128 v3
+    v5 = icmp eq v2, v4
+    return v5
+}
+
+; function %transplant_41459_i128(i128, i128) -> i8 fast {
+; block0(v0: i128, v1: i128):
+;     v2 = umax v0, v1
+;     v3 = iconst.i64 0
+;     v4 = sextend.i128 v3  ; v3 = 0
+;     v5 = icmp eq v2, v4
+;     return v5
+; }
+
+function %transplant_42478_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = umax v0, v1
+    v3 = iconst.i8 0
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %transplant_42478_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = bor v0, v1
+;     v3 = iconst.i8 0
+;     v6 = icmp ne v5, v3  ; v3 = 0
+;     return v6
+; }
+
+function %transplant_42478_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = umax v0, v1
+    v3 = iconst.i64 0
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %transplant_42478_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = bor v0, v1
+;     v3 = iconst.i64 0
+;     v6 = icmp ne v5, v3  ; v3 = 0
+;     return v6
+; }
+
+function %transplant_42478_i128(i128, i128) -> i8 {
+block0(v0: i128, v1: i128):
+    v2 = umax v0, v1
+    v3 = iconst.i64 0
+    v4 = sextend.i128 v3
+    v5 = icmp ne v2, v4
+    return v5
+}
+
+; function %transplant_42478_i128(i128, i128) -> i8 fast {
+; block0(v0: i128, v1: i128):
+;     v2 = umax v0, v1
+;     v3 = iconst.i64 0
+;     v4 = sextend.i128 v3  ; v3 = 0
+;     v5 = icmp ne v2, v4
+;     return v5
+; }
+
+function %transplant_41460_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = umax v0, v1
+    v3 = umin v0, v1
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %transplant_41460_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_41460_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = umax v0, v1
+    v3 = umin v0, v1
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %transplant_41460_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_41460_i128(i128, i128) -> i8 {
+block0(v0: i128, v1: i128):
+    v2 = umax v0, v1
+    v3 = umin v0, v1
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %transplant_41460_i128(i128, i128) -> i8 fast {
+; block0(v0: i128, v1: i128):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_41461_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = umax v0, v1
+    v3 = umin v1, v0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %transplant_41461_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_41461_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = umax v0, v1
+    v3 = umin v1, v0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %transplant_41461_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_41464_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = umin v0, v1
+    v3 = umax v0, v1
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %transplant_41464_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_41464_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = umin v0, v1
+    v3 = umax v0, v1
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %transplant_41464_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_41465_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = umin v0, v1
+    v3 = umax v1, v0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %transplant_41465_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_41465_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = umin v0, v1
+    v3 = umax v1, v0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %transplant_41465_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_42479_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = umax v0, v1
+    v3 = umin v0, v1
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %transplant_42479_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+function %transplant_42479_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = umax v0, v1
+    v3 = umin v0, v1
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %transplant_42479_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+function %transplant_42479_i128(i128, i128) -> i8 {
+block0(v0: i128, v1: i128):
+    v2 = umax v0, v1
+    v3 = umin v0, v1
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %transplant_42479_i128(i128, i128) -> i8 fast {
+; block0(v0: i128, v1: i128):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+function %transplant_42480_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = umax v0, v1
+    v3 = umin v1, v0
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %transplant_42480_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+function %transplant_42480_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = umax v0, v1
+    v3 = umin v1, v0
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %transplant_42480_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+function %transplant_42483_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = umin v0, v1
+    v3 = umax v0, v1
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %transplant_42483_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+function %transplant_42483_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = umin v0, v1
+    v3 = umax v0, v1
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %transplant_42483_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+function %transplant_42484_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = umin v0, v1
+    v3 = umax v1, v0
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %transplant_42484_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+function %transplant_42484_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = umin v0, v1
+    v3 = umax v1, v0
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %transplant_42484_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+function %transplant_41327_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = bnot v0
+    v3 = bnot v0
+    v4 = bor v3, v1
+    v5 = icmp eq v2, v4
+    return v5
+}
+
+; function %transplant_41327_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v6 = band v1, v0
+;     v7 = iconst.i8 0
+;     v8 = icmp eq v6, v7  ; v7 = 0
+;     return v8
+; }
+
+function %transplant_41327_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = bnot v0
+    v3 = bnot v0
+    v4 = bor v3, v1
+    v5 = icmp eq v2, v4
+    return v5
+}
+
+; function %transplant_41327_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v6 = band v1, v0
+;     v7 = iconst.i64 0
+;     v8 = icmp eq v6, v7  ; v7 = 0
+;     return v8
+; }
+
+function %transplant_41327_i128(i128, i128) -> i8 {
+block0(v0: i128, v1: i128):
+    v2 = bnot v0
+    v3 = bnot v0
+    v4 = bor v3, v1
+    v5 = icmp eq v2, v4
+    return v5
+}
+
+; function %transplant_41327_i128(i128, i128) -> i8 fast {
+; block0(v0: i128, v1: i128):
+;     v6 = band v1, v0
+;     v7 = iconst.i64 0
+;     v8 = uextend.i128 v7  ; v7 = 0
+;     v9 = icmp eq v6, v8
+;     return v9
+; }
+
+function %transplant_41328_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = bnot v0
+    v3 = bnot v0
+    v4 = bor v1, v3
+    v5 = icmp eq v2, v4
+    return v5
+}
+
+; function %transplant_41328_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v6 = band v1, v0
+;     v7 = iconst.i8 0
+;     v8 = icmp eq v6, v7  ; v7 = 0
+;     return v8
+; }
+
+function %transplant_41328_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = bnot v0
+    v3 = bnot v0
+    v4 = bor v1, v3
+    v5 = icmp eq v2, v4
+    return v5
+}
+
+; function %transplant_41328_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v6 = band v1, v0
+;     v7 = iconst.i64 0
+;     v8 = icmp eq v6, v7  ; v7 = 0
+;     return v8
+; }
+
+function %transplant_41330_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = bnot v0
+    v3 = bor v2, v1
+    v4 = bnot v0
+    v5 = icmp eq v3, v4
+    return v5
+}
+
+; function %transplant_41330_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v6 = band v1, v0
+;     v7 = iconst.i8 0
+;     v8 = icmp eq v6, v7  ; v7 = 0
+;     return v8
+; }
+
+function %transplant_41330_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = bnot v0
+    v3 = bor v2, v1
+    v4 = bnot v0
+    v5 = icmp eq v3, v4
+    return v5
+}
+
+; function %transplant_41330_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v6 = band v1, v0
+;     v7 = iconst.i64 0
+;     v8 = icmp eq v6, v7  ; v7 = 0
+;     return v8
+; }
+
+function %transplant_41334_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = bnot v1
+    v3 = bor v0, v2
+    v4 = bnot v1
+    v5 = icmp eq v3, v4
+    return v5
+}
+
+; function %transplant_41334_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v6 = band v0, v1
+;     v7 = iconst.i8 0
+;     v8 = icmp eq v6, v7  ; v7 = 0
+;     return v8
+; }
+
+function %transplant_41334_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = bnot v1
+    v3 = bor v0, v2
+    v4 = bnot v1
+    v5 = icmp eq v3, v4
+    return v5
+}
+
+; function %transplant_41334_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v6 = band v0, v1
+;     v7 = iconst.i64 0
+;     v8 = icmp eq v6, v7  ; v7 = 0
+;     return v8
+; }
+
+function %transplant_41425_i8(i8, i8, i8) -> i8 {
+block0(v0: i8, v1: i8, v2: i8):
+    v3 = select v0, v1, v2
+    v4 = select v0, v2, v1
+    v5 = icmp eq v3, v4
+    return v5
+}
+
+; function %transplant_41425_i8(i8, i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8, v2: i8):
+;     v6 = icmp eq v1, v2
+;     return v6
+; }
+
+function %transplant_41425_i64(i8, i64, i64) -> i8 {
+block0(v0: i8, v1: i64, v2: i64):
+    v3 = select v0, v1, v2
+    v4 = select v0, v2, v1
+    v5 = icmp eq v3, v4
+    return v5
+}
+
+; function %transplant_41425_i64(i8, i64, i64) -> i8 fast {
+; block0(v0: i8, v1: i64, v2: i64):
+;     v6 = icmp eq v1, v2
+;     return v6
+; }
+
+function %transplant_41425_i128(i8, i128, i128) -> i8 {
+block0(v0: i8, v1: i128, v2: i128):
+    v3 = select v0, v1, v2
+    v4 = select v0, v2, v1
+    v5 = icmp eq v3, v4
+    return v5
+}
+
+; function %transplant_41425_i128(i8, i128, i128) -> i8 fast {
+; block0(v0: i8, v1: i128, v2: i128):
+;     v6 = icmp eq v1, v2
+;     return v6
+; }
+
+function %transplant_38178_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = icmp sge v0, v1
+    v3 = icmp sge v1, v0
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38178_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38178_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = icmp sge v0, v1
+    v3 = icmp sge v1, v0
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38178_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38178_i128(i128, i128) -> i8 {
+block0(v0: i128, v1: i128):
+    v2 = icmp sge v0, v1
+    v3 = icmp sge v1, v0
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38178_i128(i128, i128) -> i8 fast {
+; block0(v0: i128, v1: i128):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38180_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = icmp sge v0, v1
+    v3 = icmp sle v0, v1
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38180_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38180_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = icmp sge v0, v1
+    v3 = icmp sle v0, v1
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38180_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38418_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = icmp sle v0, v1
+    v3 = icmp sge v0, v1
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38418_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38418_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = icmp sle v0, v1
+    v3 = icmp sge v0, v1
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38418_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38422_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = icmp sle v0, v1
+    v3 = icmp sle v1, v0
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38422_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38422_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = icmp sle v0, v1
+    v3 = icmp sle v1, v0
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38422_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38685_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = icmp uge v0, v1
+    v3 = icmp uge v1, v0
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38685_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38685_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = icmp uge v0, v1
+    v3 = icmp uge v1, v0
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38685_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38685_i128(i128, i128) -> i8 {
+block0(v0: i128, v1: i128):
+    v2 = icmp uge v0, v1
+    v3 = icmp uge v1, v0
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38685_i128(i128, i128) -> i8 fast {
+; block0(v0: i128, v1: i128):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38687_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = icmp uge v0, v1
+    v3 = icmp ule v0, v1
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38687_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38687_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = icmp uge v0, v1
+    v3 = icmp ule v0, v1
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38687_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38925_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = icmp ule v0, v1
+    v3 = icmp uge v0, v1
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38925_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38925_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = icmp ule v0, v1
+    v3 = icmp uge v0, v1
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38925_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38931_i8(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+    v2 = icmp ule v0, v1
+    v3 = icmp ule v1, v0
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38931_i8(i8, i8) -> i8 fast {
+; block0(v0: i8, v1: i8):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38931_i64(i64, i64) -> i8 {
+block0(v0: i64, v1: i64):
+    v2 = icmp ule v0, v1
+    v3 = icmp ule v1, v0
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38931_i64(i64, i64) -> i8 fast {
+; block0(v0: i64, v1: i64):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_41371_i32x4(i32x4) -> i32x4 {
+block0(v0: i32x4):
+    v1 = iconst.i32 1
+    v2 = ishl v0, v1
+    v3 = icmp eq v2, v0
+    return v3
+}
+
+; function %transplant_41371_i32x4(i32x4) -> i32x4 fast {
+;     const0 = 0x00000000000000000000000000000000
+;
+; block0(v0: i32x4):
+;     v4 = vconst.i32x4 const0
+;     v5 = icmp eq v0, v4  ; v4 = const0
+;     return v5
+; }
+
+function %transplant_41468_i32x4(i32x4) -> i32x4 {
+block0(v0: i32x4):
+    v1 = iconst.i32 1
+    v2 = ushr v0, v1
+    v3 = icmp eq v2, v0
+    return v3
+}
+
+; function %transplant_41468_i32x4(i32x4) -> i32x4 fast {
+;     const0 = 0x00000000000000000000000000000000
+;
+; block0(v0: i32x4):
+;     v4 = vconst.i32x4 const0
+;     v5 = icmp eq v0, v4  ; v4 = const0
+;     return v5
+; }
+
+function %transplant_41309_i32x4(i32x4, i32x4) -> i32x4 {
+block0(v0: i32x4, v1: i32x4):
+    v2 = bnot v0
+    v3 = band v2, v1
+    v4 = icmp eq v3, v1
+    return v4
+}
+
+; function %transplant_41309_i32x4(i32x4, i32x4) -> i32x4 fast {
+;     const0 = 0x00000000000000000000000000000000
+;
+; block0(v0: i32x4, v1: i32x4):
+;     v2 = bnot v0
+;     v3 = band v2, v1
+;     v4 = icmp eq v3, v1
+;     return v4
+; }
+
+function %transplant_41459_i32x4(i32x4, i32x4) -> i32x4 {
+block0(v0: i32x4, v1: i32x4):
+    v2 = umax v0, v1
+    v993 = iconst.i32 0
+    v3 = splat.i32x4 v993
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %transplant_41459_i32x4(i32x4, i32x4) -> i32x4 fast {
+;     const0 = 0x00000000000000000000000000000000
+;
+; block0(v0: i32x4, v1: i32x4):
+;     v996 = bor v0, v1
+;     v994 = vconst.i32x4 const0
+;     v997 = icmp eq v996, v994  ; v994 = const0
+;     return v997
+; }
+
+function %transplant_42478_i32x4(i32x4, i32x4) -> i32x4 {
+block0(v0: i32x4, v1: i32x4):
+    v2 = umax v0, v1
+    v993 = iconst.i32 0
+    v3 = splat.i32x4 v993
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %transplant_42478_i32x4(i32x4, i32x4) -> i32x4 fast {
+;     const0 = 0x00000000000000000000000000000000
+;
+; block0(v0: i32x4, v1: i32x4):
+;     v996 = bor v0, v1
+;     v994 = vconst.i32x4 const0
+;     v997 = icmp ne v996, v994  ; v994 = const0
+;     return v997
+; }
+
+function %transplant_41460_i32x4(i32x4, i32x4) -> i32x4 {
+block0(v0: i32x4, v1: i32x4):
+    v2 = umax v0, v1
+    v3 = umin v0, v1
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %transplant_41460_i32x4(i32x4, i32x4) -> i32x4 fast {
+; block0(v0: i32x4, v1: i32x4):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_42479_i32x4(i32x4, i32x4) -> i32x4 {
+block0(v0: i32x4, v1: i32x4):
+    v2 = umax v0, v1
+    v3 = umin v0, v1
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %transplant_42479_i32x4(i32x4, i32x4) -> i32x4 fast {
+; block0(v0: i32x4, v1: i32x4):
+;     v5 = icmp ne v0, v1
+;     return v5
+; }
+
+function %transplant_41327_i32x4(i32x4, i32x4) -> i32x4 {
+block0(v0: i32x4, v1: i32x4):
+    v2 = bnot v0
+    v3 = bnot v0
+    v4 = bor v3, v1
+    v5 = icmp eq v2, v4
+    return v5
+}
+
+; function %transplant_41327_i32x4(i32x4, i32x4) -> i32x4 fast {
+;     const0 = 0x00000000000000000000000000000000
+;
+; block0(v0: i32x4, v1: i32x4):
+;     v6 = band v1, v0
+;     v7 = vconst.i32x4 const0
+;     v8 = icmp eq v6, v7  ; v7 = const0
+;     return v8
+; }
+
+function %transplant_38178_i32x4(i32x4, i32x4) -> i32x4 {
+block0(v0: i32x4, v1: i32x4):
+    v2 = icmp sge v0, v1
+    v3 = icmp sge v1, v0
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38178_i32x4(i32x4, i32x4) -> i32x4 fast {
+; block0(v0: i32x4, v1: i32x4):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %transplant_38685_i32x4(i32x4, i32x4) -> i32x4 {
+block0(v0: i32x4, v1: i32x4):
+    v2 = icmp uge v0, v1
+    v3 = icmp uge v1, v0
+    v4 = band v2, v3
+    return v4
+}
+
+; function %transplant_38685_i32x4(i32x4, i32x4) -> i32x4 fast {
+; block0(v0: i32x4, v1: i32x4):
+;     v5 = icmp eq v0, v1
+;     return v5
+; }
+
+function %icmp_eq_clz_one(i32) -> i8 {
+block0(v0: i32):
+    v1 = clz v0
+    v2 = iconst.i32 1
+    v3 = icmp eq v1, v2
+    return v3
+}
+
+; function %icmp_eq_clz_one(i32) -> i8 fast {
+; block0(v0: i32):
+;     v4 = iconst.i32 0x3fff_ffff
+;     v5 = icmp sgt v0, v4  ; v4 = 0x3fff_ffff
+;     return v5
+; }
+
+function %icmp_ne_clz_one(i64) -> i8 {
+block0(v0: i64):
+    v1 = clz v0
+    v2 = iconst.i64 1
+    v3 = icmp ne v1, v2
+    return v3
+}
+
+; function %icmp_ne_clz_one(i64) -> i8 fast {
+; block0(v0: i64):
+;     v4 = iconst.i64 0x3fff_ffff_ffff_ffff
+;     v5 = icmp sle v0, v4  ; v4 = 0x3fff_ffff_ffff_ffff
+;     return v5
+; }
+
+function %icmp_eq_band_high_mask_zero(i32) -> i8 {
+block0(v0: i32):
+    v1 = iconst.i32 0xffff_fff0
+    v2 = band v0, v1
+    v3 = iconst.i32 0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %icmp_eq_band_high_mask_zero(i32) -> i8 fast {
+; block0(v0: i32):
+;     v5 = iconst.i32 16
+;     v6 = icmp ult v0, v5  ; v5 = 16
+;     return v6
+; }
+
+function %icmp_ne_band_high_mask_zero(i64) -> i8 {
+block0(v0: i64):
+    v1 = iconst.i64 -256
+    v2 = band v0, v1
+    v3 = iconst.i64 0
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %icmp_ne_band_high_mask_zero(i64) -> i8 fast {
+; block0(v0: i64):
+;     v5 = iconst.i64 256
+;     v6 = icmp uge v0, v5  ; v5 = 256
+;     return v6
+; }
+
+function %icmp_eq_band_sign_bit_zero(i32) -> i8 {
+block0(v0: i32):
+    v1 = iconst.i32 0x8000_0000
+    v2 = band v0, v1
+    v3 = iconst.i32 0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %icmp_eq_band_sign_bit_zero(i32) -> i8 fast {
+; block0(v0: i32):
+;     v3 = iconst.i32 0
+;     v5 = icmp sge v0, v3  ; v3 = 0
+;     return v5
+; }
+
+function %icmp_ne_band_sign_bit_zero(i8) -> i8 {
+block0(v0: i8):
+    v1 = iconst.i8 0x80
+    v2 = band v0, v1
+    v3 = iconst.i8 0
+    v4 = icmp ne v2, v3
+    return v4
+}
+
+; function %icmp_ne_band_sign_bit_zero(i8) -> i8 fast {
+; block0(v0: i8):
+;     v3 = iconst.i8 0
+;     v5 = icmp slt v0, v3  ; v3 = 0
+;     return v5
+; }
+
+function %icmp_eq_band_non_high_mask_zero(i32) -> i8 {
+block0(v0: i32):
+    v1 = iconst.i32 0xffff_ff70
+    v2 = band v0, v1
+    v3 = iconst.i32 0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; function %icmp_eq_band_non_high_mask_zero(i32) -> i8 fast {
+; block0(v0: i32):
+;     v1 = iconst.i32 -144
+;     v2 = band v0, v1  ; v1 = -144
+;     v3 = iconst.i32 0
+;     v4 = icmp eq v2, v3  ; v3 = 0
+;     return v4
+; }
+

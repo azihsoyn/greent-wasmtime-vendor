@@ -1,0 +1,95 @@
+test compile precise-output
+target x86_64
+
+function %f0(i64, i64) -> i64, i64 {
+block0(v0: i64, v1: i64):
+    v2 = load.i64 v1
+    v3 = icmp eq v0, v2
+    v4 = uextend.i64 v3
+    v5 = select.i64 v3, v0, v1
+    return v4, v5
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   mov r8, qword ptr [rsi]
+;   cmp rdi, r8
+;   setz r9b
+;   movzx rax, r9b
+;   cmp rdi, r8
+;   mov rdx, rsi
+;   cmovz rdx, rdi
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movq (%rsi), %r8 ; trap: heap_oob
+;   cmpq %r8, %rdi
+;   sete %r9b
+;   movzbq %r9b, %rax
+;   cmpq %r8, %rdi
+;   movq %rsi, %rdx
+;   cmoveq %rdi, %rdx
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %f1(f64, i64) -> i64, f64 {
+block0(v0: f64, v1: i64):
+    v2 = load.f64 v1
+    v3 = fcmp eq v0, v2
+    v4 = uextend.i64 v3
+    v5 = select.f64 v3, v0, v0
+    return v4, v5
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   movsd xmm1, qword ptr [rdi]
+;   ucomisd xmm0, xmm1
+;   setnp al
+;   setz cl
+;   and eax, ecx
+;   movzx rax, al
+;   movdqa xmm2, xmm0
+;   cmpsd xmm2, xmm1, 0x0
+;   movdqa xmm1, xmm0
+;   movdqa xmm0, xmm2
+;   andps xmm0, xmm1
+;   andnps xmm2, xmm1
+;   orps xmm0, xmm2
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movsd (%rdi), %xmm1 ; trap: heap_oob
+;   ucomisd %xmm1, %xmm0
+;   setnp %al
+;   sete %cl
+;   andl %ecx, %eax
+;   movzbq %al, %rax
+;   movdqa %xmm0, %xmm2
+;   cmpeqsd %xmm1, %xmm2
+;   movdqa %xmm0, %xmm1
+;   movdqa %xmm2, %xmm0
+;   andps %xmm1, %xmm0
+;   andnps %xmm1, %xmm2
+;   orps %xmm2, %xmm0
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+

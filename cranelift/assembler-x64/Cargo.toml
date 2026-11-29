@@ -1,0 +1,27 @@
+[package]
+name = "cranelift-assembler-x64"
+description = "A Cranelift-specific x64 assembler"
+version = "0.140.0-dev"
+license = "Apache-2.0 WITH LLVM-exception"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arbitrary = { workspace = true, features = ["derive"], optional = true }
+
+[dev-dependencies]
+arbtest = { workspace = true }
+
+[build-dependencies]
+cranelift-assembler-x64-meta = { path = "meta", version = "0.140.0-dev" }
+cc = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true, features = ["std"] }
+
+[lints]
+workspace = true
+
+[features]
+# Enables the roundtrip fuzzer, which uses Intel XED as its disassembler
+# oracle. XED is downloaded and built by `build.rs`, which requires `curl`,
+# `tar`, Python 3.8+, and a C compiler for the target.
+fuzz = ['dep:arbitrary', 'dep:cc', 'dep:sha2']

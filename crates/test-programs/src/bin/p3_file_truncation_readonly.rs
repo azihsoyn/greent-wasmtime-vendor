@@ -1,0 +1,57 @@
+use wasip3::filesystem::types::{Descriptor, DescriptorFlags, ErrorCode, OpenFlags, PathFlags};
+
+const FILENAME: &str = "test.txt";
+const EXPECTED_CONTENTS: &[u8] = b"read only test file\n";
+
+async fn test_file_has_expected_contents(dir: &Descriptor) {
+    let file = dir
+        .open_at(
+            PathFlags::empty(),
+            FILENAME.to_string(),
+            OpenFlags::empty(),
+            DescriptorFlags::READ,
+        )
+        .await
+        .expect("open test.txt for reading");
+
+    let (read, result) = file.read_via_stream(0);
+    let read = read.collect().await;
+    result.await.expect("reading test.txt content");
+    drop(file);
+
+    assert_eq!(read, EXPECTED_CONTENTS, "expected untouched file contents");
+}
+
+async fn test_file_truncation_readonly(dir: &Descriptor) {
+    test_file_has_expected_contents(dir).await;
+
+    let err = dir
+        .open_at(
+            PathFlags::empty(),
+            FILENAME.to_string(),
+            OpenFlags::TRUNCATE,
+            DescriptorFlags::READ,
+        )
+        .await
+        .expect_err("opening file for truncation should fail");
+    assert!(
+        matches!(err, ErrorCode::NotPermitted),
+        "opening file for truncation should fail with ErrorCode::NotPermitted, got {err:?}"
+    );
+
+    test_file_has_expected_contents(dir).await;
+}
+
+fn main() {
+    wit_bindgen::block_on(async {
+        let preopens = wasip3::filesystem::preopens::get_directories();
+        let (dir, _) = preopens
+            .iter()
+            .find(|(_, path)| path == "readonly")
+            .expect("find preopen named readonly");
+
+        test_file_truncation_readonly(dir).await;
+        Ok::<(), ()>(())
+    })
+    .unwrap()
+}

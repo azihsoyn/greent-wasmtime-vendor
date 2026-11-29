@@ -1,0 +1,101 @@
+; Inline stack probes in a `preserve_all` function must not clobber any
+; registers, since they run before registers are saved. With five or more
+; probes, other ABIs use a probe loop with %r11 as a temporary;
+; `preserve_all` always uses the unrolled probes, which use no registers.
+test compile precise-output
+set enable_probestack=true
+set probestack_strategy=inline
+target x86_64
+
+function %preserve_all(i64) preserve_all {
+    ss0 = explicit_slot 20480
+block0(v0: i64):
+    v1 = stack_addr.i64 ss0
+    store v0, v1
+    return
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+;   sub rsp, 0x1000
+;   mov dword ptr [rsp], 0x0
+;   sub rsp, 0x1000
+;   mov dword ptr [rsp], 0x0
+;   sub rsp, 0x1000
+;   mov dword ptr [rsp], 0x0
+;   sub rsp, 0x1000
+;   mov dword ptr [rsp], 0x0
+;   sub rsp, 0x1000
+;   mov dword ptr [rsp], 0x0
+;   add rsp, 0x5000
+;   sub rsp, 0x5010
+;   mov qword ptr [rsp+0x5000], rdi
+; block0:
+;   mov qword ptr [rsp+<offset:1>], rdi
+;   mov rdi, qword ptr [rsp+0x5000]
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+;   subq $0x1000, %rsp
+;   movl $0, (%rsp)
+;   subq $0x1000, %rsp
+;   movl $0, (%rsp)
+;   subq $0x1000, %rsp
+;   movl $0, (%rsp)
+;   subq $0x1000, %rsp
+;   movl $0, (%rsp)
+;   subq $0x1000, %rsp
+;   movl $0, (%rsp)
+;   addq $0x5000, %rsp
+;   subq $0x5010, %rsp
+;   movq %rdi, 0x5000(%rsp)
+; block1: ; offset 0x60
+;   movq %rdi, (%rsp)
+;   movq 0x5000(%rsp), %rdi
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %system_v(i64) system_v {
+    ss0 = explicit_slot 20480
+block0(v0: i64):
+    v1 = stack_addr.i64 ss0
+    store v0, v1
+    return
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+;   stack_probe_loop r11, frame_size=20480, guard_size=4096
+;   sub rsp, 0x5000
+; block0:
+;   mov qword ptr [rsp+<offset:1>], rdi
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+;   movq %rsp, %r11
+;   subq $0x5000, %r11
+;   subq $0x1000, %rsp
+;   movl $0, (%rsp)
+;   cmpq %rsp, %r11
+;   jne 0xe
+;   addq $0x5000, %rsp
+;   subq $0x5000, %rsp
+; block1: ; offset 0x33
+;   movq %rdi, (%rsp)
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+

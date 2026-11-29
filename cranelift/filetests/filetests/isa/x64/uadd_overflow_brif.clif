@@ -1,0 +1,433 @@
+test compile precise-output
+set opt_level=speed
+target x86_64
+
+function %uadd_bool_unused(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+  v2, v3 = uadd_overflow v0, v1
+  brif v3, block1, block2
+
+block1:
+  v4 = iconst.i64 1
+  return v4
+
+block2:
+  v5 = iconst.i64 2
+  return v5
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   add rdi, rsi
+;   jb      label2; j label1
+; block1:
+;   mov eax, 0x2
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+; block2:
+;   mov eax, 0x1
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   addq %rsi, %rdi
+;   jb 0x17
+; block2: ; offset 0xd
+;   movl $2, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+; block3: ; offset 0x17
+;   movl $1, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %uadd_bool_unused_i32(i32, i32) -> i32 {
+block0(v0: i32, v1: i32):
+  v2, v3 = uadd_overflow v0, v1
+  brif v3, block1, block2
+
+block1:
+  v4 = iconst.i32 1
+  return v4
+
+block2:
+  v5 = iconst.i32 2
+  return v5
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   add edi, esi
+;   jb      label2; j label1
+; block1:
+;   mov eax, 0x2
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+; block2:
+;   mov eax, 0x1
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   addl %esi, %edi
+;   jb 0x16
+; block2: ; offset 0xc
+;   movl $2, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+; block3: ; offset 0x16
+;   movl $1, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %uadd_used_in_dominated_block(i32, i32) -> i32 {
+block0(v0: i32, v1: i32):
+  v2, v3 = uadd_overflow v0, v1
+  brif v3, block1, block2
+
+block1:
+  v4 = iadd v2, v0
+  return v4
+
+block2:
+  v5 = iconst.i32 2
+  return v5
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   mov r8, rdi
+;   add r8d, esi
+;   jb      label2; j label1
+; block1:
+;   mov eax, 0x2
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+; block2:
+;   lea eax, ptr [r8+rdi*1]
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movq %rdi, %r8
+;   addl %esi, %r8d
+;   jb 0x1a
+; block2: ; offset 0x10
+;   movl $2, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+; block3: ; offset 0x1a
+;   leal (%r8, %rdi), %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %uadd_used_between_def_and_branch(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+  v2, v3 = uadd_overflow v0, v1
+  store.i64 v2, v1
+  brif v3, block1, block2
+
+block1:
+  return v2
+
+block2:
+  v6 = iconst.i64 2
+  return v6
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   mov rax, rdi
+;   add rax, rsi
+;   mov qword ptr [rsi], rax
+;   add rdi, rsi
+;   jb      label2; j label1
+; block1:
+;   mov eax, 0x2
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+; block2:
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movq %rdi, %rax
+;   addq %rsi, %rax
+;   movq %rax, (%rsi) ; trap: heap_oob
+;   addq %rsi, %rdi
+;   jb 0x20
+; block2: ; offset 0x16
+;   movl $2, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+; block3: ; offset 0x20
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %uflags_materialized(i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64):
+  v3, v4 = uadd_overflow v0, v1
+  v5 = uextend.i64 v4
+  v6 = iadd v5, v2
+  brif v4, block1, block2
+
+block1:
+  v7 = iadd v3, v6
+  return v7
+
+block2:
+  v8 = iconst.i64 2
+  return v8
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   mov r9, rdi
+;   add r9, rsi
+;   setb r11b
+;   add rdi, rsi
+;   jb      label2; j label1
+; block1:
+;   mov eax, 0x2
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+; block2:
+;   movzx rax, r11b
+;   lea rax, ptr [rax+rdx*1]
+;   lea rax, ptr [r9+rax*1]
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movq %rdi, %r9
+;   addq %rsi, %r9
+;   setb %r11b
+;   addq %rsi, %rdi
+;   jb 0x21
+; block2: ; offset 0x17
+;   movl $2, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+; block3: ; offset 0x21
+;   movzbq %r11b, %rax
+;   addq %rdx, %rax
+;   addq %r9, %rax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %ubranch_in_different_block(i32, i32) -> i32 {
+block0(v0: i32, v1: i32):
+  v2, v3 = uadd_overflow v0, v1
+  v4 = iadd v2, v0
+  jump block2
+
+block1:
+  return v4
+
+block2:
+  brif v3, block1, block3
+
+block3:
+  return v2
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   mov rax, rdi
+;   add eax, esi
+;   jmp     label1
+; block1:
+;   mov r8, rdi
+;   add r8d, esi
+;   jb      label3; j label2
+; block2:
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+; block3:
+;   lea eax, ptr [rax+rdi*1]
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movq %rdi, %rax
+;   addl %esi, %eax
+; block2: ; offset 0x9
+;   movq %rdi, %r8
+;   addl %esi, %r8d
+;   jb 0x1a
+; block3: ; offset 0x15
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+; block4: ; offset 0x1a
+;   addl %edi, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %no_load_sinking(i64) -> i8 {
+block0(v0: i64):
+  v1 = load.i64 v0
+  v2, v3 = uadd_overflow v0, v1
+  brif v3, block1(v3), block2
+
+block1(v4: i8):
+  return v4
+
+block2:
+  v5 = iconst.i8 42
+  return v5
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   mov rsi, qword ptr [rdi]
+;   mov r8, rdi
+;   add r8, rsi
+;   setb al
+;   add rdi, rsi
+;   jb      label2; j label1
+; block1:
+;   mov eax, 0x2a
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+; block2:
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movq (%rdi), %rsi ; trap: heap_oob
+;   movq %rdi, %r8
+;   addq %rsi, %r8
+;   setb %al
+;   addq %rsi, %rdi
+;   jb 0x23
+; block2: ; offset 0x19
+;   movl $0x2a, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+; block3: ; offset 0x23
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %no_load_sinking_sum_used_between(i64, i32) -> i32 {
+block0(v0: i64, v1: i32):
+  v2 = load.i32 v0
+  v3, v4 = uadd_overflow v1, v2
+  v5 = iadd v3, v1
+  brif v4, block1(v5), block2
+
+block1(v6: i32):
+  return v6
+
+block2:
+  return v1
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   mov edi, dword ptr [rdi]
+;   mov r8, rsi
+;   add r8d, edi
+;   mov rax, rsi
+;   jb      label2; j label1
+; block1:
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+; block2:
+;   lea eax, ptr [r8+rax*1]
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movl (%rdi), %edi ; trap: heap_oob
+;   movq %rsi, %r8
+;   addl %edi, %r8d
+;   movq %rsi, %rax
+;   jb 0x1a
+; block2: ; offset 0x15
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+; block3: ; offset 0x1a
+;   addl %r8d, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+

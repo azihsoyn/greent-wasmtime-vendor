@@ -1,0 +1,114 @@
+test compile precise-output
+target pulley64 big_endian
+
+function %store_i32(i32, i64) {
+block0(v0: i32, v1: i64):
+    store notrap v0, v1
+    return
+}
+
+; VCode:
+; block0:
+;   xstore32 x1+0, x0 // flags =  notrap
+;   ret
+;
+; Disassembled:
+; xstore32be_o32 x1, 0, x0
+; ret
+
+function %store_i64(i64, i64) {
+block0(v0: i64, v1: i64):
+    store notrap v0, v1
+    return
+}
+
+; VCode:
+; block0:
+;   xstore64 x1+0, x0 // flags =  notrap
+;   ret
+;
+; Disassembled:
+; xstore64be_o32 x1, 0, x0
+; ret
+
+function %store_i32_with_offset(i32, i64) {
+block0(v0: i32, v1: i64):
+    store notrap v0, v1+4
+    return
+}
+
+; VCode:
+; block0:
+;   xstore32 x1+4, x0 // flags =  notrap
+;   ret
+;
+; Disassembled:
+; xstore32be_o32 x1, 4, x0
+; ret
+
+function %store_i64_with_offset(i64, i64) {
+block0(v0: i64, v1: i64):
+    store notrap v0, v1+8
+    return
+}
+
+; VCode:
+; block0:
+;   xstore64 x1+8, x0 // flags =  notrap
+;   ret
+;
+; Disassembled:
+; xstore64be_o32 x1, 8, x0
+; ret
+
+function %store_i128(i128, i64) {
+block0(v0: i128, v1: i64):
+    store.i128 notrap v0, v1
+    return
+}
+
+; VCode:
+; block0:
+;   xstore64 x2+0, x1 // flags =  notrap
+;   xstore64 x2+8, x0 // flags =  notrap
+;   ret
+;
+; Disassembled:
+; xstore64be_o32 x2, 0, x1
+; xstore64be_o32 x2, 8, x0
+; ret
+
+function %store_i128_offset(i128, i64) {
+block0(v0: i128, v1: i64):
+    store.i128 notrap v0, v1+16
+    return
+}
+
+; VCode:
+; block0:
+;   xstore64 x2+16, x1 // flags =  notrap
+;   xstore64 x2+24, x0 // flags =  notrap
+;   ret
+;
+; Disassembled:
+; xstore64be_o32 x2, 16, x1
+; xstore64be_o32 x2, 24, x0
+; ret
+
+function %store_i128_trapping(i128, i64) {
+block0(v0: i128, v1: i64):
+    store.i128 v0, v1
+    return
+}
+
+; VCode:
+; block0:
+;   xstore64be_z x2, 0, x1 // trap=TrapCode(253)
+;   xstore64be_z x2, 8, x0 // trap=TrapCode(253)
+;   ret
+;
+; Disassembled:
+; xstore64be_z x2, 0, x1
+; xstore64be_z x2, 8, x0
+; ret
+
