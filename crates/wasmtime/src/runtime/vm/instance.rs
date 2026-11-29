@@ -1093,7 +1093,7 @@ impl Instance {
             ensure!(!seg.needs_gc_rooting, "per-thread element segments hold funcrefs only");
             passive.push(seg.elements.iter().copied().collect());
         }
-        Ok(ThreadTemplate { tables, passive })
+        Ok(ThreadTemplate { tables, passive, modules: None })
     }
 
     /// greent patch: where this instance's `VMTableDefinition`s start.
@@ -1975,7 +1975,6 @@ impl<T: InstanceLayout> Drop for OwnedInstance<T> {
     }
 }
 
-#[derive(Debug)]
 /// greent patch: an instance's tables (type and funcref addresses) and passive
 /// element segments right after instantiation, from which other stores build
 /// their per-thread copies (`Store::adopt_shared_module`). The funcrefs point
@@ -1983,6 +1982,19 @@ impl<T: InstanceLayout> Drop for OwnedInstance<T> {
 pub struct ThreadTemplate {
     pub(crate) tables: Vec<(wasmtime_environ::Table, Vec<usize>)>,
     pub(crate) passive: Vec<Vec<ValRaw>>,
+    /// The module registry of the instance's store, shared with the stores
+    /// that adopt the module; `None` if it cannot be shared.
+    pub(crate) modules: Option<alloc::sync::Arc<crate::module::ModuleRegistry>>,
+}
+
+impl core::fmt::Debug for ThreadTemplate {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ThreadTemplate")
+            .field("tables", &self.tables)
+            .field("passive", &self.passive.len())
+            .field("shares_modules", &self.modules.is_some())
+            .finish()
+    }
 }
 
 // SAFETY: plain addresses and raw values, only read; see the type's docs.
