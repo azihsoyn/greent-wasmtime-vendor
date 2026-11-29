@@ -1274,6 +1274,8 @@ where
                 Address::try_from(addr).and_then(|addr| state.checked_store(addr, val, mem_flags)),
             )
         }
+        // Only a hint, which never traps.
+        Opcode::Prefetch => ControlFlow::Continue,
         Opcode::Fence => {
             // The interpreter always runs in a single threaded context, so we don't
             // actually need to emit a fence here.

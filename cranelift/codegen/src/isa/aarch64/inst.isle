@@ -126,6 +126,11 @@
         (mem AMode)
         (flags MemFlagsData))
 
+       ;; A prefetch of the memory at `mem` for reading (`prfm pldl1keep`).
+       ;; It never faults.
+       (Prfm
+        (mem AMode))
+
        ;; An 8-bit store.
        (Store8
         (rd Reg)
@@ -5902,6 +5907,10 @@
         dst))
 
 ;; Helper for creating a `SequencePoint` instruction.
+(decl aarch64_prfm (AMode) SideEffectNoResult)
+(rule (aarch64_prfm amode)
+      (SideEffectNoResult.Inst (MInst.Prfm amode)))
+
 (decl a64_sequence_point () SideEffectNoResult)
 (rule (a64_sequence_point)
       (SideEffectNoResult.Inst (MInst.SequencePoint)))
