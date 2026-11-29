@@ -13,7 +13,9 @@
 use crate::inst_predicates::is_pure_for_egraph;
 use crate::ir::{Block, Function, Inst, InstructionData, Opcode, Value, ValueDef};
 use crate::settings::ScheduleFor;
+use alloc::collections::BinaryHeap;
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 use cranelift_entity::SecondaryMap;
 
 /// Values that a block may keep at once in the new order. With more of them
@@ -32,6 +34,12 @@ const STEP_N2: u32 = 1;
 /// On Neoverse V3, for blocks that would keep more than `MAX_LIVE` values.
 /// With 1 or 2, xchacha20 gets less fast there.
 const STEP_V3_MANY: u32 = 3;
+
+/// Outside loops, blocks with this many instructions get the order of
+/// `by_start`, for a CPU that starts `WIDTH` instructions per cycle. In
+/// siphash's loop, that order is slower on Neoverse N2 than the one by height.
+const LONG: usize = 32;
+const WIDTH: u32 = 4;
 
 /// Cycles from an instruction to the ones that use its result, roughly.
 fn latency(func: &Function, inst: Inst, uses: &SecondaryMap<Value, u32>) -> u32 {
@@ -64,20 +72,25 @@ fn constant(func: &Function, v: Value) -> bool {
     })
 }
 
+/// Whether a block jumps back to itself.
+fn is_loop(func: &Function, block: Block) -> bool {
+    let dfg = &func.dfg;
+    func.layout.last_inst(block).is_some_and(|end| {
+        dfg.insts[end]
+            .branch_destination(&dfg.jump_tables, &dfg.exception_tables)
+            .iter()
+            .any(|to| to.block(&dfg.value_lists) == block)
+    })
+}
+
 /// Whether a block is a whole loop that does little but compute: it jumps back
 /// to itself, calls nothing, works on integers only, and at most one in 16 of
 /// its instructions uses memory. SIMD table lookups need given registers, and
 /// another order can add moves to them. With `straight`, longer blocks that are
 /// not loops count too, if at most one in 8 instructions uses memory.
 fn computes(func: &Function, block: Block, straight: bool) -> bool {
-    let Some(end) = func.layout.last_inst(block) else {
-        return false;
-    };
     let dfg = &func.dfg;
-    let is_loop = dfg.insts[end]
-        .branch_destination(&dfg.jump_tables, &dfg.exception_tables)
-        .iter()
-        .any(|to| to.block(&dfg.value_lists) == block);
+    let is_loop = is_loop(func, block);
     if !is_loop && !straight {
         return false;
     }
@@ -161,12 +174,19 @@ pub(crate) fn do_schedule(func: &mut Function, cpu: ScheduleFor) {
                 }
             }
         }
-        // What an instruction uses is never less high than itself, and the
-        // sort is stable, so it stays before the instruction.
-        for &(step, max_live) in orders {
+        let start = body.len() >= LONG && !is_loop(func, b) && start_enabled();
+        let start = start.then_some((None, MAX_LIVE));
+        let orders = orders.iter().map(|&(step, live)| (Some(step), live));
+        for (step, max_live) in start.into_iter().chain(orders) {
             new.clear();
-            new.extend_from_slice(body);
-            new.sort_by_key(|&i| core::cmp::Reverse(height[i] / step));
+            if let Some(step) = step {
+                // What an instruction uses is never less high than itself, and
+                // the sort is stable, so it stays before the instruction.
+                new.extend_from_slice(body);
+                new.sort_by_key(|&i| Reverse(height[i] / step));
+            } else {
+                by_start(func, body, &height, &uses, &mut new);
+            }
             new.push(end);
             if live(func, b, &new, &outside, &mut counted) > max_live {
                 continue;
@@ -180,6 +200,87 @@ pub(crate) fn do_schedule(func: &mut Function, cpu: ScheduleFor) {
             break;
         }
     }
+}
+
+/// Puts instructions in the order in which a CPU could start them, the highest
+/// first among those that are ready. An instruction then comes some places
+/// after the ones it waits for, where the order by height often puts it next
+/// to them.
+fn by_start(
+    func: &Function,
+    body: &[Inst],
+    height: &SecondaryMap<Inst, u32>,
+    uses: &SecondaryMap<Value, u32>,
+    order: &mut Vec<Inst>,
+) {
+    let mut place: SecondaryMap<Inst, Option<u32>> = SecondaryMap::new();
+    // For each instruction, the ones that wait for it, how many it waits for,
+    // and the cycle in which all of those are done.
+    let mut users: Vec<Vec<usize>> = Vec::new();
+    let mut waits: Vec<u32> = Vec::new();
+    let mut done: Vec<u32> = Vec::new();
+    users.resize_with(body.len(), Vec::new);
+    waits.resize(body.len(), 0);
+    done.resize(body.len(), 0);
+    let mut last_effect: Option<usize> = None;
+    for (i, &inst) in body.iter().enumerate() {
+        for v in func.dfg.inst_values(inst) {
+            if let Some(def) = func.dfg.value_def(v).inst()
+                && let Some(def) = place[def]
+            {
+                users[def as usize].push(i);
+                waits[i] += 1;
+            }
+        }
+        // Instructions with effects keep their order among themselves.
+        if !is_pure_for_egraph(func, inst)
+            && let Some(before) = last_effect.replace(i)
+        {
+            users[before].push(i);
+            waits[i] += 1;
+        }
+        place[inst] = Some(i as u32);
+    }
+    // Instructions that wait for none, by the cycle in which they can start,
+    // and those of them that can start now.
+    let mut later: BinaryHeap<Reverse<(u32, usize)>> = BinaryHeap::new();
+    let mut ready: BinaryHeap<(u32, Reverse<usize>)> = BinaryHeap::new();
+    later.extend(
+        (0..body.len())
+            .filter(|&i| waits[i] == 0)
+            .map(|i| Reverse((0, i))),
+    );
+    let (mut cycle, mut started) = (0, 0);
+    loop {
+        while let Some(&Reverse((at, i))) = later.peek()
+            && at <= cycle
+        {
+            later.pop();
+            ready.push((height[body[i]], Reverse(i)));
+        }
+        let Some((_, Reverse(i))) = ready.pop() else {
+            let Some(&Reverse((at, _))) = later.peek() else {
+                break;
+            };
+            (cycle, started) = (at, 0);
+            continue;
+        };
+        order.push(body[i]);
+        let takes = latency(func, body[i], uses);
+        for &user in &users[i] {
+            done[user] = done[user].max(cycle + takes);
+            waits[user] -= 1;
+            if waits[user] == 0 {
+                later.push(Reverse((done[user], user)));
+            }
+        }
+        // What becomes a part of another instruction does not count.
+        started += u32::from(takes != 0);
+        if started == WIDTH {
+            (cycle, started) = (cycle + 1, 0);
+        }
+    }
+    debug_assert_eq!(order.len(), body.len());
 }
 
 /// The block that makes a value.
@@ -235,5 +336,19 @@ fn enabled() -> bool {
 
 #[cfg(not(feature = "std"))]
 fn enabled() -> bool {
+    true
+}
+
+/// Turns off `by_start` alone.
+#[cfg(feature = "std")]
+fn start_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("GREENT_CRANELIFT_START_ORDER").is_none_or(|v| v != "0")
+    })
+}
+
+#[cfg(not(feature = "std"))]
+fn start_enabled() -> bool {
     true
 }
