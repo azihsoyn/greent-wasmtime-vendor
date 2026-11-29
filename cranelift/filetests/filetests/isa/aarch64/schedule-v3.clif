@@ -1,0 +1,200 @@
+; greent patch: for Neoverse V3, loops that keep many values are reordered too.
+test compile precise-output
+set opt_level=speed
+set schedule_for=neoverse_v3
+target aarch64
+
+function %chacha(i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32) -> i32 {
+block0(v0: i32, v1: i32, v2: i32, v3: i32, v4: i32, v5: i32, v6: i32, v7: i32, v8: i32, v9: i32, v10: i32, v11: i32, v12: i32):
+    jump block1(v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12)
+
+block1(v20: i32, v21: i32, v22: i32, v23: i32, v24: i32, v25: i32, v26: i32, v27: i32, v28: i32, v29: i32, v30: i32, v31: i32, v32: i32):
+    v101 = iconst.i32 16
+    v102 = iconst.i32 12
+    v103 = iconst.i32 8
+    v104 = iconst.i32 7
+    v105 = iadd v20, v23
+    v106 = bxor v29, v105
+    v107 = rotl v106, v101
+    v108 = iadd v26, v107
+    v109 = bxor v23, v108
+    v110 = rotl v109, v102
+    v111 = iadd v105, v110
+    v112 = bxor v107, v111
+    v113 = rotl v112, v103
+    v114 = iadd v108, v113
+    v115 = bxor v110, v114
+    v116 = rotl v115, v104
+    v117 = iadd v21, v24
+    v118 = bxor v30, v117
+    v119 = rotl v118, v101
+    v120 = iadd v27, v119
+    v121 = bxor v24, v120
+    v122 = rotl v121, v102
+    v123 = iadd v117, v122
+    v124 = bxor v119, v123
+    v125 = rotl v124, v103
+    v126 = iadd v120, v125
+    v127 = bxor v122, v126
+    v128 = rotl v127, v104
+    v129 = iadd v22, v25
+    v130 = bxor v31, v129
+    v131 = rotl v130, v101
+    v132 = iadd v28, v131
+    v133 = bxor v25, v132
+    v134 = rotl v133, v102
+    v135 = iadd v129, v134
+    v136 = bxor v131, v135
+    v137 = rotl v136, v103
+    v138 = iadd v132, v137
+    v139 = bxor v134, v138
+    v140 = rotl v139, v104
+    v141 = iconst.i32 1
+    v142 = isub v32, v141
+    brif v142, block1(v111, v123, v135, v128, v140, v116, v138, v114, v126, v113, v125, v137, v142), block2(v111, v123, v135, v128, v140, v116, v138, v114, v126, v113, v125, v137, v142)
+
+block2(v40: i32, v41: i32, v42: i32, v43: i32, v44: i32, v45: i32, v46: i32, v47: i32, v48: i32, v49: i32, v50: i32, v51: i32, v52: i32):
+    v143 = bxor v40, v41
+    v144 = bxor v143, v42
+    v145 = bxor v144, v43
+    v146 = bxor v145, v44
+    v147 = bxor v146, v45
+    v148 = bxor v147, v46
+    v149 = bxor v148, v47
+    v150 = bxor v149, v48
+    v151 = bxor v150, v49
+    v152 = bxor v151, v50
+    v153 = bxor v152, v51
+    return v153
+}
+
+; VCode:
+;   stp fp, lr, [sp, #-16]!
+;   mov fp, sp
+; block0:
+;   ldr w9, [sp, #16]
+;   ldr w12, [sp, #24]
+;   ldr w11, [sp, #32]
+;   ldr w10, [sp, #40]
+;   ldr w8, [sp, #48]
+;   b label1
+; block1:
+;   add w0, w0, w3
+;   add w1, w1, w4
+;   add w2, w2, w5
+;   eor w12, w12, w0
+;   extr w12, w12, #16
+;   add w13, w6, w12
+;   eor w6, w11, w1
+;   extr w11, w6, #16
+;   add w6, w7, w11
+;   eor w7, w10, w2
+;   extr w10, w7, #16
+;   add w7, w9, w10
+;   eor w3, w3, w13
+;   extr w14, w3, #20
+;   add w0, w0, w14
+;   eor w3, w4, w6
+;   extr w3, w3, #20
+;   add w1, w1, w3
+;   eor w4, w5, w7
+;   extr w4, w4, #20
+;   add w2, w2, w4
+;   eor w5, w11, w1
+;   extr w11, w5, #24
+;   add w9, w6, w11
+;   eor w5, w10, w2
+;   extr w10, w5, #24
+;   add w6, w7, w10
+;   eor w5, w12, w0
+;   extr w12, w5, #24
+;   add w7, w13, w12
+;   sub w8, w8, #1
+;   eor w3, w3, w9
+;   extr w3, w3, #25
+;   eor w4, w4, w6
+;   extr w4, w4, #25
+;   eor w5, w14, w7
+;   extr w5, w5, #25
+;   cbnz w8, label2 ; b label3
+; block2:
+;   b label1
+; block3:
+;   eor w0, w0, w1
+;   eor w0, w0, w2
+;   eor w0, w0, w3
+;   eor w0, w0, w4
+;   eor w0, w0, w5
+;   eor w0, w0, w6
+;   eor w0, w0, w7
+;   eor w0, w0, w9
+;   eor w0, w0, w12
+;   eor w0, w0, w11
+;   eor w0, w0, w10
+;   ldp fp, lr, [sp], #16
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   stp x29, x30, [sp, #-0x10]!
+;   mov x29, sp
+; block1: ; offset 0x8
+;   ldur w9, [sp, #0x10]
+;   ldur w12, [sp, #0x18]
+;   ldur w11, [sp, #0x20]
+;   ldur w10, [sp, #0x28]
+;   ldur w8, [sp, #0x30]
+; block2: ; offset 0x1c
+;   add w0, w0, w3
+;   add w1, w1, w4
+;   add w2, w2, w5
+;   eor w12, w12, w0
+;   ror w12, w12, #0x10
+;   add w13, w6, w12
+;   eor w6, w11, w1
+;   ror w11, w6, #0x10
+;   add w6, w7, w11
+;   eor w7, w10, w2
+;   ror w10, w7, #0x10
+;   add w7, w9, w10
+;   eor w3, w3, w13
+;   ror w14, w3, #0x14
+;   add w0, w0, w14
+;   eor w3, w4, w6
+;   ror w3, w3, #0x14
+;   add w1, w1, w3
+;   eor w4, w5, w7
+;   ror w4, w4, #0x14
+;   add w2, w2, w4
+;   eor w5, w11, w1
+;   ror w11, w5, #0x18
+;   add w9, w6, w11
+;   eor w5, w10, w2
+;   ror w10, w5, #0x18
+;   add w6, w7, w10
+;   eor w5, w12, w0
+;   ror w12, w5, #0x18
+;   add w7, w13, w12
+;   sub w8, w8, #1
+;   eor w3, w3, w9
+;   ror w3, w3, #0x19
+;   eor w4, w4, w6
+;   ror w4, w4, #0x19
+;   eor w5, w14, w7
+;   ror w5, w5, #0x19
+;   cbnz w8, #0x1c
+; block3: ; offset 0xb4
+;   eor w0, w0, w1
+;   eor w0, w0, w2
+;   eor w0, w0, w3
+;   eor w0, w0, w4
+;   eor w0, w0, w5
+;   eor w0, w0, w6
+;   eor w0, w0, w7
+;   eor w0, w0, w9
+;   eor w0, w0, w12
+;   eor w0, w0, w11
+;   eor w0, w0, w10
+;   ldp x29, x30, [sp], #0x10
+;   ret
+

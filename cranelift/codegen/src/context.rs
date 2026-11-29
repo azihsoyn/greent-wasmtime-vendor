@@ -209,7 +209,7 @@ impl Context {
             ) {
                 crate::share_addend::do_share_addends(&mut self.func);
                 // greent patch: the order within blocks (`schedule.rs`).
-                crate::schedule::do_schedule(&mut self.func);
+                crate::schedule::do_schedule(&mut self.func, isa.flags().schedule_for());
                 self.verify_if(isa)?;
             }
         }

@@ -1,0 +1,99 @@
+; greent patch: for Neoverse N2, code outside loops is reordered too.
+test compile precise-output
+set opt_level=speed
+set schedule_for=neoverse_n2
+target aarch64
+
+function %sip2(i64, i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64, v3: i64):
+    v11 = iconst.i64 13
+    v12 = iconst.i64 32
+    v13 = iconst.i64 16
+    v14 = iconst.i64 21
+    v15 = iconst.i64 17
+    v16 = iadd v0, v1
+    v17 = rotl v1, v11
+    v18 = bxor v17, v16
+    v19 = rotl v16, v12
+    v20 = iadd v2, v3
+    v21 = rotl v3, v13
+    v22 = bxor v21, v20
+    v23 = iadd v19, v22
+    v24 = rotl v22, v14
+    v25 = bxor v24, v23
+    v26 = iadd v20, v18
+    v27 = rotl v18, v15
+    v28 = bxor v27, v26
+    v29 = rotl v26, v12
+    v30 = iadd v23, v28
+    v31 = rotl v28, v11
+    v32 = bxor v31, v30
+    v33 = rotl v30, v12
+    v34 = iadd v29, v25
+    v35 = rotl v25, v13
+    v36 = bxor v35, v34
+    v37 = iadd v33, v36
+    v38 = rotl v36, v14
+    v39 = bxor v38, v37
+    v40 = iadd v34, v32
+    v41 = rotl v32, v15
+    v42 = bxor v41, v40
+    v43 = rotl v40, v12
+    v44 = bxor v37, v42
+    v45 = bxor v43, v39
+    v46 = bxor v44, v45
+    return v46
+}
+
+; VCode:
+; block0:
+;   add x5, x0, x1
+;   add x4, x2, x3
+;   eor x0, x4, x3, ROR 48
+;   eor x3, x5, x1, ROR 51
+;   extr x1, x5, #32
+;   add x2, x1, x0
+;   add x4, x4, x3
+;   eor x1, x4, x3, ROR 47
+;   eor x0, x2, x0, ROR 43
+;   add x2, x2, x1
+;   extr x3, x4, #32
+;   add x3, x3, x0
+;   eor x0, x3, x0, ROR 48
+;   eor x1, x2, x1, ROR 51
+;   extr x2, x2, #32
+;   add x2, x2, x0
+;   add x3, x3, x1
+;   eor x1, x3, x1, ROR 47
+;   eor x0, x2, x0, ROR 43
+;   eor x1, x2, x1
+;   eor x0, x0, x3, ROR 32
+;   eor x0, x1, x0
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   add x5, x0, x1
+;   add x4, x2, x3
+;   eor x0, x4, x3, ror #48
+;   eor x3, x5, x1, ror #51
+;   ror x1, x5, #0x20
+;   add x2, x1, x0
+;   add x4, x4, x3
+;   eor x1, x4, x3, ror #47
+;   eor x0, x2, x0, ror #43
+;   add x2, x2, x1
+;   ror x3, x4, #0x20
+;   add x3, x3, x0
+;   eor x0, x3, x0, ror #48
+;   eor x1, x2, x1, ror #51
+;   ror x2, x2, #0x20
+;   add x2, x2, x0
+;   add x3, x3, x1
+;   eor x1, x3, x1, ror #47
+;   eor x0, x2, x0, ror #43
+;   eor x1, x2, x1
+;   eor x0, x0, x3, ror #32
+;   eor x0, x1, x0
+;   ret
+
