@@ -1,0 +1,64 @@
+test compile precise-output
+set opt_level=speed
+target x86_64
+
+function %copy(i64) {
+block0(v0: i64):
+    v1 = iconst.i32 -4096
+    jump block1(v1)
+
+block1(v2: i32):
+    v3 = iconst.i32 0x17000
+    v4 = iadd v2, v3
+    v5 = uextend.i64 v4
+    v6 = iadd v0, v5
+    v7 = load.i32 v6
+    v8 = iconst.i32 0x15000
+    v9 = iadd v2, v8
+    v10 = uextend.i64 v9
+    v11 = iadd v0, v10
+    store v7, v11+8
+    v12 = iconst.i32 4
+    v13 = iadd v2, v12
+    brif v13, block1(v13), block2
+
+block2:
+    return
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   movl $0xfffff000, %esi
+;   jmp     label1
+; block1:
+;   movslq %esi, %r8
+;   movl 0x17000(%rdi, %r8), %r9d
+;   movl %r9d, 0x15008(%rdi, %r8)
+;   addl $0x4, %esi
+;   jnz     label2; j label3
+; block2:
+;   jmp     label1
+; block3:
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movl $0xfffff000, %esi
+; block2: ; offset 0x9
+;   movslq %esi, %r8
+;   movl 0x17000(%rdi, %r8), %r9d ; trap: heap_oob
+;   movl %r9d, 0x15008(%rdi, %r8) ; trap: heap_oob
+;   addl $4, %esi
+;   jne 9
+; block3: ; offset 0x21
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+

@@ -202,6 +202,18 @@ impl Context {
 
         if opt_level != OptLevel::None {
             self.egraph_pass(isa, ctrl_plane)?;
+            // greent patch: addresses in counted loops (`loop_address.rs`).
+            let arch = isa.triple().architecture;
+            let aarch64 = matches!(arch, target_lexicon::Architecture::Aarch64(_));
+            if aarch64 || arch == target_lexicon::Architecture::X86_64 {
+                crate::loop_address::do_loop_addresses(
+                    &mut self.func,
+                    &self.cfg,
+                    &self.loop_analysis,
+                    aarch64,
+                );
+                self.verify_if(isa)?;
+            }
             // greent patch: shared addends (`share_addend.rs`).
             if matches!(
                 isa.triple().architecture,
