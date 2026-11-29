@@ -118,6 +118,7 @@ impl FuncTranslator {
         parse_function_body(validator, reader, &mut builder, environ)?;
 
         builder.finalize(environ.target_config());
+        duplicate_returns(func);
         crate::alias_region::debug_assert_all_mem_insts_have_alias_regions(func);
         log::trace!("translated Wasm to CLIF:\n{}", func.display());
         Ok(())
@@ -305,6 +306,71 @@ fn declare_locals(
 ///
 /// This assumes that the local variable declarations have already been parsed and function
 /// arguments and locals are declared in the builder.
+/// greent patch (on unless `GREENT_CRANELIFT_DUP_RETURN=0`): a `jump` to a
+/// block that only returns becomes that `return`, so each path gets its own
+/// epilogue instead of a jump and the moves into a shared one.
+fn duplicate_returns(func: &mut ir::Function) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_DUP_RETURN").is_none_or(|v| v != "0")) {
+        return;
+    }
+    // Each duplicate is a whole epilogue; past this many a shared one is smaller.
+    const MAX_JUMPS: usize = 4;
+    let mut changed = true;
+    while changed {
+        changed = false;
+        // Branches into each block, and the jumps among them.
+        let mut preds: std::collections::HashMap<ir::Block, (usize, SmallVec<[ir::Inst; 4]>)> =
+            std::collections::HashMap::new();
+        for block in func.layout.blocks() {
+            let Some(inst) = func.layout.last_inst(block) else { continue };
+            let is_jump = matches!(func.dfg.insts[inst], ir::InstructionData::Jump { .. });
+            for call in func.dfg.insts[inst].branch_destination(&func.dfg.jump_tables, &func.dfg.exception_tables) {
+                let entry = preds.entry(call.block(&func.dfg.value_lists)).or_default();
+                entry.0 += 1;
+                if is_jump {
+                    entry.1.push(inst);
+                }
+            }
+        }
+        let blocks: SmallVec<[ir::Block; 16]> = func.layout.blocks().collect();
+        for block in blocks {
+            let (Some(ret), Some(last)) = (func.layout.first_inst(block), func.layout.last_inst(block)) else {
+                continue;
+            };
+            if ret != last || func.dfg.insts[ret].opcode() != ir::Opcode::Return {
+                continue;
+            }
+            let Some((branches, jumps)) = preds.get(&block) else { continue };
+            if jumps.len() != *branches || jumps.len() > MAX_JUMPS {
+                continue;
+            }
+            let params: SmallVec<[ir::Value; 4]> = func.dfg.block_params(block).iter().copied().collect();
+            let results: SmallVec<[ir::Value; 4]> = func.dfg.inst_args(ret).iter().copied().collect();
+            // A value from elsewhere is only known to be available at the jump
+            // when the jump is the block's one way in.
+            if jumps.len() > 1 && results.iter().any(|r| !params.contains(r)) {
+                continue;
+            }
+            for &jump in jumps {
+                let ir::InstructionData::Jump { destination, .. } = func.dfg.insts[jump] else { unreachable!() };
+                let args: Option<SmallVec<[ir::Value; 4]>> =
+                    destination.args(&func.dfg.value_lists).map(|a| a.as_value()).collect();
+                let Some(args) = args else { continue };
+                let values: SmallVec<[ir::Value; 4]> = results
+                    .iter()
+                    .map(|r| params.iter().position(|p| p == r).map_or(*r, |i| args[i]))
+                    .collect();
+                func.replace(jump).return_(&values);
+                changed = true;
+            }
+            if changed {
+                break;
+            }
+        }
+    }
+}
+
 fn parse_function_body(
     validator: &mut FuncValidator<impl WasmModuleResources>,
     reader: BinaryReader,
