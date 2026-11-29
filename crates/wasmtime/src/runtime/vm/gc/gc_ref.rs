@@ -35,6 +35,11 @@ impl VMGcHeader {
         Self::from_kind_and_index(VMGcKind::ExternRef, VMSharedTypeIndex::reserved_value())
     }
 
+    /// greent patch: create the header for a waitqueue.
+    pub fn waitqueue() -> Self {
+        Self::from_kind_and_index(VMGcKind::WaitqueueRef, VMSharedTypeIndex::reserved_value())
+    }
+
     /// Create the header for the given kind and type index.
     pub fn from_kind_and_index(kind: VMGcKind, ty: VMSharedTypeIndex) -> Self {
         let kind = kind.as_u32();

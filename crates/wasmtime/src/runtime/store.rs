@@ -133,7 +133,7 @@ pub use self::async_::CallHookHandler;
 #[cfg(feature = "gc")]
 mod gc;
 #[cfg(feature = "gc-copying")]
-pub use gc::SharedGcHeap;
+pub use gc::{SharedGcHeap, StopTheWorld};
 #[cfg(not(feature = "gc"))]
 mod gc_disabled;
 
@@ -492,6 +492,9 @@ pub struct StoreOpaque {
     /// greent patch: an instance keeps its mutable globals in
     /// `vm_store_context.thread_globals`.
     thread_globals_taken: bool,
+    /// greent patch: the `thread_global_base` of each component core instance
+    /// that keeps its globals here (see `allocate_instance`), once per instance.
+    component_thread_global_bases: Vec<u32>,
     /// greent patch: thread globals past the inline ones; the store context's
     /// `thread_globals_overflow` points here.
     thread_globals_overflow: Option<Box<[crate::runtime::vm::ThreadGlobalSlot]>>,
@@ -507,6 +510,9 @@ pub struct StoreOpaque {
     /// greent patch: the vmctx of the libcall or host call in progress, for
     /// libcalls on instances shared with other stores.
     pub(crate) pinned_host_vmctx: Option<SendSyncPtr<VMContext>>,
+    /// greent patch: see `Store::set_shared_thread_spawner`.
+    #[cfg(feature = "component-model-async")]
+    pub(crate) shared_thread_spawner: Option<Arc<dyn crate::component::SharedThreadSpawner>>,
 
     /// A stand-in for all state that Wasm execution can mutate in this
     /// store (e.g. its stack frames); see `WasmState`.
@@ -582,6 +588,9 @@ pub struct StoreOpaque {
     /// Parks waits on waiter queues instead of blocking the OS thread.
     #[cfg(feature = "threads")]
     pub(crate) waitqueue_parker: Option<Arc<dyn crate::WaitqueueParker>>,
+    /// greent patch: see `Store::set_blocking_hook`.
+    #[cfg(feature = "threads")]
+    pub(crate) blocking_hook: Option<Arc<dyn crate::BlockingHook>>,
     /// Indexed data within this `Store`, used to store information about
     /// globals, functions, memories, etc.
     store_data: StoreData,
@@ -875,7 +884,7 @@ impl<T> Store<T> {
         use crate::runtime::vm::VMGlobalDefinition;
         use wasmtime_environ::GlobalConstValue;
         let env = module.env_module();
-        self.inner.reserve_thread_globals(env.thread_globals.len());
+        self.inner.reserve_thread_globals(env.thread_global_room());
         let mut initialized = 0;
         for (index, val) in env.global_initializers.iter() {
             let Some(slot) = env.thread_global_slot(*index) else { continue };
@@ -962,12 +971,15 @@ impl<T> Store<T> {
             engine: engine.clone(),
             vm_store_context: Default::default(),
             thread_globals_taken: false,
+            component_thread_global_bases: Vec::new(),
             thread_globals_overflow: None,
             thread_gc_ref_slots: Vec::new(),
             thread_tables: Vec::new(),
             thread_table_defs: Box::new([]),
             thread_passive: Vec::new(),
             pinned_host_vmctx: None,
+            #[cfg(feature = "component-model-async")]
+            shared_thread_spawner: None,
             wasm_state,
             rr: Default::default(),
             #[cfg(feature = "stack-switching")]
@@ -993,6 +1005,8 @@ impl<T> Store<T> {
             fuel_yield_interval: None,
             #[cfg(feature = "threads")]
             waitqueue_parker: None,
+            #[cfg(feature = "threads")]
+            blocking_hook: None,
             store_data,
             traitobj: StorePtr(None),
             default_caller_vmctx: SendSyncPtr::new(NonNull::dangling()),
@@ -1396,6 +1410,31 @@ impl<T> Store<T> {
     #[cfg(feature = "threads")]
     pub fn set_waitqueue_parker(&mut self, parker: Arc<dyn crate::WaitqueueParker>) {
         self.inner.waitqueue_parker = Some(parker);
+    }
+
+    /// greent patch: tells `hook` when wasm running in this store blocks its
+    /// OS thread in a wait (`memory.atomic.wait*`, or a waitqueue wait without
+    /// a `WaitqueueParker`), and when it goes on. Meanwhile the store does not
+    /// run wasm and its wasm frames do not change, so a collection of a
+    /// shared GC heap may trace them.
+    #[cfg(feature = "threads")]
+    pub fn set_blocking_hook(&mut self, hook: Arc<dyn crate::BlockingHook>) {
+        self.inner.blocking_hook = Some(hook);
+    }
+
+    /// greent patch: runs the threads of shared-everything-threads' `shared`
+    /// spawns (`thread.spawn-ref shared`, `thread.spawn-indirect shared`)
+    /// that wasm running in this store makes, in parallel, through `spawner`
+    /// (`component::SharedThreadSpawner`). Needs
+    /// `Config::pinned_store_context`; without it, or without a spawner, such
+    /// a spawn makes a cooperative thread of the component's store. Give the
+    /// spawned threads' stores the spawner too, for the threads they spawn.
+    #[cfg(feature = "component-model-async")]
+    pub fn set_shared_thread_spawner(
+        &mut self,
+        spawner: Arc<dyn crate::component::SharedThreadSpawner>,
+    ) {
+        self.inner.shared_thread_spawner = Some(spawner);
     }
 
     /// Configures epoch-deadline expiration to invoke a custom callback
@@ -2226,7 +2265,6 @@ impl StoreOpaque {
 
     /// Like `Self::optional_gc_store_mut`, but shared.
     #[inline]
-    #[cfg(feature = "gc")]
     pub(crate) fn optional_gc_store(&self) -> Option<&GcStore> {
         self.gc_store.as_deref()
     }
@@ -2751,20 +2789,27 @@ at https://bytecodealliance.org/security.
     ) -> Result<InstanceId> {
         self.instances.reserve(1)?;
 
-        // greent patch: thread globals have one home per store context.
-        let takes_thread_globals = runtime_info
-            .env_module()
+        // greent patch: thread globals have one home per store context, but
+        // core modules of one component take different slots in it.
+        let env = runtime_info.env_module();
+        let takes_thread_globals = env
             .thread_globals
             .first()
             .is_some_and(|g| runtime_info.thread_global_slot(*g).is_some())
-            || (self.engine().tunables().pinned_store_context
-                && runtime_info.env_module().per_thread_tables);
-        if takes_thread_globals && self.thread_globals_taken {
+            || (self.engine().tunables().pinned_store_context && env.per_thread_tables);
+        let component_slots = takes_thread_globals && env.component_thread_globals.is_some();
+        if takes_thread_globals
+            && self.thread_globals_taken
+            && !(component_slots
+                && !self.component_thread_global_bases.is_empty()
+                && self.thread_global_copy(env) < env.thread_global_copies)
+        {
             bail!("pinned_store_context: only one instance per store may have mutable globals");
         }
-        if takes_thread_globals {
-            // Instantiation initialises the globals, so room must exist first.
-            self.reserve_thread_globals(runtime_info.env_module().thread_globals.len());
+        // Instantiation initialises the globals, so room must exist first. A
+        // component's first core instance makes room for every one.
+        if takes_thread_globals && !self.thread_globals_taken {
+            self.reserve_thread_globals(env.thread_global_room());
         }
 
         let id = self.instances.next_key();
@@ -2788,8 +2833,11 @@ at https://bytecodealliance.org/security.
         };
 
         self.thread_globals_taken |= takes_thread_globals;
+        if component_slots {
+            self.component_thread_global_bases.push(env.thread_global_base);
+        }
         if takes_thread_globals {
-            self.thread_gc_ref_slots = thread_gc_ref_slots(runtime_info.env_module());
+            self.thread_gc_ref_slots = thread_gc_ref_slots(env);
         }
 
         let actual = match kind {
@@ -3032,8 +3080,24 @@ impl<T: fmt::Debug> fmt::Debug for Store<T> {
     }
 }
 
+impl StoreOpaque {
+    /// greent patch: which instance of `module` (from 0) a new one is, among
+    /// the component's instances of it in this store (`Module::thread_global_copies`).
+    pub(crate) fn thread_global_copy(&self, module: &wasmtime_environ::Module) -> u32 {
+        let n = self
+            .component_thread_global_bases
+            .iter()
+            .filter(|base| **base == module.thread_global_base)
+            .count();
+        u32::try_from(n).unwrap()
+    }
+}
+
 /// greent patch: the thread global slots of `module` that hold GC references.
 fn thread_gc_ref_slots(module: &wasmtime_environ::Module) -> Vec<u32> {
+    if let Some((_, slots)) = &module.component_thread_globals {
+        return slots.iter().copied().collect();
+    }
     module
         .thread_globals
         .iter()
@@ -3042,7 +3106,7 @@ fn thread_gc_ref_slots(module: &wasmtime_environ::Module) -> Vec<u32> {
             let ty = module.globals[module.global_index(**def)].wasm_ty;
             matches!(ty, wasmtime_environ::WasmValType::Ref(r) if r.is_vmgcref_type_and_not_i31())
         })
-        .map(|(slot, _)| u32::try_from(slot).unwrap())
+        .map(|(slot, _)| module.thread_global_base + u32::try_from(slot).unwrap())
         .collect()
 }
 

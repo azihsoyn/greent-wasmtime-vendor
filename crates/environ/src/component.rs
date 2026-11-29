@@ -218,6 +218,22 @@ macro_rules! foreach_builtin_component_function {
             // 64-bit tables and `i64` closures
             #[cfg(feature = "component-model-async")]
             thread_new_indirect(vmctx: vmctx, caller_instance: u32, func_ty_id: u32, func_table_idx: u32, func_idx: u32, context: u32) -> u64;
+            // greent patch: shared-everything-threads' spawns and parallelism.
+            #[cfg(feature = "component-model-async")]
+            thread_spawn_indirect(vmctx: vmctx, caller_instance: u32, func_ty_id: u32, func_table_idx: u32, func_idx: u32, context: u32) -> u64;
+            #[cfg(feature = "component-model-async")]
+            thread_spawn_ref(vmctx: vmctx, caller_instance: u32, func_ref: ptr_u8, context: u32) -> u64;
+            #[cfg(feature = "component-model-async")]
+            thread_available_parallelism(vmctx: vmctx) -> u64;
+            // greent patch: the same with `shared`, which another store's
+            // thread may call (an instance shared through
+            // `Config::pinned_store_context`).
+            #[cfg(feature = "component-model-async")]
+            thread_spawn_indirect_shared(vmctx: vmctx, caller_instance: u32, func_ty_id: u32, func_table_idx: u32, func_idx: u32, context: u32) -> u64;
+            #[cfg(feature = "component-model-async")]
+            thread_spawn_ref_shared(vmctx: vmctx, caller_instance: u32, func_ref: ptr_u8, context: u32) -> u64;
+            #[cfg(feature = "component-model-async")]
+            thread_available_parallelism_shared(vmctx: vmctx) -> u64;
             #[cfg(feature = "component-model-async")]
             thread_resume_later(vmctx: vmctx, caller_instance: u32, thread_idx: u32) -> bool;
             #[cfg(feature = "component-model-async")]

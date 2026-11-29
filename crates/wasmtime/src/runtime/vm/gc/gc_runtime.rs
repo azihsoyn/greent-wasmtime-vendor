@@ -279,6 +279,15 @@ pub unsafe trait GcHeap: 'static + Send + Sync {
     /// failures such as panics or incorrect results.
     fn externref_host_data(&self, externref: &VMExternRef) -> Result<ExternRefHostDataId>;
 
+    /// greent patch: allocate a waitqueue object that holds `key`, which the
+    /// heap gives back (`WaitqueueKeys`) once nothing refers to the queue.
+    ///
+    /// Return values are as for `alloc_externref`.
+    fn alloc_waitqueue(&mut self, key: u32) -> Result<Result<VMGcRef, u64>>;
+
+    /// greent patch: the key of the waitqueue object `gc_ref`.
+    fn waitqueue_key(&self, gc_ref: &VMGcRef) -> Result<u32>;
+
     ////////////////////////////////////////////////////////////////////////////
     // Struct, array, and general GC object methods
 

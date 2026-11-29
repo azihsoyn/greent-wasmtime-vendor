@@ -900,6 +900,15 @@ impl<'a> Instantiator<'a> {
                         }
                     }
 
+                    // greent patch: for threads of `shared` spawns in other stores.
+                    #[cfg(feature = "component-model-async")]
+                    crate::component::capture_shared_thread_start(
+                        store.0,
+                        &self.component,
+                        instance,
+                        module,
+                    )?;
+
                     self.instance_mut(store.0).push_instance_id(instance.id())?;
                 }
 

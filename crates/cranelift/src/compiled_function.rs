@@ -75,6 +75,10 @@ pub struct CompiledFunction {
     /// differs from this function's own module if inlined from
     /// another), module-relative Wasm PC, offset range in buffer.
     pub breakpoint_patch_points: Vec<(StaticModuleIndex, ModulePC, Range<u32>)>,
+    /// greent patch: offset ranges in the buffer of the patchable calls of
+    /// GC safepoint sites (`Tunables::gc_safepoint_sites`), which have no
+    /// debug tags.
+    pub gc_safepoint_sites: Vec<Range<u32>>,
 }
 
 impl CompiledFunction {
@@ -94,6 +98,7 @@ impl CompiledFunction {
             metadata: Default::default(),
             debug_slot_descriptor: None,
             breakpoint_patch_points: vec![],
+            gc_safepoint_sites: vec![],
         };
         this.finalize_breakpoints();
 
@@ -104,23 +109,28 @@ impl CompiledFunction {
     /// default, and place patch data in the debug breakpoint data
     /// tables.
     fn finalize_breakpoints(&mut self) {
-        // Traverse debug tags and patchable callsites together. All
-        // patchable callsites should have debug tags. Given both, we
-        // can know the Wasm PC and we can emit a breakpoint record.
+        // Traverse debug tags and patchable callsites together. A
+        // breakpoint's patchable callsite has debug tags at its return
+        // address; given both, we can know the Wasm PC and we can emit
+        // a breakpoint record.
         let mut tags = self.buffer.debug_tags().peekable();
-        let mut patchable_callsites = self.buffer.patchable_call_sites().peekable();
-
-        while let (Some(tag), Some(patchable_callsite)) = (tags.peek(), patchable_callsites.peek())
-        {
-            if tag.offset > patchable_callsite.ret_addr {
-                patchable_callsites.next();
-                continue;
-            }
-            if patchable_callsite.ret_addr > tag.offset {
+        for patchable_callsite in self.buffer.patchable_call_sites() {
+            while tags
+                .peek()
+                .is_some_and(|tag| tag.offset < patchable_callsite.ret_addr)
+            {
                 tags.next();
-                continue;
             }
-            assert_eq!(tag.offset, patchable_callsite.ret_addr);
+            let patchable_start = patchable_callsite.ret_addr - patchable_callsite.len;
+            let patchable_end = patchable_callsite.ret_addr;
+            let Some(tag) = tags
+                .next_if(|tag| tag.offset == patchable_callsite.ret_addr)
+            else {
+                // greent patch: only GC safepoint sites have no debug tags.
+                self.gc_safepoint_sites
+                    .push(patchable_start..patchable_end);
+                continue;
+            };
 
             // Tag format used by our Wasm-to-CLIF format is
             // (stackslot, wasm_pc, stack_shape). Taking the last
@@ -146,25 +156,12 @@ impl CompiledFunction {
                 .bits();
             let (module, _) = FuncKey::from_raw_u64(func_key).unwrap_defined_wasm_function();
 
-            let patchable_start = patchable_callsite.ret_addr - patchable_callsite.len;
-            let patchable_end = patchable_callsite.ret_addr;
-
             self.breakpoint_patch_points.push((
                 module,
                 ModulePC::new(wasm_pc_raw),
                 patchable_start..patchable_end,
             ));
-
-            tags.next();
-            patchable_callsites.next();
         }
-        // A patchable call site without debug tags at its return address
-        // would never be NOPed out, and so would always call its callee.
-        debug_assert_eq!(
-            self.breakpoint_patch_points.len(),
-            self.buffer.patchable_call_sites().count(),
-            "patchable call site without debug tags"
-        );
     }
 
     /// Returns an iterator to the function's relocation information.
@@ -277,6 +274,11 @@ impl CompiledFunction {
     /// Returns an iterator over breakpoint patches for this function.
     ///
     /// Each tuple is (module, wasm PC, buffer offset range).
+    /// greent patch: see `gc_safepoint_sites`.
+    pub fn gc_safepoint_sites(&self) -> impl Iterator<Item = Range<u32>> + '_ {
+        self.gc_safepoint_sites.iter().cloned()
+    }
+
     pub fn breakpoint_patches(
         &self,
     ) -> impl Iterator<Item = (StaticModuleIndex, ModulePC, Range<u32>)> + '_ {

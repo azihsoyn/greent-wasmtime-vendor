@@ -82,6 +82,10 @@ impl TableData {
 
         if !spectre_mitigations_enabled {
             env.trapnz(pos, oob, crate::TRAP_TABLE_OUT_OF_BOUNDS);
+            // greent patch: see `shared_table_read_needs_fence`.
+            if env.shared_table_read_needs_fence(table_index) {
+                pos.ins().fence();
+            }
         }
 
         // Convert `index` to `addr_ty`.
