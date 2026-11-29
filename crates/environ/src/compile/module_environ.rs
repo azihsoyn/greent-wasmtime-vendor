@@ -713,7 +713,15 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
                     if ty.mutability && !ty.shared && per_thread_globals {
                         self.result.module.thread_globals.push(defined_index)?;
                     }
-                    match initializer.const_eval() {
+                    // greent patch: a null GC reference is the raw value 0,
+                    // a constant a spawned thread's per-thread copy starts
+                    // from (`init_thread_state`).
+                    let null_gc_ref = matches!(ty.wasm_ty, WasmValType::Ref(r) if r.is_vmgcref_type())
+                        && matches!(initializer.ops(), [ConstOp::RefNull(_)]);
+                    match initializer
+                        .const_eval()
+                        .or(null_gc_ref.then_some(crate::GlobalConstValue::I32(0)))
+                    {
                         Some(val) => {
                             self.result
                                 .module

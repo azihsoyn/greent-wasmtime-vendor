@@ -1662,7 +1662,7 @@ pub(crate) mod tls {
             assert!(!range.contains(&p));
         }
 
-        #[cfg(all(feature = "component-model-async", feature = "gc"))]
+        #[cfg(feature = "gc")]
         pub(crate) fn trace_gc_roots(
             &mut self,
             modules: &ModuleRegistry,

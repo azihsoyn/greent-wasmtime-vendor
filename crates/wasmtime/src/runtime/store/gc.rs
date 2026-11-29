@@ -45,7 +45,62 @@ pub(crate) struct StoreGcData {
     pending_exception: Option<VMGcRef>,
 }
 
+/// greent patch: a GC heap that several stores of one engine share, so that GC
+/// objects (shared structs and arrays) can pass between the threads running
+/// them. It needs the copying collector, never moves or grows, and is not
+/// collected: allocation fails once it is full.
+#[cfg(feature = "gc-copying")]
+#[derive(Clone)]
+pub struct SharedGcHeap {
+    engine: Engine,
+    inner: alloc::sync::Arc<vm::SharedGcHeapInner>,
+}
+
+#[cfg(feature = "gc-copying")]
+impl SharedGcHeap {
+    /// Map a heap of `size` bytes (rounded up to pages, at most 4 GiB) for
+    /// stores of `engine`. Untouched pages take no memory.
+    pub fn new(engine: &Engine, size: usize) -> Result<Self> {
+        ensure!(
+            engine.tunables().collector == Some(wasmtime_environ::Collector::Copying),
+            "a shared GC heap needs the copying collector"
+        );
+        Ok(Self {
+            engine: engine.clone(),
+            inner: vm::SharedGcHeapInner::new(size)?,
+        })
+    }
+
+    /// The heap's size in bytes.
+    pub fn size(&self) -> usize {
+        self.inner.len()
+    }
+
+    /// Collect the heap, when an allocation finds its active half full, by
+    /// calling `f` with the collection: `f` must run it while no other store
+    /// attached to the heap runs wasm, each stopped at a safepoint (outside
+    /// wasm, or in a host call or libcall such as an epoch callback; never
+    /// stopped by a signal inside a wasm function). Without it, allocation
+    /// fails once half the heap is used.
+    pub fn set_stop_the_world(&self, f: alloc::sync::Arc<vm::StopTheWorld>) {
+        self.inner.set_stop_the_world(f);
+    }
+
+    /// How many collections the heap has had.
+    pub fn collections(&self) -> u64 {
+        self.inner.collections()
+    }
+}
+
 impl<T> Store<T> {
+    /// greent patch: make `heap` this store's GC heap. The store must not
+    /// have a GC heap yet (it gets one when it instantiates a module that
+    /// uses GC, or allocates a GC object).
+    #[cfg(feature = "gc-copying")]
+    pub fn set_shared_gc_heap(&mut self, heap: &SharedGcHeap) -> Result<()> {
+        self.inner.set_shared_gc_heap(heap)
+    }
+
     /// Perform garbage collection.
     ///
     /// Note that it is not required to actively call this function. GC will
@@ -302,6 +357,13 @@ impl StoreOpaque {
 
         if bytes_needed == 0 {
             return Ok(());
+        }
+        if self
+            .gc_store
+            .as_deref()
+            .is_some_and(|gc| gc.gc_heap.get().is_shared())
+        {
+            return Err(GcHeapGrowthFailed.into());
         }
 
         // If the GC heap needs a collection before growth (e.g. the copying
@@ -577,7 +639,17 @@ impl StoreOpaque {
         // Validate the heap-derived indices: handler lookup only compares them
         // against live tags, so an unvalidated pair can match the wrong
         // handler, which then decodes the payload at the wrong types.
-        Some(Tag::from_raw_indices(&store, instance, index)?.to_raw_indices())
+        if let Some(tag) = Tag::from_raw_indices(&store, instance, index) {
+            return Some(tag.to_raw_indices());
+        }
+        // greent patch: a store running another store's (shared) instance
+        // sees that instance's tags under its own store's id; validate them
+        // against the running instance instead.
+        let vmctx = store.pinned_host_vmctx?;
+        // SAFETY: the vmctx of the wasm running on this store right now.
+        let running = unsafe { vm::Instance::from_vmctx(vmctx.as_non_null()).as_ref() };
+        (running.id() == instance && (index.as_u32() as usize) < running.env_module().num_defined_tags())
+            .then_some((instance, index))
     }
 
     /// Get an owned rooted reference to the pending exception,
@@ -643,9 +715,159 @@ impl StoreOpaque {
         }
     }
 
+    #[cfg(feature = "gc-copying")]
+    fn set_shared_gc_heap(&mut self, heap: &SharedGcHeap) -> Result<()> {
+        ensure!(
+            Engine::same(self.engine(), &heap.engine),
+            "the shared GC heap belongs to another engine"
+        );
+        ensure!(self.gc_store.is_none(), "the store already has a GC heap");
+        let engine = self.engine().clone();
+        let gc_runtime = engine
+            .gc_runtime()
+            .context("no GC runtime: GC disabled at compile time or configuration time")?;
+        let mem_ty = engine.tunables().gc_heap_memory_type();
+        let tunables =
+            wasmtime_environ::MemoryTunables::new(engine.tunables(), wasmtime_environ::MemoryKind::GcHeap);
+        let memory = vm::Memory::Local(vm::LocalMemory::new(
+            &mem_ty,
+            &tunables,
+            heap.inner.view(),
+            None,
+        )?);
+        let mut gc_heap = gc_runtime.new_gc_heap(&engine)?;
+        gc_heap.attach_shared(memory, heap.inner.clone())?;
+        let mut gc_store = GcStore::new(
+            self.id(),
+            Default::default(),
+            gc_heap,
+            engine.tunables().gc_zeal_alloc_counter,
+        );
+        gc_store.func_ref_table.share(heap.inner.func_refs.clone());
+        *self.vm_store_context.gc_heap.get_mut() = gc_store.vmmemory_definition();
+        // SAFETY: as in `allocate_gc_store`.
+        self.vm_store_context.gc_heap_data =
+            unsafe { gc_store.gc_heap.get().vmctx_gc_heap_data() }.as_ptr() as usize;
+        self.gc_store = Some(alloc::boxed::Box::new(gc_store));
+        // The store stays at this address: `Store` boxes it.
+        heap.inner.register(NonNull::from(&mut *self));
+        Ok(())
+    }
+
+    /// greent patch: stop being a store whose roots a collection of the shared
+    /// GC heap traces, before the store is torn down.
+    #[cfg(feature = "gc-copying")]
+    pub(crate) fn leave_shared_gc_heap(&mut self) {
+        let shared = self
+            .gc_store
+            .as_deref()
+            .and_then(|gc| gc.gc_heap.get().shared_heap().cloned());
+        if let Some(shared) = shared {
+            shared.unregister(NonNull::from(&mut *self));
+        }
+    }
+
+    /// greent patch: collect the shared GC heap through the embedder's
+    /// stop-the-world, if it set one; else leave it to fill up.
+    #[cfg(feature = "gc-copying")]
+    fn collect_shared_gc_heap(&mut self) -> Result<()> {
+        let Some(shared) = self
+            .gc_store
+            .as_deref()
+            .and_then(|gc| gc.gc_heap.get().shared_heap().cloned())
+        else {
+            return Ok(());
+        };
+        let Some(stop_the_world) = shared.stop_the_world() else {
+            log::trace!("not collecting a shared GC heap without a stop-the-world");
+            return Ok(());
+        };
+        let requester = SendSyncPtr::new(NonNull::from(&mut *self));
+        let mut result = Ok(());
+        stop_the_world(&mut || {
+            // SAFETY: the stop-the-world keeps every other store of the heap
+            // at a safepoint, and this one is in this call.
+            result = unsafe { Self::collect_shared(&shared, requester) };
+        });
+        result
+    }
+
+    /// greent patch: copy what the roots of every store attached to `shared`
+    /// reach from the active semi-space into the other one, with `requester`'s
+    /// heap doing the copying.
+    ///
+    /// # Safety
+    ///
+    /// No store attached to `shared` may run wasm or touch its GC objects
+    /// meanwhile, and each must be at a safepoint (see `StopTheWorld`).
+    #[cfg(feature = "gc-copying")]
+    unsafe fn collect_shared(
+        shared: &vm::SharedGcHeapInner,
+        requester: SendSyncPtr<StoreOpaque>,
+    ) -> Result<()> {
+        let stores = shared.stores.lock();
+        let (from, to) = shared.spaces();
+        log::trace!("collecting a shared GC heap: {} stores, {from:#x?} -> {to:#x?}", stores.len());
+        let mut roots = alloc::vec::Vec::with_capacity(stores.len());
+        for store in stores.iter() {
+            // SAFETY: per this function's contract.
+            let store = unsafe { &mut *store.as_ptr() };
+            let mut list = GcRootsList::default();
+            vm::assert_ready(store.trace_roots(&mut list, Asyncness::No));
+            // A store whose green thread is suspended keeps its wasm frames'
+            // activations on its fiber, which `trace_roots` does not see.
+            #[cfg(feature = "async")]
+            if !core::ptr::eq(store, requester.as_ptr()) {
+                // SAFETY: per this function's contract, the store stays stopped.
+                unsafe { crate::runtime::fiber::trace_parked_fiber_roots(store, &mut list) };
+            }
+            roots.push(list);
+        }
+        let mut all = GcRootsList::default();
+        for list in &mut roots {
+            all.append(list);
+        }
+        // SAFETY: per this function's contract.
+        let requester = unsafe { &mut *requester.as_ptr() };
+        let gc_store = requester.gc_store.as_deref_mut().unwrap();
+        gc_store.gc_heap.get_mut().begin_shared_collection(from, to);
+        vm::assert_ready(gc_store.gc(
+            Asyncness::No,
+            // SAFETY: the roots stay valid while every store is stopped.
+            unsafe { all.iter() },
+            &requester.modules,
+            &requester.gc_data.gc_host_alloc_types,
+            yield_now,
+        ))?;
+        let gc_store = requester.gc_store.as_deref_mut().unwrap();
+        let (active, next) = gc_store.gc_heap.get_mut().end_shared_collection();
+        // What survived belongs to every store, not to this one's (now empty)
+        // chunk, which the growth heuristics compare it with.
+        gc_store.last_post_gc_allocated_bytes = None;
+        for store in stores.iter() {
+            // SAFETY: per this function's contract.
+            let store = unsafe { &mut *store.as_ptr() };
+            if let Some(gc) = store.gc_store.as_deref_mut()
+                && gc.gc_heap.get().is_shared()
+            {
+                gc.gc_heap.get_mut().drop_shared_chunk();
+            }
+        }
+        log::trace!("shared GC heap now allocates from {next:#x} in {active:#x?}");
+        shared.activate(active, next);
+        Ok(())
+    }
+
     async fn do_gc(&mut self, asyncness: Asyncness) -> Result<()> {
         // If the GC heap hasn't been initialized, there is nothing to collect.
         if self.gc_store.is_none() {
+            return Ok(());
+        }
+        // greent patch: other stores' roots point into a shared heap too.
+        if self.gc_store.as_deref().unwrap().gc_heap.get().is_shared() {
+            #[cfg(feature = "gc-copying")]
+            return self.collect_shared_gc_heap();
+            #[cfg(not(feature = "gc-copying"))]
             return Ok(());
         }
 
@@ -895,6 +1117,19 @@ impl StoreOpaque {
 
     fn trace_vmctx_roots(&mut self, gc_roots_list: &mut GcRootsList) {
         log::trace!("Begin trace GC roots :: vmctx");
+        // greent patch: the mutable globals each thread keeps in its store
+        // context, which no instance's globals point at.
+        for i in 0..self.thread_gc_ref_slots.len() {
+            let slot = self.thread_gc_ref_slots[i];
+            let ctx = NonNull::from(&mut self.vm_store_context);
+            // SAFETY: the slot is one this store reserved for its module.
+            let def = unsafe { vm::VMStoreContext::thread_global_ptr(ctx, slot).as_mut() };
+            // SAFETY: the slot holds a GC reference (`thread_gc_ref_slots`).
+            if let Some(gc_ref) = unsafe { def.as_gc_ref_mut() } {
+                // SAFETY: the store context outlives the collection.
+                unsafe { gc_roots_list.add_vmgcref_root(gc_ref.into(), "Thread global") };
+            }
+        }
         self.for_each_global(|store, global| global.trace_root(store, gc_roots_list));
         self.for_each_table(|store, table| table.trace_roots(store, gc_roots_list));
         log::trace!("End trace GC roots :: vmctx");
@@ -1039,6 +1274,10 @@ impl StoreOpaque {
             engine.tunables().gc_zeal_alloc_counter,
         );
         *self.vm_store_context.gc_heap.get_mut() = gc_store.vmmemory_definition();
+        // SAFETY: the heap data lives as long as the heap, which the store keeps
+        // until it drops.
+        self.vm_store_context.gc_heap_data =
+            unsafe { gc_store.gc_heap.get().vmctx_gc_heap_data() }.as_ptr() as usize;
         Ok(self.gc_store.insert(alloc::boxed::Box::new(gc_store)))
     }
 
