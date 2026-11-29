@@ -862,6 +862,9 @@ impl<T> Store<T> {
             }
         }
         self.init_thread_state(module, template)?;
+        if let Some(template) = template {
+            self.inner.set_safepoint_vmctx(template.vmctx);
+        }
         self.inner.thread_globals_taken = true;
         Ok(())
     }
@@ -2499,6 +2502,11 @@ impl StoreOpaque {
     /// greent patch: where wasm finds this store's per-thread tables.
     pub(crate) fn set_thread_tables(&mut self, defs: usize) {
         self.vm_store_context.thread_tables = defs;
+    }
+
+    /// greent patch: the vmctx that GC safepoint sites run the builtin with.
+    pub(crate) fn set_safepoint_vmctx(&mut self, vmctx: usize) {
+        self.vm_store_context.safepoint_vmctx = vmctx;
     }
 
     /// greent patch: one of this store's per-thread tables, for builtins
