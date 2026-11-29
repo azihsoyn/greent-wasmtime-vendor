@@ -1,0 +1,76 @@
+test interpret
+test run
+set opt_level=speed
+target aarch64
+target x86_64
+
+function %or_sum_next(i32, i32) -> i32 {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 1
+    v3 = iconst.i32 3
+    v4 = ishl v1, v2
+    v7 = bor v4, v2
+    v8 = ishl v7, v3
+    v9 = iadd v0, v8
+    return v9
+}
+; run: %or_sum_next(100, 0) == 108
+; run: %or_sum_next(100, 5) == 188
+; run: %or_sum_next(-4, 0) == 4
+; run: %or_sum_next(0, 0x7fffffff) == -8
+; run: %or_sum_next(12, 0x10000000) == 20
+
+function %or_sum_overlap(i32, i32) -> i32 {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 1
+    v3 = iconst.i32 3
+    v4 = ishl v1, v2
+    v7 = bor v4, v3
+    v8 = ishl v7, v3
+    v9 = iadd v0, v8
+    return v9
+}
+; run: %or_sum_overlap(100, 0) == 124
+; run: %or_sum_overlap(100, 1) == 124
+; run: %or_sum_overlap(100, 2) == 156
+
+function %or_sum_loop(i32, i32, i32) -> i32 {
+block0(v0: i32, v1: i32, v2: i32):
+    v3 = iconst.i32 1
+    v4 = ishl v1, v3
+    jump block1(v4)
+
+block1(v5: i32):
+    v6 = iconst.i32 3
+    v9 = bor v5, v3
+    v10 = ishl v9, v6
+    v11 = iadd v0, v10
+    v12 = ishl v5, v3
+    v13 = icmp slt v12, v2
+    brif v13, block1(v12), block2
+
+block2:
+    return v11
+}
+; run: %or_sum_loop(100, 1, 0) == 124
+; run: %or_sum_loop(100, 1, 9) == 172
+
+function %or_sum_odd(i32, i32, i32) -> i32 {
+block0(v0: i32, v1: i32, v2: i32):
+    v3 = iconst.i32 1
+    jump block1(v1)
+
+block1(v5: i32):
+    v6 = iconst.i32 3
+    v9 = bor v5, v3
+    v10 = ishl v9, v6
+    v11 = iadd v0, v10
+    v12 = ishl v5, v3
+    v13 = icmp slt v12, v2
+    brif v13, block1(v12), block2
+
+block2:
+    return v11
+}
+; run: %or_sum_odd(100, 1, 0) == 108
+; run: %or_sum_odd(100, 3, 9) == 156
