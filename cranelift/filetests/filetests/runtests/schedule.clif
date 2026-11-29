@@ -506,3 +506,97 @@ block2(v40: i32, v41: i32, v42: i32, v43: i32, v44: i32, v45: i32, v46: i32, v47
     return v153
 }
 ; run: %chacha(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 5) == 1614011977
+
+; Long code outside loops.
+function %rounds(i64, i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64, v3: i64):
+    v11 = iconst.i64 13
+    v12 = iconst.i64 32
+    v13 = iconst.i64 16
+    v14 = iconst.i64 21
+    v15 = iconst.i64 17
+    v16 = iadd v0, v1
+    v17 = rotl v1, v11
+    v18 = bxor v17, v16
+    v19 = rotl v16, v12
+    v20 = iadd v2, v3
+    v21 = rotl v3, v13
+    v22 = bxor v21, v20
+    v23 = iadd v19, v22
+    v24 = rotl v22, v14
+    v25 = bxor v24, v23
+    v26 = iadd v20, v18
+    v27 = rotl v18, v15
+    v28 = bxor v27, v26
+    v29 = rotl v26, v12
+    v30 = iadd v23, v28
+    v31 = rotl v28, v11
+    v32 = bxor v31, v30
+    v33 = rotl v30, v12
+    v34 = iadd v29, v25
+    v35 = rotl v25, v13
+    v36 = bxor v35, v34
+    v37 = iadd v33, v36
+    v38 = rotl v36, v14
+    v39 = bxor v38, v37
+    v40 = iadd v34, v32
+    v41 = rotl v32, v15
+    v42 = bxor v41, v40
+    v43 = rotl v40, v12
+    v44 = bxor v37, v42
+    v45 = bxor v43, v39
+    v46 = bxor v44, v45
+    return v46
+}
+; run: %rounds(1, 2, 3, 4) == 7334636452840292576
+
+; Loads and stores keep their order.
+function %rounds_memory(i64, i64, i64, i64) -> i64 {
+    ss0 = explicit_slot 8
+block0(v0: i64, v1: i64, v2: i64, v3: i64):
+    v9 = stack_addr.i64 ss0
+    v11 = iconst.i64 13
+    v12 = iconst.i64 32
+    v13 = iconst.i64 16
+    v14 = iconst.i64 21
+    v15 = iconst.i64 17
+    v16 = iadd v0, v1
+    v17 = rotl v1, v11
+    v18 = bxor v17, v16
+    v19 = rotl v16, v12
+    v20 = iadd v2, v3
+    v21 = rotl v3, v13
+    v22 = bxor v21, v20
+    v23 = iadd v19, v22
+    store v23, v9
+    v24 = rotl v22, v14
+    v25 = bxor v24, v23
+    v26 = iadd v20, v18
+    v27 = rotl v18, v15
+    v28 = bxor v27, v26
+    v29 = rotl v26, v12
+    v30 = iadd v23, v28
+    v31 = rotl v28, v11
+    v32 = bxor v31, v30
+    v33 = rotl v30, v12
+    v34 = iadd v29, v25
+    v35 = rotl v25, v13
+    v36 = bxor v35, v34
+    v37 = iadd v33, v36
+    v38 = rotl v36, v14
+    v39 = bxor v38, v37
+    v40 = iadd v34, v32
+    v41 = rotl v32, v15
+    v42 = bxor v41, v40
+    v43 = rotl v40, v12
+    v50 = load.i64 v9
+    istore32 v40, v9
+    v51 = load.i64 v9
+    v52 = bxor v50, v51
+    v44 = bxor v37, v42
+    v45 = bxor v43, v39
+    v46 = bxor v44, v45
+    v53 = bxor v46, v52
+    return v53
+}
+; run: %rounds_memory(1, 2, 3, 4) == 7334636451642360063

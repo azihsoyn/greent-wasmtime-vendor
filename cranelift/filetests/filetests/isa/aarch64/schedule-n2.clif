@@ -56,18 +56,18 @@ block0(v0: i64, v1: i64, v2: i64, v3: i64):
 ;   add x4, x4, x3
 ;   eor x1, x4, x3, ROR 47
 ;   eor x0, x2, x0, ROR 43
-;   add x2, x2, x1
-;   extr x3, x4, #32
+;   extr x4, x4, #32
+;   add x3, x2, x1
+;   add x2, x4, x0
+;   eor x0, x2, x0, ROR 48
+;   eor x1, x3, x1, ROR 51
+;   extr x3, x3, #32
 ;   add x3, x3, x0
-;   eor x0, x3, x0, ROR 48
-;   eor x1, x2, x1, ROR 51
-;   extr x2, x2, #32
-;   add x2, x2, x0
-;   add x3, x3, x1
-;   eor x1, x3, x1, ROR 47
-;   eor x0, x2, x0, ROR 43
-;   eor x1, x2, x1
-;   eor x0, x0, x3, ROR 32
+;   add x2, x2, x1
+;   eor x1, x2, x1, ROR 47
+;   eor x0, x3, x0, ROR 43
+;   eor x1, x3, x1
+;   eor x0, x0, x2, ROR 32
 ;   eor x0, x1, x0
 ;   ret
 ;
@@ -82,18 +82,18 @@ block0(v0: i64, v1: i64, v2: i64, v3: i64):
 ;   add x4, x4, x3
 ;   eor x1, x4, x3, ror #47
 ;   eor x0, x2, x0, ror #43
-;   add x2, x2, x1
-;   ror x3, x4, #0x20
+;   ror x4, x4, #0x20
+;   add x3, x2, x1
+;   add x2, x4, x0
+;   eor x0, x2, x0, ror #48
+;   eor x1, x3, x1, ror #51
+;   ror x3, x3, #0x20
 ;   add x3, x3, x0
-;   eor x0, x3, x0, ror #48
-;   eor x1, x2, x1, ror #51
-;   ror x2, x2, #0x20
-;   add x2, x2, x0
-;   add x3, x3, x1
-;   eor x1, x3, x1, ror #47
-;   eor x0, x2, x0, ror #43
-;   eor x1, x2, x1
-;   eor x0, x0, x3, ror #32
+;   add x2, x2, x1
+;   eor x1, x2, x1, ror #47
+;   eor x0, x3, x0, ror #43
+;   eor x1, x3, x1
+;   eor x0, x0, x2, ror #32
 ;   eor x0, x1, x0
 ;   ret
 
