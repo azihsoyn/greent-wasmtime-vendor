@@ -880,7 +880,9 @@ impl wasmtime_environ::Compiler for Compiler {
                 input.body.clone(),
             ) {
                 return Ok(CompiledFunctionBody {
-                    code: box_dyn_any_compiled_function(self.external_function(code)),
+                    code: box_dyn_any_compiled_function(
+                        self.external_function(code, &input.body),
+                    ),
                     needs_gc_heap: false,
                 });
             }
@@ -1800,7 +1802,11 @@ impl Compiler {
     }
 
     /// greent patch: code from the external compiler as a `CompiledFunction`.
-    fn external_function(&self, code: wasmtime_environ::ExternalCode) -> CompiledFunction {
+    fn external_function(
+        &self,
+        code: wasmtime_environ::ExternalCode,
+        body: &wasmparser::FunctionBody<'_>,
+    ) -> CompiledFunction {
         let call_kind = match self.isa.triple().architecture {
             target_lexicon::Architecture::Aarch64(_) => (cranelift_codegen::binemit::Reloc::Arm64Call, 0),
             _ => (cranelift_codegen::binemit::Reloc::X86CallPCRel4, -4),
@@ -1828,15 +1834,25 @@ impl Compiler {
                 code: crate::env_trap_to_clif(trap),
             })
             .collect();
+        let srclocs: Vec<_> = code
+            .srclocs
+            .iter()
+            .map(|&(start, end, at)| (start, end, ir::SourceLoc::new(at)))
+            .collect();
         let buffer = cranelift_codegen::MachBufferFinalized::from_external(
             &code.code,
             relocs,
             traps,
+            &srclocs,
             code.alignment,
         );
         let mut func = CompiledFunction::new(buffer, name_map, code.alignment);
-        let len = u32::try_from(code.code.len()).unwrap();
-        func.set_address_map(0, len, false);
+        let reader = body.get_binary_reader();
+        func.set_address_map(
+            reader.original_position().try_into().unwrap(),
+            reader.bytes_remaining().try_into().unwrap(),
+            self.tunables.generate_address_map,
+        );
         func
     }
 
