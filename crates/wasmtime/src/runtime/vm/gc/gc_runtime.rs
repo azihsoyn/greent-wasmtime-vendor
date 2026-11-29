@@ -158,6 +158,13 @@ pub unsafe trait GcHeap: 'static + Send + Sync {
         unreachable!("not a shared heap")
     }
 
+    /// greent patch: take a chunk of this shared heap, if there is room. The
+    /// store that collected does so before the others go on.
+    #[cfg(feature = "gc-copying")]
+    fn reserve_shared_chunk(&mut self) {
+        unreachable!("not a shared heap")
+    }
+
     ////////////////////////////////////////////////////////////////////////////
     // `Any` methods
 
