@@ -8,7 +8,7 @@ use regalloc2::{PReg, PRegSet, RegClass, SpillSlot};
 use smallvec::SmallVec;
 
 /// The integer registers known to hold the value of a spill slot.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SlotCopies {
     copies: SmallVec<[(PReg, SpillSlot); 16]>,
 }
@@ -22,6 +22,11 @@ impl SlotCopies {
     /// A register holding the same value as `slot`.
     pub fn find(&self, slot: SpillSlot) -> Option<PReg> {
         self.copies.iter().rev().find(|c| c.1 == slot).map(|c| c.0)
+    }
+
+    /// Whether `reg` holds the same value as `slot`.
+    pub fn holds(&self, reg: PReg, slot: SpillSlot) -> bool {
+        self.copies.contains(&(reg, slot))
     }
 
     /// `reg` was written.
@@ -86,6 +91,34 @@ pub fn reload_copy_enabled() -> bool {
 /// Whether a reload is a copy when a register still holds the value.
 #[cfg(not(feature = "std"))]
 pub fn reload_copy_enabled() -> bool {
+    true
+}
+
+/// Whether what the registers hold is still known in a block that only one other
+/// block leads to.
+#[cfg(feature = "std")]
+pub fn reload_across_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_RELOAD_ACROSS").is_none_or(|v| v != "0"))
+}
+
+/// Whether what the registers hold is still known in a block that only one other
+/// block leads to.
+#[cfg(not(feature = "std"))]
+pub fn reload_across_enabled() -> bool {
+    true
+}
+
+/// Whether nearly all ways into a block having a value in a register is made all.
+#[cfg(feature = "std")]
+pub fn reload_merge_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_RELOAD_MERGE").is_none_or(|v| v != "0"))
+}
+
+/// Whether nearly all ways into a block having a value in a register is made all.
+#[cfg(not(feature = "std"))]
+pub fn reload_merge_enabled() -> bool {
     true
 }
 

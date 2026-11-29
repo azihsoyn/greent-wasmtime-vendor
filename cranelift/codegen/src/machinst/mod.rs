@@ -436,6 +436,10 @@ pub trait MachInst: Clone + Debug {
     /// soon reloads it.
     const EARLY_RELOAD: bool = false;
 
+    /// greent patch: whether what registers hold is followed from one block to
+    /// the next, so that a value still in a register isn't reloaded there.
+    const RELOAD_ACROSS: bool = false;
+
     /// Is this a low-level, one-way branch, not meant for use in a
     /// VCode body? These instructions are meant to be used only when
     /// directly emitted, i.e. when `MachInst` is used as an assembler

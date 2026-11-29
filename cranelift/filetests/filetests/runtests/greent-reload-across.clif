@@ -1,0 +1,283 @@
+test run
+set opt_level=speed
+set regalloc_checker=true
+target aarch64
+target x86_64
+
+;; greent patch: more values are live than there are registers, in loops shaped
+;; like an interpreter's. A value that a register still holds isn't reloaded in
+;; a later block.
+
+function %callee(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    v2 = iconst.i64 3
+    v3 = imul v0, v2
+    v4 = iadd v3, v1
+    return v4
+}
+
+function %f0(i64, i64) -> i64 {
+    ss0 = explicit_slot 256
+    fn0 = %callee(i64, i64) -> i64
+block0(v1: i64, v2: i64):
+    v3 = stack_addr.i64 ss0
+    v4 = iconst.i64 0x0
+    jump block1(v4)
+block1(v5: i64):
+    v6 = imul v5, v5
+    v7 = iconst.i64 0x3d1
+    v8 = imul v6, v7
+    v9 = iconst.i64 0x1f
+    v10 = imul v5, v9
+    v11 = iadd v8, v10
+    v12 = iconst.i64 0x5
+    v13 = iadd v11, v12
+    v14 = ireduce.i32 v13
+    v15 = iconst.i64 0x2
+    v16 = ishl v5, v15
+    v17 = iadd v3, v16
+    store notrap v14, v17
+    v18 = iconst.i64 0x1
+    v19 = iadd v5, v18
+    v20 = iconst.i64 0x40
+    v21 = icmp ult v19, v20
+    brif v21, block1(v19), block101
+block101:
+    v22 = iconst.i64 0x0
+    v23 = imul v2, v22
+    v24 = iadd v1, v23
+    v25 = iconst.i64 0x1
+    v26 = imul v2, v25
+    v27 = iadd v1, v26
+    v28 = iconst.i64 0x2
+    v29 = imul v2, v28
+    v30 = iadd v1, v29
+    v31 = iconst.i64 0x3
+    v32 = imul v2, v31
+    v33 = iadd v1, v32
+    v34 = iconst.i64 0x4
+    v35 = imul v2, v34
+    v36 = iadd v1, v35
+    v37 = iconst.i64 0x5
+    v38 = imul v2, v37
+    v39 = iadd v1, v38
+    v40 = iconst.i64 0x6
+    v41 = imul v2, v40
+    v42 = iadd v1, v41
+    v43 = iconst.i64 0x7
+    v44 = imul v2, v43
+    v45 = iadd v1, v44
+    v46 = iconst.i64 0x8
+    v47 = imul v2, v46
+    v48 = iadd v1, v47
+    v49 = iconst.i64 0x9
+    v50 = imul v2, v49
+    v51 = iadd v1, v50
+    v52 = iconst.i64 0xa
+    v53 = imul v2, v52
+    v54 = iadd v1, v53
+    v55 = iconst.i64 0xb
+    v56 = imul v2, v55
+    v57 = iadd v1, v56
+    v58 = ireduce.i32 v1
+    v59 = iconst.i32 0x3ff
+    v60 = band v58, v59
+    v61 = ireduce.i32 v2
+    v62 = iconst.i32 0x0
+    v63 = iconst.i32 0xbd7c38c5
+    v64 = imul v60, v63
+    v65 = iconst.i32 0x636ad9bb
+    v66 = iadd v64, v65
+    v67 = iconst.i32 0xd
+    v68 = ushr v66, v67
+    v69 = bxor v66, v68
+    jump block2(v60, v62, v61, v69, v24, v27, v30, v33, v36, v39, v42, v45, v48, v51, v54, v57)
+block2(v70: i32, v71: i32, v72: i32, v73: i32, v74: i64, v75: i64, v76: i64, v77: i64, v78: i64, v79: i64, v80: i64, v81: i64, v82: i64, v83: i64, v84: i64, v85: i64):
+    v86 = iconst.i32 0x1
+    v87 = iadd v71, v86
+    v88 = iconst.i32 0x34
+    v89 = icmp ugt v87, v88
+    brif v89, block108(v70, v71, v72, v73, v74, v75, v76, v77, v78, v79, v80, v81, v82, v83, v84, v85), block109
+block109:
+    v90 = iconst.i32 0x3f
+    v91 = band v73, v90
+    v92 = iconst.i32 0x2
+    v93 = ishl v91, v92
+    v94 = uextend.i64 v93
+    v95 = iadd v3, v94
+    v96 = load.i32 notrap v95
+    v97 = iconst.i32 0x7
+    v98 = urem v96, v97
+    br_table v98, block107, [block102, block103, block104, block105, block106]
+block102:
+    v99 = iconst.i64 0x3beba308
+    v100 = bxor v80, v99
+    v101 = uextend.i64 v73
+    v102 = call fn0(v100, v101)
+    v103 = iconst.i32 0x1
+    v104 = iadd v70, v103
+    v105 = iconst.i32 0xbd7c38c5
+    v106 = imul v104, v105
+    v107 = iconst.i32 0x636ad9bb
+    v108 = iadd v106, v107
+    v109 = iconst.i32 0xd
+    v110 = ushr v108, v109
+    v111 = bxor v108, v110
+    jump block2(v104, v87, v72, v111, v74, v75, v76, v102, v78, v79, v80, v81, v82, v83, v84, v85)
+block103:
+    v112 = iconst.i64 0x739
+    v113 = imul v74, v112
+    v114 = uextend.i64 v73
+    v115 = bxor v113, v114
+    v116 = iconst.i32 0x1
+    v117 = iadd v70, v116
+    v118 = iconst.i32 0xbd7c38c5
+    v119 = imul v117, v118
+    v120 = iconst.i32 0x636ad9bb
+    v121 = iadd v119, v120
+    v122 = iconst.i32 0xd
+    v123 = ushr v121, v122
+    v124 = bxor v121, v123
+    v125 = uextend.i64 v124
+    v126 = bxor v76, v125
+    v127 = iadd v115, v77
+    v128 = iadd v127, v84
+    v129 = iadd v128, v78
+    v130 = iconst.i32 0x1
+    v131 = iadd v117, v130
+    v132 = iconst.i32 0xbd7c38c5
+    v133 = imul v131, v132
+    v134 = iconst.i32 0x636ad9bb
+    v135 = iadd v133, v134
+    v136 = iconst.i32 0xd
+    v137 = ushr v135, v136
+    v138 = bxor v135, v137
+    jump block2(v131, v87, v72, v138, v115, v75, v126, v77, v78, v79, v80, v81, v82, v83, v129, v85)
+block104:
+    v139 = iconst.i32 0x1
+    v140 = iadd v70, v139
+    v141 = iconst.i32 0xbd7c38c5
+    v142 = imul v140, v141
+    v143 = iconst.i32 0x636ad9bb
+    v144 = iadd v142, v143
+    v145 = iconst.i32 0xd
+    v146 = ushr v144, v145
+    v147 = bxor v144, v146
+    v148 = uextend.i64 v147
+    v149 = bxor v85, v148
+    v150 = iconst.i32 0x8
+    v151 = ushr v147, v150
+    v152 = uextend.i64 v151
+    v153 = iadd v74, v152
+    v154 = iconst.i64 0x16
+    v155 = iadd v153, v154
+    v156 = iconst.i32 0x1
+    v157 = iadd v140, v156
+    v158 = iconst.i32 0xbd7c38c5
+    v159 = imul v157, v158
+    v160 = iconst.i32 0x636ad9bb
+    v161 = iadd v159, v160
+    v162 = iconst.i32 0xd
+    v163 = ushr v161, v162
+    v164 = bxor v161, v163
+    jump block2(v157, v87, v72, v164, v74, v75, v76, v77, v78, v155, v80, v81, v82, v83, v84, v149)
+block105:
+    v165 = ireduce.i32 v77
+    v166 = band v165, v73
+    v167 = iconst.i32 0xff
+    v168 = band v166, v167
+    brif v168, block110, block111
+block110:
+    v169 = uextend.i64 v73
+    v170 = iadd v77, v169
+    v171 = iconst.i32 0x16
+    v172 = bxor v72, v171
+    jump block112(v70, v87, v172, v73, v74, v75, v76, v170, v78, v79, v80, v81, v82, v83, v84, v85)
+block111:
+    jump block112(v70, v87, v72, v73, v74, v75, v76, v77, v78, v79, v80, v77, v82, v83, v84, v85)
+block112(v173: i32, v174: i32, v175: i32, v176: i32, v177: i64, v178: i64, v179: i64, v180: i64, v181: i64, v182: i64, v183: i64, v184: i64, v185: i64, v186: i64, v187: i64, v188: i64):
+    v189 = iconst.i32 0x1
+    v190 = iadd v173, v189
+    v191 = iconst.i32 0xbd7c38c5
+    v192 = imul v190, v191
+    v193 = iconst.i32 0x636ad9bb
+    v194 = iadd v192, v193
+    v195 = iconst.i32 0xd
+    v196 = ushr v194, v195
+    v197 = bxor v194, v196
+    jump block2(v190, v87, v175, v197, v177, v178, v179, v180, v181, v182, v183, v184, v185, v186, v187, v188)
+block106:
+    v198 = iadd v72, v73
+    v199 = uextend.i64 v198
+    v200 = iadd v198, v73
+    v201 = uextend.i64 v200
+    v202 = iconst.i32 0x1
+    v203 = iadd v70, v202
+    v204 = iconst.i32 0xbd7c38c5
+    v205 = imul v203, v204
+    v206 = iconst.i32 0x636ad9bb
+    v207 = iadd v205, v206
+    v208 = iconst.i32 0xd
+    v209 = ushr v207, v208
+    v210 = bxor v207, v209
+    jump block2(v203, v87, v200, v210, v74, v75, v201, v77, v78, v79, v80, v81, v199, v83, v84, v85)
+block107:
+    v211 = iconst.i32 0x8
+    v212 = ushr v73, v211
+    v213 = uextend.i64 v212
+    v214 = iadd v74, v213
+    v215 = iconst.i32 0x1
+    v216 = iadd v70, v215
+    v217 = iconst.i32 0xbd7c38c5
+    v218 = imul v216, v217
+    v219 = iconst.i32 0x636ad9bb
+    v220 = iadd v218, v219
+    v221 = iconst.i32 0xd
+    v222 = ushr v220, v221
+    v223 = bxor v220, v222
+    jump block2(v216, v87, v72, v223, v214, v75, v76, v77, v78, v79, v80, v81, v82, v83, v84, v85)
+block108(v224: i32, v225: i32, v226: i32, v227: i32, v228: i64, v229: i64, v230: i64, v231: i64, v232: i64, v233: i64, v234: i64, v235: i64, v236: i64, v237: i64, v238: i64, v239: i64):
+    v240 = uextend.i64 v226
+    v241 = iconst.i64 0x1f
+    v242 = imul v240, v241
+    v243 = iadd v242, v228
+    v244 = iconst.i64 0x1f
+    v245 = imul v243, v244
+    v246 = iadd v245, v229
+    v247 = iconst.i64 0x1f
+    v248 = imul v246, v247
+    v249 = iadd v248, v230
+    v250 = iconst.i64 0x1f
+    v251 = imul v249, v250
+    v252 = iadd v251, v231
+    v253 = iconst.i64 0x1f
+    v254 = imul v252, v253
+    v255 = iadd v254, v232
+    v256 = iconst.i64 0x1f
+    v257 = imul v255, v256
+    v258 = iadd v257, v233
+    v259 = iconst.i64 0x1f
+    v260 = imul v258, v259
+    v261 = iadd v260, v234
+    v262 = iconst.i64 0x1f
+    v263 = imul v261, v262
+    v264 = iadd v263, v235
+    v265 = iconst.i64 0x1f
+    v266 = imul v264, v265
+    v267 = iadd v266, v236
+    v268 = iconst.i64 0x1f
+    v269 = imul v267, v268
+    v270 = iadd v269, v237
+    v271 = iconst.i64 0x1f
+    v272 = imul v270, v271
+    v273 = iadd v272, v238
+    v274 = iconst.i64 0x1f
+    v275 = imul v273, v274
+    v276 = iadd v275, v239
+    return v276
+}
+; run: %f0(0x1e5032abb9df3b05, 0x7fd362cab02d1295) == 0xee7d531fb1cf585
+; run: %f0(0x54e5c5a3a211a79, 0xb3) == 0x145dc49c545ba8e7
+; run: %f0(0x12661475725819f0, 0x719a04bd03ccb3d0) == 0x3e19f15c2ed0f04
+; run: %f0(0x8be2586bb53558fb, 0x4b053a52cf834f16) == 0x7b0c9593eb8d2762
+; run: %f0(0x4899f86500f53cc2, 0x7d) == 0xa0e61bd1ed5062a9

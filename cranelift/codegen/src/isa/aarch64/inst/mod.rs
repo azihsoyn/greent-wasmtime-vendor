@@ -1389,6 +1389,7 @@ impl MachInst for Inst {
     }
 
     const EARLY_RELOAD: bool = true;
+    const RELOAD_ACROSS: bool = true;
 
     fn function_alignment() -> FunctionAlignment {
         // We use 32-byte alignment for performance reasons, but for correctness
