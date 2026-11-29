@@ -1467,7 +1467,7 @@ impl Drop for CopyingCollection<'_, '_> {
 #[cfg(feature = "std")]
 mod parallel {
     use super::*;
-    use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
     use std::collections::HashMap;
     use std::sync::{Condvar, Mutex, OnceLock};
 
@@ -1594,14 +1594,32 @@ mod parallel {
 
     struct Pool {
         stacks: Vec<Vec<u32>>,
+        /// Threads that take part, and those of them without work.
+        active: usize,
         idle: usize,
         done: bool,
     }
 
+    /// Cards of the old part a thread looks at at a time.
+    const CARDS: u32 = 4096;
+    /// How often a thread without work looks for some before it sleeps.
+    const IDLE_SPINS: u32 = 2000;
+    /// Objects scanned before the stopped threads are called to help: fewer
+    /// take less time than they need to come and go.
+const CALL_AFTER: usize = 256;
+
     struct Shared<'a, 'b> {
         heap: Heap,
-        threads: usize,
         pool: Mutex<Pool>,
+        /// How many stacks `pool` has, and whether it is done (`usize::MAX`).
+        offered: AtomicUsize,
+        /// The next card to look at, and the end of them.
+        card: AtomicU32,
+        cards_end: u32,
+        /// Where the objects of the old part ended before the collection.
+        old_end: u32,
+        /// What helpers copied.
+        helped: Mutex<Vec<Result<Local>>>,
         more: Condvar,
         /// Threads waiting for work, read without the lock.
         hungry: AtomicU32,
@@ -1813,16 +1831,40 @@ mod parallel {
             Ok(())
         }
 
-        /// Forward the young objects that marked cards of the old part refer
-        /// to, and clear the marks. Objects end at `end`.
-        fn scan_cards(&mut self, sh: &Shared, end: u32) -> Result<()> {
+        /// Looks at the marked cards that no other thread has taken.
+        fn take_cards(&mut self, sh: &Shared) -> Result<()> {
+            while sh.card.load(Ordering::Relaxed) < sh.cards_end {
+                let card = sh.card.fetch_add(CARDS, Ordering::Relaxed);
+                if card >= sh.cards_end {
+                    break;
+                }
+                self.scan_cards(sh, card, (card + CARDS).min(sh.cards_end))?;
+                self.offer(sh);
+            }
+            Ok(())
+        }
+
+        /// Gives half of the objects to scan to a thread without any.
+        fn offer(&mut self, sh: &Shared) {
+            if self.stack.len() > SHARE_ABOVE && sh.hungry.load(Ordering::Relaxed) > 0 {
+                let half = self.stack.split_off(self.stack.len() / 2);
+                let mut pool = sh.pool.lock().unwrap();
+                pool.stacks.push(half);
+                sh.offered.store(pool.stacks.len(), Ordering::Relaxed);
+                drop(pool);
+                sh.more.notify_one();
+            }
+        }
+
+        /// Forward the young objects that the marked ones of the cards
+        /// `card..last` of the old part refer to, and clear the marks.
+        fn scan_cards(&mut self, sh: &Shared, mut card: u32, last: u32) -> Result<()> {
+            let end = sh.old_end;
             let shared = sh.heap.generational.as_ref().unwrap();
             let cards = shared.cards();
-            let mut card = sh.heap.from.start >> CARD_SHIFT;
-            let last = end.div_ceil(1 << CARD_SHIFT);
             while card < last {
                 // SAFETY: the cards are in the table, whose size is a multiple
-                // of 8, and nobody else touches them during a collection.
+                // of 8, and nobody else writes this thread's cards.
                 let marked = unsafe {
                     if card % 8 == 0 && cards.add(card as usize).cast::<u64>().read() == 0 {
                         card += 8;
@@ -1859,20 +1901,28 @@ mod parallel {
             Ok(())
         }
 
+        /// Scans at most `most` objects of this thread's stack.
+        #[inline(never)]
+        fn drain(&mut self, sh: &Shared, most: usize) -> Result<()> {
+            let mut left = most;
+            while left > 0
+                && let Some(obj) = self.stack.pop()
+            {
+                self.scan(sh, obj)?;
+                self.offer(sh);
+                left -= 1;
+            }
+            Ok(())
+        }
+
         /// Scans until there is no work left anywhere.
         fn work(&mut self, sh: &Shared) -> Result<()> {
             loop {
-                while let Some(obj) = self.stack.pop() {
-                    self.scan(sh, obj)?;
-                    if self.stack.len() > SHARE_ABOVE && sh.hungry.load(Ordering::Relaxed) > 0 {
-                        let half = self.stack.split_off(self.stack.len() / 2);
-                        sh.pool.lock().unwrap().stacks.push(half);
-                        sh.more.notify_one();
-                    }
-                }
+                self.drain(sh, usize::MAX)?;
                 let mut pool = sh.pool.lock().unwrap();
                 loop {
                     if let Some(stack) = pool.stacks.pop() {
+                        sh.offered.store(pool.stacks.len(), Ordering::Relaxed);
                         self.stack = stack;
                         break;
                     }
@@ -1880,13 +1930,23 @@ mod parallel {
                         return Ok(());
                     }
                     pool.idle += 1;
-                    if pool.idle == sh.threads {
+                    if pool.idle == pool.active {
                         pool.done = true;
+                        sh.offered.store(usize::MAX, Ordering::Relaxed);
                         sh.more.notify_all();
                         return Ok(());
                     }
                     sh.hungry.fetch_add(1, Ordering::Relaxed);
-                    pool = sh.more.wait(pool).unwrap();
+                    drop(pool);
+                    let mut spins = 0;
+                    while spins < IDLE_SPINS && sh.offered.load(Ordering::Relaxed) == 0 {
+                        core::hint::spin_loop();
+                        spins += 1;
+                    }
+                    pool = sh.pool.lock().unwrap();
+                    if pool.stacks.is_empty() && !pool.done {
+                        pool = sh.more.wait(pool).unwrap();
+                    }
                     sh.hungry.fetch_sub(1, Ordering::Relaxed);
                     pool.idle -= 1;
                 }
@@ -1898,8 +1958,27 @@ mod parallel {
             sh.failed.store(true, Ordering::Relaxed);
             let mut pool = sh.pool.lock().unwrap_or_else(|e| e.into_inner());
             pool.done = true;
+            sh.offered.store(usize::MAX, Ordering::Relaxed);
             drop(pool);
             sh.more.notify_all();
+        }
+
+        /// A thread besides the collecting one: takes part until all is done.
+        fn join(sh: &Shared) {
+            {
+                let mut pool = sh.pool.lock().unwrap();
+                if pool.done {
+                    return;
+                }
+                pool.active += 1;
+            }
+            let _guard = FailOnPanic(sh);
+            let mut local = Local::default();
+            let r = local.take_cards(sh).and_then(|()| local.work(sh));
+            if r.is_err() {
+                Local::fail(sh);
+            }
+            sh.helped.lock().unwrap().push(r.map(|()| local));
         }
     }
 
@@ -1942,8 +2021,11 @@ mod parallel {
         let start = heap.bump_ptr();
         let to_end = heap.active_space_end();
         let to_start = heap.active_space_start;
-        let slice = heap.heap_slice_mut();
         let threads = threads();
+        // Threads take whole words of cards.
+        let first_card = (from.start >> CARD_SHIFT) & !7;
+        let helpers = heap.shared.as_ref().map(|s| s.helpers.clone());
+        let slice = heap.heap_slice_mut();
         let sh = Shared {
             heap: Heap {
                 base: slice.as_mut_ptr(),
@@ -1955,12 +2037,17 @@ mod parallel {
                 generational,
                 minor,
             },
-            threads,
             pool: Mutex::new(Pool {
                 stacks: Vec::new(),
+                active: 1,
                 idle: 0,
                 done: false,
             }),
+            offered: AtomicUsize::new(0),
+            card: AtomicU32::new(if minor { first_card } else { 0 }),
+            cards_end: if minor { start.div_ceil(1 << CARD_SHIFT) } else { 0 },
+            old_end: start,
+            helped: Mutex::new(Vec::new()),
             more: Condvar::new(),
             hungry: AtomicU32::new(0),
             failed: AtomicBool::new(false),
@@ -1987,59 +2074,54 @@ mod parallel {
             let to = main.forward(&sh, index)?;
             root.set(VMGcRef::from_raw_u32(to).unwrap());
         }
-        if minor {
-            main.scan_cards(&sh, start)?;
-        } else if let Some(shared) = &sh.heap.generational {
+        if !minor && let Some(shared) = &sh.heap.generational {
             shared.clear_cards();
             // `reset_bump_ptr` may skip the first bytes of the space.
             sh.heap.gap(to_start..start)?;
         }
-        let mut scanned = 0;
-        while scanned < alone()
-            && let Some(obj) = main.stack.pop()
-        {
-            main.scan(&sh, obj)?;
-            scanned += 1;
+        if sh.cards_end.saturating_sub(first_card) <= CARDS {
+            main.take_cards(&sh)?;
         }
-        let mut locals = Vec::new();
-        if main.stack.is_empty() {
-            locals.push(main);
-        } else if threads == 1 {
-            main.work(&sh)?;
-            locals.push(main);
-        } else {
-            let results: Vec<Result<Local>> = std::thread::scope(|scope| {
-                let helpers: Vec<_> = (1..threads)
-                    .map(|_| {
-                        let sh = &sh;
-                        scope.spawn(move || {
-                            let _guard = FailOnPanic(sh);
-                            let mut local = Local::default();
-                            let r = local.work(sh);
-                            if r.is_err() {
-                                Local::fail(sh);
-                            }
-                            r.map(|()| local)
-                        })
-                    })
-                    .collect();
+        let call_after = CALL_AFTER.min(alone());
+        main.drain(&sh, call_after)?;
+        let few = main.stack.is_empty() && sh.card.load(Ordering::Relaxed) >= sh.cards_end;
+        // Runs with the threads that were stopped for the collection, if they
+        // come; starts others if there are none and much is left.
+        let collecting = || {
+            let guard = FailOnPanic(&sh);
+            let mut r = main.take_cards(&sh);
+            r = r.and_then(|()| main.drain(&sh, alone().saturating_sub(call_after)));
+            let more = match main.stack.is_empty() {
+                false if r.is_ok() && !(minor && sh.pool.lock().unwrap().active > 1) => {
+                    threads.saturating_sub(sh.pool.lock().unwrap().active)
+                }
+                _ => 0,
+            };
+            std::thread::scope(|scope| {
+                for _ in 0..more {
+                    scope.spawn(|| Local::join(&sh));
+                }
                 let guard = FailOnPanic(&sh);
-                let r = main.work(&sh);
-                drop(guard);
+                r = mem::replace(&mut r, Ok(())).and_then(|()| main.work(&sh));
                 if r.is_err() {
                     Local::fail(&sh);
                 }
-                let mut results = vec![r.map(|()| main)];
-                results.extend(
-                    helpers
-                        .into_iter()
-                        .map(|h| h.join().expect("gc helper panicked")),
-                );
-                results
+                drop(guard);
             });
-            for r in results {
-                locals.push(r?);
-            }
+            drop(guard);
+            r.map(|()| main)
+        };
+        let main = match &helpers {
+            Some(helpers) if !few => helpers.during(&|| Local::join(&sh), collecting),
+            _ => collecting(),
+        };
+        let helped = mem::take(&mut *sh.helped.lock().unwrap());
+        if helped.len() + 1 != sh.pool.lock().unwrap().active {
+            bail!("a GC helper panicked");
+        }
+        let mut locals = Vec::with_capacity(helped.len() + 1);
+        for r in [main].into_iter().chain(helped) {
+            locals.push(r?);
         }
         for local in &mut locals {
             let block = mem::take(&mut local.block);

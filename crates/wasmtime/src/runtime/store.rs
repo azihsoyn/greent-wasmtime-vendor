@@ -135,7 +135,7 @@ mod gc;
 #[cfg(any(feature = "gc-drc", feature = "gc-copying"))]
 pub(crate) use gc::GcAlloc;
 #[cfg(feature = "gc-copying")]
-pub use gc::{SharedGcHeap, StopTheWorld};
+pub use gc::{GcHelpers, SharedGcHeap, StopTheWorld};
 #[cfg(not(feature = "gc"))]
 mod gc_disabled;
 

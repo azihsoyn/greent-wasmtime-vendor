@@ -533,7 +533,7 @@ mod tests {
                 // still be threads that has not yet parked.
                 while num_threads_left > 0 {
                     let mut num_waiting_on_address = 0;
-                    self.spot.with_lot(&self.semaphore, |thread_data| {
+                    self.spot.with_lot(self.semaphore.as_ptr() as u64, |thread_data| {
                         num_waiting_on_address = thread_data.num_parked();
                     });
                     assert!(num_waiting_on_address <= num_threads_left);
@@ -558,7 +558,7 @@ mod tests {
 
                 // Make sure no thread is parked on our semaphore address
                 let mut num_waiting_on_address = 0;
-                self.spot.with_lot(&self.semaphore, |thread_data| {
+                self.spot.with_lot(self.semaphore.as_ptr() as u64, |thread_data| {
                     num_waiting_on_address = thread_data.num_parked();
                 });
                 assert_eq!(num_waiting_on_address, 0);

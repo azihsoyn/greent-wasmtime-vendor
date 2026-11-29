@@ -73,6 +73,9 @@ pub trait StopTheWorld: Send + Sync {
     fn resume(&self, blocking: bool) -> core::pin::Pin<alloc::boxed::Box<dyn Future<Output = ()> + Send + '_>>;
 }
 
+#[cfg(feature = "gc-copying")]
+pub use crate::vm::GcHelpers;
+
 /// greent patch: a GC heap that several stores of one engine share, so that GC
 /// objects (shared structs and arrays) can pass between the threads running
 /// them. It needs the copying collector, never moves or grows, and is not
@@ -125,6 +128,12 @@ impl SharedGcHeap {
     /// used.
     pub fn set_stop_the_world(&self, f: alloc::sync::Arc<dyn StopTheWorld>) {
         self.inner.set_stop_the_world(f);
+    }
+
+    /// Where threads that a [`StopTheWorld`] has stopped can help with the
+    /// collection.
+    pub fn helpers(&self) -> alloc::sync::Arc<vm::GcHelpers> {
+        self.inner.helpers.clone()
     }
 
     /// How many collections the heap has had.

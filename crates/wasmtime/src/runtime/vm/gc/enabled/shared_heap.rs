@@ -27,12 +27,145 @@ use crate::sync::Mutex;
 use alloc::sync::Arc;
 use core::ops::Range;
 use core::ptr::NonNull;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use wasmtime_environ::copying::{ALIGN, CARD_SHIFT, CARD_TABLE_SIZE, InlineTraceInfo, YOUNG_MAX};
 use wasmtime_environ::{VM_GC_HEADER_SIZE as SIZE_OFFSET, VMGcKind};
 
 /// Bytes a store takes from the shared heap at a time to bump-allocate in.
 const CHUNK: u32 = 64 << 10;
+/// How much of the end of the young part is given out in pieces of
+/// `TAIL_PIECE`, if it is at least `TAIL_IF` long.
+const TAIL: u64 = 256 << 10;
+const TAIL_PIECE: u32 = 8 << 10;
+const TAIL_IF: u64 = 2 << 20;
+
+/// Which OS thread last had each chunk of the young part. A thread gets its own
+/// again after a collection, as they may still be in its CPU's caches: taking
+/// them from another CPU's costs a third more time on Neoverse N2.
+struct YoungChunks {
+    /// The thread that had the chunk last, 0 for none.
+    owner: [AtomicU8; Self::MAX],
+    /// Whether the chunk is taken since the last collection.
+    taken: [AtomicU8; Self::MAX],
+    /// For each thread, the start of the chunks that may still have one it owns.
+    own: [AtomicU16; 256],
+    /// No chunk from this one on is left.
+    end: AtomicUsize,
+}
+
+impl YoungChunks {
+    const MAX: usize = (YOUNG_MAX / CHUNK) as usize;
+
+    fn new() -> Self {
+        YoungChunks {
+            owner: [const { AtomicU8::new(0) }; Self::MAX],
+            taken: [const { AtomicU8::new(0) }; Self::MAX],
+            own: [const { AtomicU16::new(0) }; 256],
+            end: AtomicUsize::new(Self::MAX),
+        }
+    }
+
+    /// This OS thread's number; threads far apart may share one.
+    fn thread() -> u8 {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        std::thread_local! {
+            static THREAD: u8 = (NEXT.fetch_add(1, Ordering::Relaxed) % 255 + 1) as u8;
+        }
+        THREAD.with(|t| *t)
+    }
+
+    fn claim(&self, chunk: usize, thread: u8) -> bool {
+        if self.taken[chunk].load(Ordering::Relaxed) != 0
+            || self.taken[chunk].swap(1, Ordering::Relaxed) != 0
+        {
+            return false;
+        }
+        self.owner[chunk].store(thread, Ordering::Relaxed);
+        true
+    }
+
+    /// One of the first `n` chunks: this thread's first, else the last one left.
+    fn take(&self, n: usize) -> Option<usize> {
+        let thread = Self::thread();
+        let own = &self.own[usize::from(thread)];
+        for at in usize::from(own.load(Ordering::Relaxed))..n {
+            if self.owner[at].load(Ordering::Relaxed) == thread && self.claim(at, thread) {
+                own.store(at as u16 + 1, Ordering::Relaxed);
+                return Some(at);
+            }
+        }
+        own.store(Self::MAX as u16, Ordering::Relaxed);
+        for at in (0..self.end.load(Ordering::Relaxed).min(n)).rev() {
+            if self.claim(at, thread) {
+                self.end.fetch_min(at, Ordering::Relaxed);
+                return Some(at);
+            }
+        }
+        None
+    }
+
+    /// After a collection, with every other thread stopped.
+    fn reset(&self) {
+        self.taken.iter().for_each(|t| t.store(0, Ordering::Relaxed));
+        self.own.iter().for_each(|o| o.store(0, Ordering::Relaxed));
+        self.end.store(Self::MAX, Ordering::Relaxed);
+    }
+}
+
+/// Lets threads that a collection of a shared GC heap has stopped take part in
+/// it.
+#[derive(Default)]
+pub struct GcHelpers {
+    /// The collection to help with, on the collecting thread's stack.
+    job: core::sync::atomic::AtomicPtr<GcJob<'static>>,
+    /// Threads that may be using `job`.
+    inside: core::sync::atomic::AtomicUsize,
+}
+
+pub(super) struct GcJob<'a>(pub(super) &'a (dyn Fn() + Sync));
+
+impl GcHelpers {
+    /// Works on the collection in progress until there is nothing left to do.
+    /// False if there is none to help with (now).
+    pub fn help(&self) -> bool {
+        struct Inside<'a>(&'a GcHelpers);
+        impl Drop for Inside<'_> {
+            fn drop(&mut self) {
+                self.0.inside.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        if self.job.load(Ordering::Relaxed).is_null() {
+            return false;
+        }
+        self.inside.fetch_add(1, Ordering::SeqCst);
+        let _inside = Inside(self);
+        let job = self.job.load(Ordering::SeqCst);
+        if job.is_null() {
+            return false;
+        }
+        // SAFETY: `during` takes the job back and then waits for `inside` to
+        // be 0 before the job goes away.
+        unsafe { ((*job).0)() };
+        true
+    }
+
+    /// Runs `f` while other threads may run `job`.
+    pub(super) fn during<R>(&self, job: &(dyn Fn() + Sync), f: impl FnOnce() -> R) -> R {
+        struct TakeBack<'a>(&'a GcHelpers);
+        impl Drop for TakeBack<'_> {
+            fn drop(&mut self) {
+                self.0.job.store(core::ptr::null_mut(), Ordering::SeqCst);
+                while self.0.inside.load(Ordering::SeqCst) != 0 {
+                    core::hint::spin_loop();
+                }
+            }
+        }
+        let job = GcJob(job);
+        let _take_back = TakeBack(self);
+        self.job.store((&raw const job).cast_mut().cast(), Ordering::SeqCst);
+        f()
+    }
+}
 
 /// The least of the young part to use, for each store of up to 8.
 const YOUNG_MIN: u64 = 8 << 20;
@@ -101,8 +234,14 @@ pub struct SharedGcHeapInner {
     /// The bytes below this are the young part, 0 if not generational. The
     /// semi-spaces, which are the old part, follow it.
     nursery: u64,
-    /// The start of the part of the young part no store has taken yet.
-    young_next: AtomicU64,
+    /// How many bytes of the young part stores have taken.
+    young_used: AtomicU64,
+    /// Its chunks.
+    chunks: YoungChunks,
+    /// How much of its end, which is given out in pieces, stores have taken.
+    tail: AtomicU64,
+    /// Where stopped threads find a collection to help with.
+    pub(crate) helpers: Arc<GcHelpers>,
     /// The end of what may be used of the young part.
     young_end: AtomicU64,
     /// How much of the young part to use: less when little of it survives, so
@@ -169,7 +308,10 @@ impl SharedGcHeapInner {
             next: AtomicU64::new(nursery.max(ALIGN.into())),
             end: AtomicU64::new(nursery + (len - nursery) / 2),
             nursery,
-            young_next: AtomicU64::new(ALIGN.into()),
+            young_used: AtomicU64::new(0),
+            chunks: YoungChunks::new(),
+            tail: AtomicU64::new(0),
+            helpers: Default::default(),
             young_end: AtomicU64::new(young_fixed().unwrap_or(PROBE).min(size as u64 / 4)),
             young_limit: AtomicU64::new(young_fixed().unwrap_or(PROBE)),
             direct: Default::default(),
@@ -198,7 +340,29 @@ impl SharedGcHeapInner {
         debug_assert!(size.is_multiple_of(ALIGN));
         let want = u64::from(size.max(CHUNK));
         if self.nursery > 0 && !self.direct.load(Ordering::Relaxed) {
-            return Self::take(&self.young_next, self.young_end.load(Ordering::Relaxed), size, want);
+            let end = self.young_end.load(Ordering::Relaxed);
+            debug_assert!(size <= CHUNK / 2);
+            // The last chunks are given out in small pieces. Threads start
+            // together after a collection and so run out together: one that
+            // just got a whole chunk would keep the others waiting.
+            let tail = match end {
+                TAIL_IF.. => (end - TAIL) & !u64::from(CHUNK - 1),
+                _ => end,
+            };
+            while let Some(chunk) = self.chunks.take(tail.div_ceil(CHUNK.into()) as usize) {
+                let start = (chunk as u64 * u64::from(CHUNK)).max(ALIGN.into());
+                let end = tail.min((chunk as u64 + 1) * u64::from(CHUNK));
+                // The last one may be short.
+                if end.saturating_sub(start) >= size.into() {
+                    self.young_used.fetch_add(end - start, Ordering::Relaxed);
+                    return Some(u32::try_from(start).unwrap()..u32::try_from(end).unwrap());
+                }
+            }
+            let want = size.max(TAIL_PIECE).into();
+            let piece = Self::take(&self.tail, end - tail, size, want)?;
+            self.young_used.fetch_add(u64::from(piece.end - piece.start), Ordering::Relaxed);
+            let tail = u32::try_from(tail).unwrap();
+            return Some(tail + piece.start..tail + piece.end);
         }
         if self.nursery > 0 {
             let end = self.direct_end.load(Ordering::Relaxed);
@@ -283,7 +447,7 @@ impl SharedGcHeapInner {
     /// After a collection: the young part is empty. If it was one of only the
     /// young part, `survived` bytes of that went to the old one.
     pub(crate) fn reset_nursery(&self, survived: Option<u32>, stores: usize) {
-        let used = self.young_next.load(Ordering::Relaxed);
+        let used = self.young_used.load(Ordering::Relaxed);
         if self.one_store && survived.is_none() {
             let next = self.next.load(Ordering::Relaxed);
             let start = u64::from(self.spaces().0.start);
@@ -328,7 +492,9 @@ impl SharedGcHeapInner {
         limit = young_fixed().unwrap_or(limit);
         self.young_limit.store(limit, Ordering::Relaxed);
         let free = self.end.load(Ordering::Relaxed) - self.next.load(Ordering::Relaxed);
-        self.young_next.store(ALIGN.into(), Ordering::Relaxed);
+        self.young_used.store(0, Ordering::Relaxed);
+        self.chunks.reset();
+        self.tail.store(0, Ordering::Relaxed);
         // Leaves room for large objects, and for the next collection to be
         // one of only the young part too; a nearly full heap has no such room.
         let room = free.saturating_sub(SLACK);
@@ -462,5 +628,81 @@ unsafe impl LinearMemory for SharedGcHeapView {
     fn as_ptr(&self) -> *mut u8 {
         // SAFETY: the heap starts there in the mapping.
         unsafe { self.0.mmap.as_mut_ptr().add(self.0.start) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn take_all(chunks: &YoungChunks, n: usize) -> Vec<usize> {
+        core::iter::from_fn(|| chunks.take(n)).collect()
+    }
+
+    #[test]
+    fn young_chunks_go_back_to_their_thread() {
+        let chunks = YoungChunks::new();
+        let here: Vec<_> = (0..3).map(|_| chunks.take(8).unwrap()).collect();
+        let there = std::thread::scope(|s| s.spawn(|| take_all(&chunks, 8)).join().unwrap());
+        let mut all = [&here[..], &there[..]].concat();
+        all.sort();
+        assert_eq!(all, (0..8).collect::<Vec<_>>());
+        assert_eq!(chunks.take(8), None);
+
+        // Its own first, then the others'.
+        chunks.reset();
+        let mut again = take_all(&chunks, 8);
+        let mut rest = again.split_off(3);
+        again.sort();
+        rest.sort();
+        assert_eq!(again, { let mut h = here; h.sort(); h });
+        assert_eq!(rest, { let mut t = there; t.sort(); t });
+
+        // No chunk past the limit.
+        chunks.reset();
+        assert!(take_all(&chunks, 2).iter().all(|c| *c < 2));
+    }
+
+    #[test]
+    fn young_chunks_are_taken_once() {
+        let chunks = YoungChunks::new();
+        for _ in 0..50 {
+            let mut all: Vec<usize> = std::thread::scope(|s| {
+                let threads: Vec<_> = (0..4)
+                    .map(|_| s.spawn(|| take_all(&chunks, YoungChunks::MAX)))
+                    .collect();
+                threads.into_iter().flat_map(|t| t.join().unwrap()).collect()
+            });
+            all.sort();
+            assert_eq!(all, (0..YoungChunks::MAX).collect::<Vec<_>>());
+            chunks.reset();
+        }
+    }
+
+    #[test]
+    fn helpers_are_out_of_the_job_when_it_ends() {
+        let helpers = GcHelpers::default();
+        assert!(!helpers.help());
+        let stop = core::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            for _ in 0..3 {
+                s.spawn(|| {
+                    while !stop.load(Ordering::SeqCst) {
+                        helpers.help();
+                    }
+                });
+            }
+            for _ in 0..1000 {
+                let running = AtomicUsize::new(0);
+                let job = || {
+                    running.fetch_add(1, Ordering::SeqCst);
+                    running.fetch_sub(1, Ordering::SeqCst);
+                };
+                helpers.during(&job, || job());
+                assert_eq!(running.load(Ordering::SeqCst), 0);
+                assert!(helpers.job.load(Ordering::SeqCst).is_null());
+            }
+            stop.store(true, Ordering::SeqCst);
+        });
     }
 }
