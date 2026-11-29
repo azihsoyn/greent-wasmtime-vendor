@@ -2243,6 +2243,11 @@
 (rule ctz_32_64 -1 (lower (ctz ty x))
       (a64_clz ty (rbit ty x)))
 
+;; greent patch (on unless `GREENT_CRANELIFT_CSSC=0`): FEAT_CSSC has both this
+;; and `popcnt` below in one instruction.
+(rule 1 (lower (and (use_cssc) (ctz (ty_32_or_64 ty) x)))
+      (a64_ctz ty x))
+
 ;;;; Rules for `cls` ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (rule (lower (cls $I8X16 x)) (vec_misc (VecMisc2.Cls) x (VectorSize.Size8x16)))
@@ -2357,6 +2362,9 @@
             (nbits Reg (vec_cnt tmp (VectorSize.Size8x8)))
             (added Reg (addv nbits (VectorSize.Size8x8))))
         (mov_from_vec added 0 (ScalarSize.Size8))))
+
+(rule 1 (lower (and (use_cssc) (popcnt (ty_32_or_64 ty) x)))
+      (a64_cnt ty x))
 
 (attr rule popcnt_i128 (tag i128))
 (rule popcnt_i128 (lower (popcnt $I128 x))

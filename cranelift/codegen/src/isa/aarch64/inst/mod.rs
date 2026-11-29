@@ -80,6 +80,8 @@ impl BitOp {
             BitOp::Rev16 => "rev16",
             BitOp::Rev32 => "rev32",
             BitOp::Rev64 => "rev64",
+            BitOp::Ctz => "ctz",
+            BitOp::Cnt => "cnt",
         }
     }
 }

@@ -1,0 +1,108 @@
+test compile precise-output
+set unwind_info=false
+target aarch64 has_cssc
+
+function %ctz32(i32) -> i32 {
+block0(v0: i32):
+  v1 = ctz v0
+  return v1
+}
+
+; VCode:
+; block0:
+;   ctz w0, w0
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   .byte 0x00, 0x18, 0xc0, 0x5a
+;   ret
+
+function %ctz64(i64) -> i64 {
+block0(v0: i64):
+  v1 = ctz v0
+  return v1
+}
+
+; VCode:
+; block0:
+;   ctz x0, x0
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   .byte 0x00, 0x18, 0xc0, 0xda
+;   ret
+
+function %ctz16(i16) -> i16 {
+block0(v0: i16):
+  v1 = ctz v0
+  return v1
+}
+
+; VCode:
+; block0:
+;   rbit w2, w0
+;   orr w4, w2, #32768
+;   clz w0, w4
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   rbit w2, w0
+;   orr w4, w2, #0x8000
+;   clz w0, w4
+;   ret
+
+function %popcnt32(i32) -> i32 {
+block0(v0: i32):
+  v1 = popcnt v0
+  return v1
+}
+
+; VCode:
+; block0:
+;   cnt w0, w0
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   .byte 0x00, 0x1c, 0xc0, 0x5a
+;   ret
+
+function %popcnt64(i64) -> i64 {
+block0(v0: i64):
+  v1 = popcnt v0
+  return v1
+}
+
+; VCode:
+; block0:
+;   cnt x0, x0
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   .byte 0x00, 0x1c, 0xc0, 0xda
+;   ret
+
+function %popcnt8(i8) -> i8 {
+block0(v0: i8):
+  v1 = popcnt v0
+  return v1
+}
+
+; VCode:
+; block0:
+;   fmov s2, w0
+;   cnt v4.8b, v2.8b
+;   umov w0, v4.b[0]
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   fmov s2, w0
+;   cnt v4.8b, v2.8b
+;   umov w0, v4.b[0]
+;   ret
+

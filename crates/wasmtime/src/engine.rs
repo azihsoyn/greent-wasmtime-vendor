@@ -607,6 +607,7 @@ information about this check\
             "has_fp16" => "fp16",
             "has_dotprod" => "dotprod",
             "has_i8mm" => "i8mm",
+            "has_cssc" => "cssc",
 
             // aarch64 features which don't need detection
             // No effect on its own.
