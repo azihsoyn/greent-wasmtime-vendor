@@ -366,6 +366,14 @@ impl Global {
 
     #[cfg(feature = "gc")]
     pub(crate) fn trace_root(&self, store: &mut StoreOpaque, gc_roots_list: &mut vm::GcRootsList) {
+        // greent patch: a thread global's slot is in the store context, which
+        // `trace_vmctx_roots` traces itself; tracing it here as well would
+        // forward the same slot twice.
+        if let VMGlobalKind::Instance(index) = self.kind
+            && store.instance(InstanceId::from_u32(self.instance)).is_thread_global(index)
+        {
+            return;
+        }
         if let Some(ref_ty) = self._ty(store).content().as_ref() {
             if !ref_ty.is_vmgcref_type_and_points_to_object() {
                 return;
