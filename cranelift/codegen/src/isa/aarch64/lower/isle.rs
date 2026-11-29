@@ -325,6 +325,10 @@ impl Context for IsleContext<'_, '_, MInst, AArch64Backend> {
         self.lshl_from_u64(ty, shifted.trailing_zeros().into())
     }
 
+    fn addp_enabled(&mut self) -> bool {
+        addp_enabled()
+    }
+
     fn mask_mov_enabled(&mut self) -> bool {
         mask_mov_enabled()
     }
@@ -1197,6 +1201,17 @@ fn mul_add_enabled() -> bool {
 
 #[cfg(not(feature = "std"))]
 fn mul_add_enabled() -> bool {
+    true
+}
+
+#[cfg(feature = "std")]
+fn addp_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_ADDP").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn addp_enabled() -> bool {
     true
 }
 
