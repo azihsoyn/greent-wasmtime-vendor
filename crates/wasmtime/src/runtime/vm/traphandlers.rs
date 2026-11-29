@@ -1421,9 +1421,9 @@ pub(super) unsafe fn record_preemption_trap(pc: usize, fp: usize, reason: Unwind
 /// thread's current list pointed to by TLS is youngest-to-oldest links, while a
 /// suspended fiber stores oldest-to-youngest links.
 pub(crate) mod tls {
-    #[cfg(all(feature = "component-model-async", feature = "gc"))]
+    #[cfg(all(feature = "async", feature = "gc"))]
     use crate::module::ModuleRegistry;
-    #[cfg(all(feature = "component-model-async", feature = "gc"))]
+    #[cfg(all(feature = "async", feature = "gc"))]
     use crate::store::StoreOpaque;
 
     use super::CallThreadState;
@@ -1511,7 +1511,7 @@ pub(crate) mod tls {
     }
 
     pub use raw::initialize as tls_eager_initialize;
-    #[cfg(all(feature = "component-model-async", feature = "gc"))]
+    #[cfg(all(feature = "async", feature = "gc"))]
     use wasmtime_unwinder::Unwind;
 
     /// Opaque state used to persist the state of the `CallThreadState`
@@ -1662,7 +1662,7 @@ pub(crate) mod tls {
             assert!(!range.contains(&p));
         }
 
-        #[cfg(all(feature = "component-model-async", feature = "gc"))]
+        #[cfg(feature = "gc")]
         pub(crate) fn trace_gc_roots(
             &mut self,
             modules: &ModuleRegistry,
