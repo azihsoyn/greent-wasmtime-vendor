@@ -1,0 +1,143 @@
+; greent patch: on x86_64, `x + c` that can't wrap is added after the
+; extension, so that `c` can be part of an address.
+test optimize precise-output
+set opt_level=speed
+target x86_64
+
+;; A static table of bytes, indexed by a byte.
+function %table(i64, i32) -> i32 {
+    region0 = 0 "heap"
+block0(v0: i64, v1: i32):
+    v2 = uextend.i64 v1
+    v3 = iadd v0, v2
+    v4 = uload8.i32 region0 v3
+    v5 = iconst.i32 0x0010_1e98
+    v6 = iadd v4, v5
+    v7 = uextend.i64 v6
+    v8 = iadd v0, v7
+    v9 = uload8.i32 region0 v8
+    return v9
+}
+
+; function %table(i64, i32) -> i32 fast {
+;     region0 = 0 "heap"
+;
+; block0(v0: i64, v1: i32):
+;     v2 = uextend.i64 v1
+;     v3 = iadd v0, v2
+;     v4 = uload8.i32 region0 v3
+;     v10 = uextend.i64 v4
+;     v11 = iconst.i64 0x0010_1e98
+;     v12 = iadd v10, v11  ; v11 = 0x0010_1e98
+;     v8 = iadd v0, v12
+;     v9 = uload8.i32 region0 v8
+;     return v9
+; }
+
+;; Entries of four bytes, chosen by the low four bits.
+function %scaled(i32) -> i64 {
+block0(v0: i32):
+    v1 = iconst.i32 15
+    v2 = band v0, v1
+    v3 = iconst.i32 2
+    v4 = ishl v2, v3
+    v5 = iconst.i32 1000
+    v6 = iadd v4, v5
+    v7 = uextend.i64 v6
+    return v7
+}
+
+; function %scaled(i32) -> i64 fast {
+; block0(v0: i32):
+;     v1 = iconst.i32 15
+;     v2 = band v0, v1  ; v1 = 15
+;     v3 = iconst.i32 2
+;     v4 = ishl v2, v3  ; v3 = 2
+;     v8 = uextend.i64 v4
+;     v9 = iconst.i64 1000
+;     v10 = iadd v8, v9  ; v9 = 1000
+;     return v10
+; }
+
+;; The top bits of a value.
+function %high_bits(i32) -> i64 {
+block0(v0: i32):
+    v1 = iconst.i32 28
+    v2 = ushr v0, v1
+    v3 = iconst.i32 1000
+    v4 = iadd v2, v3
+    v5 = uextend.i64 v4
+    return v5
+}
+
+; function %high_bits(i32) -> i64 fast {
+; block0(v0: i32):
+;     v1 = iconst.i32 28
+;     v2 = ushr v0, v1  ; v1 = 28
+;     v6 = uextend.i64 v2
+;     v7 = iconst.i64 1000
+;     v8 = iadd v6, v7  ; v7 = 1000
+;     return v8
+; }
+
+;; Any 32-bit value: the sum may wrap.
+function %may_wrap(i32) -> i64 {
+block0(v0: i32):
+    v1 = iconst.i32 1000
+    v2 = iadd v0, v1
+    v3 = uextend.i64 v2
+    return v3
+}
+
+; function %may_wrap(i32) -> i64 fast {
+; block0(v0: i32):
+;     v1 = iconst.i32 1000
+;     v2 = iadd v0, v1  ; v1 = 1000
+;     v3 = uextend.i64 v2
+;     return v3
+; }
+
+;; A shift may drop bits: 0xffff << 20 does not fit, and the sum may wrap.
+function %shift_wraps(i32) -> i64 {
+block0(v0: i32):
+    v1 = iconst.i32 0xffff
+    v2 = band v0, v1
+    v3 = iconst.i32 20
+    v4 = ishl v2, v3
+    v5 = iconst.i32 1000
+    v6 = iadd v4, v5
+    v7 = uextend.i64 v6
+    return v7
+}
+
+; function %shift_wraps(i32) -> i64 fast {
+; block0(v0: i32):
+;     v3 = iconst.i32 20
+;     v8 = ishl v0, v3  ; v3 = 20
+;     v5 = iconst.i32 1000
+;     v6 = iadd v8, v5  ; v5 = 1000
+;     v7 = uextend.i64 v6
+;     return v7
+; }
+
+;; A negative constant wraps.
+function %negative(i32) -> i64 {
+block0(v0: i32):
+    v1 = iconst.i32 255
+    v2 = band v0, v1
+    v3 = iconst.i32 -128
+    v4 = iadd v2, v3
+    v5 = uextend.i64 v4
+    return v5
+}
+
+; function %negative(i32) -> i64 fast {
+; block0(v0: i32):
+;     v1 = iconst.i32 255
+;     v2 = band v0, v1  ; v1 = 255
+;     v3 = iconst.i32 -128
+;     v4 = iadd v2, v3  ; v3 = -128
+;     v5 = uextend.i64 v4
+;     return v5
+; }
+

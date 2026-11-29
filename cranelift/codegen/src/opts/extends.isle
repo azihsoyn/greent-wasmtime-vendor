@@ -4,6 +4,15 @@
 (rule (simplify (sextend ty (sextend _intermediate_ty x)))
       (sextend ty x))
 
+;; greent patch: `x + c` that can't wrap is added after the extension (on unless
+;; `GREENT_CRANELIFT_WIDE_SUM=0`). `x` is a loaded byte or the like, and `c` the
+;; address of a static table, which can then be part of the load's address.
+(rule (simplify (uextend $I64 (iadd $I32 x (iconst_u $I32 c))))
+      (if-let true (sum_fits_u32 x c))
+      (subsume (iadd $I64 (uextend $I64 x) (iconst_u $I64 c))))
+(decl pure sum_fits_u32 (Value u64) bool)
+(extern constructor sum_fits_u32 sum_fits_u32)
+
 ;; Once something has be `uextend`ed, further `sextend`ing is the same as `uextend`
 (rule (simplify (sextend ty (uextend _intermediate_ty x)))
       (uextend ty x))

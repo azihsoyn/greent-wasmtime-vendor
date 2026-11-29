@@ -466,6 +466,15 @@ impl<'a, 'b, 'c> generated_code::Context for IsleContext<'a, 'b, 'c> {
         remat_cmp_enabled()
     }
 
+    fn sum_fits_u32(&mut self, x: Value, c: u64) -> bool {
+        // As part of an address, `c` is a signed 32-bit number.
+        self.ctx.wide_sums
+            && wide_sum()
+            && c <= i32::MAX as u64
+            && max_value(&self.ctx.func.dfg, x, 4)
+                .is_some_and(|m| m + c <= u64::from(u32::MAX))
+    }
+
     fn remat_iconst(&mut self, k: u64) -> bool {
         // The complement of a 32-bit constant is taken in 32 bits.
         !self.ctx.hoist_large_constants
@@ -514,4 +523,65 @@ fn fcmp_not_enabled() -> bool {
 #[cfg(not(feature = "std"))]
 fn fcmp_not_enabled() -> bool {
     true
+}
+
+#[cfg(feature = "std")]
+fn wide_sum() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_WIDE_SUM").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn wide_sum() -> bool {
+    true
+}
+
+/// An upper bound below 2^32 of the unsigned value of `v`, a 32-bit integer,
+/// if one is easy to see. Looks at most `depth` instructions back.
+fn max_value(dfg: &crate::ir::DataFlowGraph, v: Value, depth: usize) -> Option<u64> {
+    const MAX: u64 = u32::MAX as u64;
+    let inst = match dfg.value_def(v) {
+        ValueDef::Union(x, y) => {
+            return match (max_value(dfg, x, depth), max_value(dfg, y, depth)) {
+                (Some(x), Some(y)) => Some(x.min(y)),
+                (x, y) => x.or(y),
+            };
+        }
+        ValueDef::Result(inst, 0) if depth > 0 => inst,
+        _ => return None,
+    };
+    let max = |v| max_value(dfg, v, depth - 1);
+    let bound = match dfg.insts[inst] {
+        InstructionData::Load { opcode: Opcode::Uload8, .. } => 0xff,
+        InstructionData::Load { opcode: Opcode::Uload16, .. } => 0xffff,
+        InstructionData::Unary { opcode: Opcode::Uextend, arg } => {
+            dfg.value_type(arg).bits().try_into().ok().filter(|&b: &u32| b < 32)
+                .map(|b| (1 << b) - 1)?
+        }
+        InstructionData::UnaryImm { opcode: Opcode::Iconst, imm } => imm.bits() as u64 & MAX,
+        InstructionData::Binary { opcode, args: [x, y] } => match opcode {
+            Opcode::Band => match (max(x), max(y)) {
+                (Some(x), Some(y)) => x.min(y),
+                (x, y) => x.or(y)?,
+            },
+            Opcode::Iadd => max(x)? + max(y)?,
+            Opcode::Ishl => max(x)? << constant(dfg, y).filter(|&k| k < 32)?,
+            Opcode::Ushr => max(x).unwrap_or(MAX) >> constant(dfg, y).filter(|&k| k < 32)?,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (bound <= MAX).then_some(bound)
+}
+
+/// The value of `v`, if one of its forms is an `iconst`.
+fn constant(dfg: &crate::ir::DataFlowGraph, v: Value) -> Option<u64> {
+    match dfg.value_def(v) {
+        ValueDef::Union(x, y) => constant(dfg, x).or_else(|| constant(dfg, y)),
+        ValueDef::Result(inst, 0) => match dfg.insts[inst] {
+            InstructionData::UnaryImm { opcode: Opcode::Iconst, imm } => Some(imm.bits() as u64),
+            _ => None,
+        },
+        _ => None,
+    }
 }

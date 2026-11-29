@@ -1,0 +1,71 @@
+; greent patch: sums of a small value and a constant, extended to 64 bits.
+test interpret
+test run
+set opt_level=speed
+target aarch64
+target x86_64
+set opt_level=none
+target x86_64
+
+function %masked(i32) -> i64 {
+block0(v0: i32):
+    v1 = iconst.i32 255
+    v2 = band v0, v1
+    v3 = iconst.i32 0x7fff_ffff
+    v4 = iadd v2, v3
+    v5 = uextend.i64 v4
+    return v5
+}
+; run: %masked(0) == 0x7fff_ffff
+; run: %masked(255) == 0x8000_00fe
+; run: %masked(-1) == 0x8000_00fe
+
+function %masked_negative(i32) -> i64 {
+block0(v0: i32):
+    v1 = iconst.i32 255
+    v2 = band v0, v1
+    v3 = iconst.i32 -128
+    v4 = iadd v2, v3
+    v5 = uextend.i64 v4
+    return v5
+}
+; run: %masked_negative(0) == 0xffff_ff80
+; run: %masked_negative(128) == 0
+; run: %masked_negative(255) == 127
+
+function %shifted(i32) -> i64 {
+block0(v0: i32):
+    v1 = iconst.i32 0xffff
+    v2 = band v0, v1
+    v3 = iconst.i32 16
+    v4 = ishl v2, v3
+    v5 = iconst.i32 0x0001_0000
+    v6 = iadd v4, v5
+    v7 = uextend.i64 v6
+    return v7
+}
+; run: %shifted(0) == 0x0001_0000
+; run: %shifted(0xffff) == 0
+; run: %shifted(0xfffe) == 0xffff_0000
+
+function %table(i32) -> i32 {
+    ss0 = explicit_slot 16
+block0(v0: i32):
+    v1 = stack_addr.i64 ss0
+    v2 = iconst.i64 0x0f0e_0d0c_0b0a_0908
+    store v2, v1+8
+    v3 = iconst.i64 0x0706_0504_0302_0100
+    store v3, v1
+    v4 = iconst.i32 7
+    v5 = band v0, v4
+    v6 = iconst.i32 8
+    v7 = iadd v5, v6
+    v8 = uextend.i64 v7
+    v9 = iadd v1, v8
+    v10 = uload8.i32 v9
+    return v10
+}
+; run: %table(0) == 8
+; run: %table(7) == 15
+; run: %table(8) == 8
+; run: %table(-1) == 15
