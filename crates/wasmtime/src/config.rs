@@ -809,6 +809,14 @@ impl Config {
         self
     }
 
+    /// greent patch: keep the `VMStoreContext` pointer in the pinned register
+    /// (x21 / r15) and the module's first mutable globals in the
+    /// `VMStoreContext`. Only one instance per store may use them.
+    pub fn pinned_store_context(&mut self, enable: bool) -> &mut Self {
+        self.tunables.pinned_store_context = Some(enable);
+        self
+    }
+
     /// XXX: MMU interruption is not yet fully landed; this config flag, not yet
     /// plumbed through to the CLI, serves as a feature flag that keeps its
     /// landed portions from kicking in.
@@ -2911,6 +2919,12 @@ impl Config {
 
         self.tunables.configure(&mut tunables);
 
+        // greent patch: an instance shared by several stores must not be
+        // written while running, and lazy table init writes its tables.
+        if tunables.pinned_store_context {
+            tunables.table_lazy_init = false;
+        }
+
         // Debuggers set watchpoints through linear memories' shadows.
         tunables.memory_watchpoints = tunables.debug_guest;
 
@@ -3228,6 +3242,26 @@ impl Config {
         self.compiler_config_mut()
             .flags
             .insert("enable_probestack".into(), UserSpecified::No);
+
+        // greent patch: the pinned register holds the `VMStoreContext`. Only
+        // native Cranelift implements it; Winch would still use the vmctx.
+        if tunables.pinned_store_context {
+            if target.is_pulley() {
+                bail!("pinned_store_context: Pulley has no pinned register");
+            }
+            if !matches!(
+                target.architecture,
+                target_lexicon::Architecture::Aarch64(_) | target_lexicon::Architecture::X86_64
+            ) {
+                bail!("pinned_store_context is implemented for aarch64 and x86_64 only");
+            }
+            if !matches!(self.compiler_config_mut().strategy, Some(Strategy::Cranelift)) {
+                bail!("pinned_store_context needs the Cranelift compiler");
+            }
+            self.compiler_config_mut()
+                .flags
+                .insert("enable_pinned_reg".into(), UserSpecified::No);
+        }
 
         // The current wasm multivalue implementation depends on this.
         // FIXME(#9510) handle this in wasmtime-cranelift instead.

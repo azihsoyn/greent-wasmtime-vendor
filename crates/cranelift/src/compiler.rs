@@ -252,10 +252,15 @@ impl Compiler {
             caller_vmctx,
             wasmtime_environ::VMCONTEXT_MAGIC,
         );
-        let vm_store_context = alias_regions
-            .vmctx()
-            .store_context()
-            .load(&mut builder.cursor(), caller_vmctx);
+        // greent patch: called from wasm, which keeps it in the pinned register.
+        let vm_store_context = if self.tunables.pinned_store_context {
+            builder.ins().get_pinned_reg(pointer_type)
+        } else {
+            alias_regions
+                .vmctx()
+                .store_context()
+                .load(&mut builder.cursor(), caller_vmctx)
+        };
         save_last_wasm_exit_fp_and_pc(
             &mut builder,
             pointer_type,
@@ -390,10 +395,15 @@ impl Compiler {
             vmctx,
             wasmtime_environ::VMCONTEXT_MAGIC,
         );
-        let vm_store_context = alias_regions
-            .vmctx()
-            .store_context()
-            .load(&mut builder.cursor(), vmctx);
+        // greent patch: called from wasm, which keeps it in the pinned register.
+        let vm_store_context = if self.tunables.pinned_store_context {
+            builder.ins().get_pinned_reg(pointer_type)
+        } else {
+            alias_regions
+                .vmctx()
+                .store_context()
+                .load(&mut builder.cursor(), vmctx)
+        };
         save_last_wasm_exit_fp_and_pc(
             &mut builder,
             pointer_type,
@@ -610,8 +620,13 @@ impl wasmtime_environ::Compiler for Compiler {
                 .vm_store_context()
                 .stack_limit()
                 .to_deferred_load(&mut context.func);
-            let stack_limit = VmctxLoadChain::new([store_ctx, stack_limit].into());
-            let limit = stack_limit.emit_global(&mut context.func);
+            // greent patch: with the pinned register, it holds the store context.
+            let limit = if self.tunables.pinned_store_context {
+                let base = context.func.global_values.push(ir::GlobalValueData::PinnedReg);
+                stack_limit.emit_global(&mut context.func, base)
+            } else {
+                VmctxLoadChain::new([store_ctx, stack_limit].into()).emit_global(&mut context.func)
+            };
             context.func.stack_limit = if self.tunables.signals_based_traps {
                 ir::StackLimit::Trap { limit }
             } else {
@@ -1740,6 +1755,42 @@ impl Compiler {
             call
         });
 
+        // greent patch: the callee's instance may be shared by several stores,
+        // so take the store context from the caller when it is a core vmctx
+        // (the calling store's default caller). A component caller's layout
+        // differs, and component instances are never shared, so then the
+        // callee's own store context is the right one.
+        let pinned_entry_ctx = if self.tunables.pinned_store_context {
+            let magic = alias_regions.vmctx().magic().load(&mut builder.cursor(), caller_vmctx);
+            let caller_is_core = builder.ins().icmp_imm_s(
+                ir::condcodes::IntCC::Equal,
+                magic,
+                i64::from(wasmtime_environ::VMCONTEXT_MAGIC),
+            );
+            let from_caller = builder.create_block();
+            let from_callee = builder.create_block();
+            let done = builder.create_block();
+            let ctx = builder.append_block_param(done, pointer_type);
+            builder.ins().brif(caller_is_core, from_caller, &[], from_callee, &[]);
+            builder.seal_block(from_caller);
+            builder.seal_block(from_callee);
+            builder.switch_to_block(from_caller);
+            let caller_ctx = alias_regions
+                .vmctx()
+                .store_context()
+                .load(&mut builder.cursor(), caller_vmctx);
+            builder.ins().jump(done, &[caller_ctx.into()]);
+            builder.switch_to_block(from_callee);
+            let callee_ctx =
+                load_vm_store_context(&mut alias_regions, pointer_type, &mut builder.cursor(), vmctx);
+            builder.ins().jump(done, &[callee_ctx.into()]);
+            builder.seal_block(done);
+            builder.switch_to_block(done);
+            Some(ctx)
+        } else {
+            None
+        };
+
         let try_call_block = builder.create_block();
         builder.ins().jump(try_call_block, []);
         builder.switch_to_block(try_call_block);
@@ -1765,12 +1816,12 @@ impl Compiler {
             vmctx,
             expected_vmctx_magic,
         );
-        let vm_store_ctx = load_vm_store_context(
-            &mut alias_regions,
-            pointer_type,
-            &mut builder.cursor(),
-            vmctx,
-        );
+        let vm_store_ctx = match pinned_entry_ctx {
+            Some(ctx) => ctx,
+            None => {
+                load_vm_store_context(&mut alias_regions, pointer_type, &mut builder.cursor(), vmctx)
+            }
+        };
         save_last_wasm_entry_context(
             &mut builder,
             pointer_type,
@@ -1778,6 +1829,14 @@ impl Compiler {
             vm_store_ctx,
             try_call_block,
         );
+        // greent patch: wasm reads the store context from the pinned register.
+        // The caller's value is callee-saved in the native ABI, so put it back
+        // on both returns.
+        let caller_pinned = self.tunables.pinned_store_context.then(|| {
+            let old = builder.ins().get_pinned_reg(pointer_type);
+            builder.ins().set_pinned_reg(vm_store_ctx);
+            old
+        });
 
         // Create the invocation of wasm, which is notably done with a
         // `try_call` with an exception handler that's used to handle traps.
@@ -1855,6 +1914,9 @@ impl Compiler {
                 succeeded,
             );
         }
+        if let Some(old) = caller_pinned {
+            builder.ins().set_pinned_reg(old);
+        }
         builder.ins().return_(&[succeeded]);
 
         // On the exceptional return path just return "false" for "did not
@@ -1901,6 +1963,9 @@ impl Compiler {
                 RrCallKind::HostToWasm,
                 false_return,
             );
+        }
+        if let Some(old) = caller_pinned {
+            builder.ins().set_pinned_reg(old);
         }
         builder.ins().return_(&[false_return]);
 

@@ -341,6 +341,18 @@ impl Instance {
 
         let instance = Instance::from_wasmtime(id, store);
 
+        // greent patch: other stores may run this instance, so nothing may
+        // write its funcrefs while it runs; write them all now. Its own store
+        // sees its per-thread tables at the instance's own definitions.
+        if store.engine().tunables().pinned_store_context {
+            let (handle, registry) = instance.id.get_mut_and_module_registry(store);
+            handle.initialize_all_funcrefs(registry);
+            if module.env_module().per_thread_tables {
+                let defs = instance.id.get_mut(store).defined_table_definitions();
+                store.set_thread_tables(defs.as_ptr() as usize);
+            }
+        }
+
         let needs_startup = instance.id.get_mut(store).needs_startup();
 
         // At this point the instance is created and stored within the store,
@@ -350,6 +362,14 @@ impl Instance {
         // responsibility of the caller to handle, however.
         store.rr_created_instance(instance, module)?;
         Ok((instance, needs_startup))
+    }
+
+    /// greent patch: this instance's tables and passive element segments as
+    /// they are now, for other stores to start their per-thread copies from
+    /// (`Store::adopt_shared_module`). Take it right after instantiating.
+    pub fn thread_template(&self, mut store: impl AsContextMut) -> Result<crate::ThreadTemplate> {
+        let store = store.as_context_mut().0;
+        self.id.get_mut(store).thread_template()
     }
 
     pub(crate) fn from_wasmtime(id: InstanceId, store: &StoreOpaque) -> Instance {
