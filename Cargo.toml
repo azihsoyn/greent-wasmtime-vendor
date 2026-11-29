@@ -225,6 +225,7 @@ members = [
 exclude = [
   'docs/rust_wasi_markdown_parser',
   'wasm-tools',
+  'regalloc2',
 ]
 
 [workspace.package]
@@ -830,3 +831,5 @@ wasmparser = { path = "wasm-tools/wasmparser" }
 wasmprinter = { path = "wasm-tools/wasmprinter" }
 wast = { path = "wasm-tools/wast" }
 wit-component = { path = "wasm-tools/wit-component" }
+# greent: spill weights from estimated block shares; see regalloc2/src/cfg.rs.
+regalloc2 = { path = "regalloc2" }
