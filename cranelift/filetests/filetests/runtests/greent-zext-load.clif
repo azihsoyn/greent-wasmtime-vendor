@@ -1,0 +1,41 @@
+test interpret
+test run
+set opt_level=speed
+target aarch64
+target x86_64
+
+function %load(i64, i32) -> i64 {
+    ss0 = explicit_slot 8
+block0(v0: i64, v1: i32):
+    v2 = stack_addr.i64 ss0
+    store v0, v2
+    v3 = load.i32 v2
+    v4 = uextend.i64 v3
+    v5 = uload8.i32 v2
+    v6 = uextend.i64 v5
+    v7 = uload16.i32 v2
+    v8 = uextend.i64 v7
+    v9 = iadd v4, v6
+    v10 = iadd v9, v8
+    v11 = iadd v3, v5
+    v12 = iadd v11, v7
+    v13 = iadd v12, v1
+    v14 = uextend.i64 v13
+    v15 = bxor v10, v14
+    return v15
+}
+; run: %load(0xffffffffffffffff, 0) == 0x100000000
+; run: %load(0x1122334455667788, 0) == 0
+; run: %load(0xffffffff80000080, 0) == 0
+
+function %extended(i8) -> i64 {
+block0(v0: i8):
+    v1 = uextend.i32 v0
+    v2 = uextend.i64 v1
+    v3 = sextend.i32 v0
+    v4 = uextend.i64 v3
+    v5 = bxor v2, v4
+    return v5
+}
+; run: %extended(0xff) == 0xffffff00
+; run: %extended(1) == 0

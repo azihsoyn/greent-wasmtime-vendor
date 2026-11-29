@@ -1,0 +1,173 @@
+test compile precise-output
+set opt_level=speed
+target x86_64
+
+;; greent patch: a load of an I32 clears the upper half of the register.
+function %byte(i64) -> i32, i32 {
+block0(v0: i64):
+    v1 = uload8.i32 notrap v0
+    v2 = uextend.i64 v1
+    v3 = iadd v0, v2
+    v4 = load.i32 notrap v3
+    return v1, v4
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   movzx rax, byte ptr [rdi]
+;   mov edx, dword ptr [rdi+rax*1]
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movzbq (%rdi), %rax
+;   movl (%rdi, %rax), %edx
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %half(i64) -> i32, i64 {
+block0(v0: i64):
+    v1 = uload16.i32 notrap v0
+    v2 = uextend.i64 v1
+    return v1, v2
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   movzx rdx, word ptr [rdi]
+;   mov rax, rdx
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movzwq (%rdi), %rdx
+;   movq %rdx, %rax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %word(i64) -> i32, i64 {
+block0(v0: i64):
+    v1 = load.i32 notrap v0
+    v2 = uextend.i64 v1
+    return v1, v2
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   mov edx, dword ptr [rdi]
+;   mov rax, rdx
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movl (%rdi), %edx
+;   movq %rdx, %rax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %extended(i8) -> i32, i64 {
+block0(v0: i8):
+    v1 = uextend.i32 v0
+    v2 = uextend.i64 v1
+    return v1, v2
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   movzx eax, dil
+;   movzx rdx, dil
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movzbl %dil, %eax
+;   movzbq %dil, %rdx
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+;; These don't.
+function %signed(i64) -> i32, i64 {
+block0(v0: i64):
+    v1 = sload8.i32 notrap v0
+    v2 = uextend.i64 v1
+    return v1, v2
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   movsx rax, byte ptr [rdi]
+;   mov edx, eax
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movsbq (%rdi), %rax
+;   movl %eax, %edx
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %param(i32) -> i64 {
+block0(v0: i32):
+    v1 = uextend.i64 v0
+    return v1
+}
+
+; VCode:
+;   push rbp
+;   mov rbp, rsp
+; block0:
+;   mov eax, edi
+;   mov rsp, rbp
+;   pop rbp
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movl %edi, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+

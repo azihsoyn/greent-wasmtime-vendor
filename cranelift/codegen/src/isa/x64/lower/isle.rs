@@ -319,6 +319,17 @@ fn cmp_mask_enabled() -> bool {
 }
 
 #[cfg(feature = "std")]
+fn zext_load_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_ZEXT_LOAD").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn zext_load_enabled() -> bool {
+    true
+}
+
+#[cfg(feature = "std")]
 fn store_xchg_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_STORE_XCHG").is_none_or(|v| v != "0"))
@@ -336,6 +347,10 @@ impl Context for IsleContext<'_, '_, MInst, X64Backend> {
 
     isle_lower_prelude_methods!();
     isle_assembler_methods!();
+
+    fn zext_load(&mut self) -> bool {
+        zext_load_enabled()
+    }
 
     /// greent patch: whether an atomic store is an `xchg`.
     fn cmp_mask(&mut self) -> bool {

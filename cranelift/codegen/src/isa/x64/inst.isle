@@ -1744,6 +1744,14 @@
 (rule (value32_zeros_upper32 (bxor _ _ _)) true)
 (rule (value32_zeros_upper32 (ishl _ _ _)) true)
 (rule (value32_zeros_upper32 (ushr _ _ _)) true)
+;; greent patch (on unless `GREENT_CRANELIFT_ZEXT_LOAD=0`): loads that give an
+;; I32, and zero-extensions to it.
+(decl pure zext_load () bool)
+(extern constructor zext_load zext_load)
+(rule (value32_zeros_upper32 (load _ _ _ _)) (zext_load))
+(rule (value32_zeros_upper32 (uload8 _ _ _ _)) (zext_load))
+(rule (value32_zeros_upper32 (uload16 _ _ _ _)) (zext_load))
+(rule (value32_zeros_upper32 (uextend _ _)) (zext_load))
 (rule (value32_zeros_upper32 (uload32 _ _ _ _)) true)
 (rule -1 (value32_zeros_upper32 _) false)
 
