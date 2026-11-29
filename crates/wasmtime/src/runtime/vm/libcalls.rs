@@ -343,6 +343,58 @@ unsafe impl HostResultHasUnwindSentinel for TableGrowResult {
     }
 }
 
+/// greent patch: where wasm interrupted by `preempt_running_wasm` resumes
+/// when it traps: the trap handler of the host's entry into that wasm, as
+/// for a fault in wasm code. The caller sets these registers (and the
+/// payload registers, x0 and x1 / rax and rdx, to zero) in place of the
+/// interrupted pc, stack pointer and frame pointer, keeping the others.
+pub struct PreemptTrap {
+    /// The program counter of the handler.
+    pub pc: usize,
+    /// The stack pointer the handler runs with.
+    pub sp: usize,
+    /// The frame pointer the handler runs with.
+    pub fp: usize,
+}
+
+/// greent patch: lets the store running wasm on this thread act on an epoch
+/// tick, as the `new_epoch` builtin would (greent's callback suspends the
+/// fiber). For `Config::async_preemption`: the caller interrupted that wasm at
+/// `pc` (frame pointer `fp`), an arbitrary instruction, and saved every
+/// register. `None`: resume the wasm where it stopped. If the epoch callback
+/// fails (or panics), the trap is recorded as a fault at `pc` would be, and
+/// the wasm must resume at the returned handler instead, which unwinds its
+/// frames to the host's entry; the call into wasm then returns the error.
+///
+/// # Safety
+///
+/// Only on the fiber of a store whose wasm (compiled with `async_preemption`)
+/// was interrupted on this thread, with every register saved, in a wasm
+/// function body (where that store's activation is the innermost).
+pub unsafe fn preempt_running_wasm(pc: usize, fp: usize) -> Option<PreemptTrap> {
+    // SAFETY: per this function's contract, wasm of that store is running.
+    let Some(opaque) = (unsafe { StoreOpaque::running_store() }) else {
+        std::process::abort();
+    };
+    // SAFETY: the interrupted wasm holds no reference to the store.
+    let store = unsafe { &mut *opaque.as_ref().traitobj().as_ptr() };
+    store.on_wasm_to_host_transition();
+    let result = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
+        new_epoch(store, InstanceId::from_u32(u32::MAX - 1))
+    }));
+    let reason = match result {
+        Ok(Ok(_)) => return None,
+        Ok(Err(e)) => vm::UnwindReason::from(e),
+        #[cfg(all(feature = "std", panic = "unwind"))]
+        Err(panic) => vm::UnwindReason::Panic(panic),
+        #[cfg(not(all(feature = "std", panic = "unwind")))]
+        Err(_) => std::process::abort(),
+    };
+    // SAFETY: per this function's contract.
+    let handler = unsafe { vm::traphandlers::record_preemption_trap(pc, fp, reason) };
+    Some(PreemptTrap { pc: handler.pc, sp: handler.sp, fp: handler.fp })
+}
+
 /// greent patch: the id `enter_host_from_wasm` gives another store's
 /// (shared) instance; its per-thread state is the calling store's own.
 fn is_foreign(instance: InstanceId) -> bool {
