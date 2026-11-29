@@ -541,6 +541,13 @@ pub trait InliningCompiler: Sync + Send {
         get_callee: &'a mut dyn FnMut(FuncKey, CallSite) -> Option<&'a CompiledFunctionBody>,
     ) -> Result<()>;
 
+    /// greent patch: inline a small function's calls of itself, one level deep.
+    /// `key` is the function's own key. Called after `inline`.
+    fn inline_self(&self, func: &mut CompiledFunctionBody, key: FuncKey) -> Result<()> {
+        let _ = (func, key);
+        Ok(())
+    }
+
     /// Finish compiling the given function.
     ///
     /// This method **must** be called before passing the

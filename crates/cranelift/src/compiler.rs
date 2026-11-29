@@ -1552,6 +1552,80 @@ impl InliningCompiler for Compiler {
         }
     }
 
+    /// greent patch (on unless `GREENT_CRANELIFT_INLINE_SELF=0`): a small
+    /// recursive function spends much of its time entering and leaving itself.
+    /// One level of the recursion is inlined, which halves the calls or better.
+    fn inline_self(&self, func_body: &mut CompiledFunctionBody, key: FuncKey) -> Result<()> {
+        /// The largest function to do this for, in CLIF instructions.
+        const MAX_SIZE: usize = 100;
+        /// The most calls of itself it may have: each adds a copy.
+        const MAX_CALLS: usize = 4;
+
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ON.get_or_init(|| {
+            std::env::var_os("GREENT_CRANELIFT_INLINE_SELF").is_none_or(|v| v != "0")
+        }) {
+            return Ok(());
+        }
+        let Some(code) = func_body
+            .code
+            .downcast_mut::<Option<Box<CompilerContext>>>()
+        else {
+            return Ok(());
+        };
+        let cx = code.as_mut().unwrap();
+        let func = &cx.codegen_context.func;
+
+        let is_self = |func: &ir::Function, callee: ir::FuncRef| {
+            let ir::ExternalName::User(name) = func.dfg.ext_funcs[callee].name else {
+                return false;
+            };
+            let name = &func.params.user_named_funcs()[name];
+            FuncKey::from_raw_parts(name.namespace, name.index) == key
+        };
+        let (mut size, mut calls) = (0, 0);
+        for block in func.layout.blocks() {
+            for inst in func.layout.block_insts(block) {
+                size += 1;
+                if let ir::InstructionData::Call { func_ref, .. } = func.dfg.insts[inst] {
+                    calls += usize::from(is_self(func, func_ref));
+                }
+            }
+        }
+        if calls == 0 || calls > MAX_CALLS || size > MAX_SIZE {
+            return Ok(());
+        }
+
+        struct InlineSelf<F>(ir::Function, F);
+        impl<F: Fn(&ir::Function, ir::FuncRef) -> bool> cranelift_codegen::inline::Inline
+            for InlineSelf<F>
+        {
+            fn inline(
+                &mut self,
+                caller: &ir::Function,
+                call_inst: ir::Inst,
+                opcode: ir::Opcode,
+                callee: ir::FuncRef,
+                _call_args: &[ir::Value],
+            ) -> InlineCommand<'_> {
+                let cold = caller
+                    .layout
+                    .inst_block(call_inst)
+                    .is_some_and(|block| caller.layout.is_cold(block));
+                if opcode != ir::Opcode::Call || cold || !(self.1)(caller, callee) {
+                    return InlineCommand::KeepCall;
+                }
+                InlineCommand::Inline {
+                    callee: Cow::Borrowed(&self.0),
+                    visit_callee: false,
+                }
+            }
+        }
+        let copy = func.clone();
+        cx.codegen_context.inline(InlineSelf(copy, is_self))?;
+        Ok(())
+    }
+
     fn finish_compiling(
         &self,
         func_body: &mut CompiledFunctionBody,

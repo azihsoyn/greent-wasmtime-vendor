@@ -788,7 +788,7 @@ the use case.
             // Process this layer's members in parallel.
             engine.run_maybe_parallel_mut(
                 &mut layer_outputs,
-                |output: &mut CompileOutput<'_>| {
+                |output: &mut CompileOutput<'_>| -> Result<()> {
                     log::trace!("processing inlining for {:?}", output.key);
                     debug_assert!(is_inlining_function(output.key));
 
@@ -838,7 +838,11 @@ the use case.
                                 None
                             }
                         },
-                    )
+                    )?;
+                    if inline_key(engine, caller_key, caller_needs_gc_heap) {
+                        inlining_compiler.inline_self(caller, caller_key)?;
+                    }
+                    Ok(())
                 },
             )?;
 
@@ -992,6 +996,17 @@ the use case.
         log::trace!("  --> inlining: did not find a reason we should not");
         true
     }
+}
+
+/// greent patch: whether the engine's settings allow calls within the module to
+/// be inlined into the Wasm function `key`.
+fn inline_key(engine: &Engine, key: FuncKey, needs_gc_heap: bool) -> bool {
+    matches!(key, FuncKey::DefinedWasmFunction(..))
+        && match engine.tunables().inlining {
+            Inlining::Yes => true,
+            Inlining::InterModuleAndIntraGc => needs_gc_heap,
+            _ => false,
+        }
 }
 
 /// The index of a function (of any kind: Wasm function, trampoline, or
