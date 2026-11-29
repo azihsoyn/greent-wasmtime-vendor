@@ -131,9 +131,9 @@ block0(v0: i64, v1: i64, v2: i64):
 ;   mov r8, rdx
 ;   imul rsi ;; implicit: rax, rdx
 ;   mov rdx, r8
-;   mov r8, rax
+;   mov rsi, rax
 ;   mov rax, rdx
-;   cmovo rax, r8
+;   cmovo rax, rsi
 ;   mov rsp, rbp
 ;   pop rbp
 ;   ret
@@ -147,9 +147,9 @@ block0(v0: i64, v1: i64, v2: i64):
 ;   movq %rdx, %r8
 ;   imulq %rsi
 ;   movq %r8, %rdx
-;   movq %rax, %r8
+;   movq %rax, %rsi
 ;   movq %rdx, %rax
-;   cmovoq %r8, %rax
+;   cmovoq %rsi, %rax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
@@ -169,9 +169,9 @@ block0(v0: i64, v1: i64, v2: i64):
 ;   mov r8, rdx
 ;   mul rsi ;; implicit: rax, rdx
 ;   mov rdx, r8
-;   mov r8, rax
+;   mov rsi, rax
 ;   mov rax, rdx
-;   cmovo rax, r8
+;   cmovo rax, rsi
 ;   mov rsp, rbp
 ;   pop rbp
 ;   ret
@@ -185,9 +185,9 @@ block0(v0: i64, v1: i64, v2: i64):
 ;   movq %rdx, %r8
 ;   mulq %rsi
 ;   movq %r8, %rdx
-;   movq %rax, %r8
+;   movq %rax, %rsi
 ;   movq %rdx, %rax
-;   cmovoq %r8, %rax
+;   cmovoq %rsi, %rax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
@@ -232,13 +232,13 @@ block2:
 ;   movq %rdi, %rax
 ;   movq %rdx, %r8
 ;   mull %esi
-;   jo 0x1a
-; block2: ; offset 0x12
+;   jo 0x16
+; block2: ; offset 0xe
 ;   movq %r8, %rax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
-; block3: ; offset 0x1a
+; block3: ; offset 0x16
 ;   addl %eax, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
@@ -291,9 +291,8 @@ block0(v0: i64, v1: i32, v2: i64, v3: i64):
 ;   mov dword ptr [rdi], eax
 ;   mov rax, rsi
 ;   imul r10d ;; implicit: eax, edx
-;   mov rdx, r8
 ;   mov rax, rcx
-;   cmovo rax, rdx
+;   cmovo rax, r8
 ;   mov rsp, rbp
 ;   pop rbp
 ;   ret
@@ -310,9 +309,8 @@ block0(v0: i64, v1: i32, v2: i64, v3: i64):
 ;   movl %eax, (%rdi) ; trap: heap_oob
 ;   movq %rsi, %rax
 ;   imull %r10d
-;   movq %r8, %rdx
 ;   movq %rcx, %rax
-;   cmovoq %rdx, %rax
+;   cmovoq %r8, %rax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
@@ -334,14 +332,12 @@ block0(v0: i64, v1: i32, v2: i64):
 ;   mov r10d, dword ptr [rdi]
 ;   mov rax, rsi
 ;   imul r10d ;; implicit: eax, edx
-;   mov eax, eax
-;   mov rdx, rax
+;   mov edx, eax
 ;   mov rax, rsi
 ;   mov rsi, rdx
 ;   imul r10d ;; implicit: eax, edx
 ;   mov rax, rsi
-;   mov rdx, rcx
-;   cmovo rax, rdx
+;   cmovo rax, rcx
 ;   mov rsp, rbp
 ;   pop rbp
 ;   ret
@@ -355,14 +351,12 @@ block0(v0: i64, v1: i32, v2: i64):
 ;   movl (%rdi), %r10d ; trap: heap_oob
 ;   movq %rsi, %rax
 ;   imull %r10d
-;   movl %eax, %eax
-;   movq %rax, %rdx
+;   movl %eax, %edx
 ;   movq %rsi, %rax
 ;   movq %rdx, %rsi
 ;   imull %r10d
 ;   movq %rsi, %rax
-;   movq %rcx, %rdx
-;   cmovoq %rdx, %rax
+;   cmovoq %rcx, %rax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
@@ -382,9 +376,8 @@ block0(v0: i64, v1: i32, v2: i64, v3: i64):
 ;   mov rax, rsi
 ;   mov r8, rdx
 ;   imul dword ptr [rdi] ;; implicit: eax, edx
-;   mov rdx, r8
 ;   mov rax, rcx
-;   cmovo rax, rdx
+;   cmovo rax, r8
 ;   mov rsp, rbp
 ;   pop rbp
 ;   ret
@@ -397,9 +390,8 @@ block0(v0: i64, v1: i32, v2: i64, v3: i64):
 ;   movq %rsi, %rax
 ;   movq %rdx, %r8
 ;   imull (%rdi) ; trap: heap_oob
-;   movq %r8, %rdx
 ;   movq %rcx, %rax
-;   cmovoq %rdx, %rax
+;   cmovoq %r8, %rax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq

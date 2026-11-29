@@ -2177,7 +2177,10 @@ fn emit_maybe_shrink(inst: &AsmInst, sink: &mut impl asm::CodeSink) {
             m32,
             sink,
             |dst, amode, s| lea_rm32::<R>::new(dst, amode).encode(s),
-            |dst, simm32, s| add_mi32::<R>::new(dst, simm32.cast_unsigned()).encode(s),
+            |dst, simm32, s| match i8::try_from(simm32) {
+                Ok(simm8) if short_add_enabled() => add_mi32_sxb::<R>::new(dst, simm8).encode(s),
+                _ => add_mi32::<R>::new(dst, simm32.cast_unsigned()).encode(s),
+            },
             |dst, reg, s| add_rm32::<R>::new(dst, reg).encode(s),
         ),
         Inst::lea_rm64(lea_rm64 { r64, m64 }) => emit_lea(
@@ -2185,7 +2188,10 @@ fn emit_maybe_shrink(inst: &AsmInst, sink: &mut impl asm::CodeSink) {
             m64,
             sink,
             |dst, amode, s| lea_rm64::<R>::new(dst, amode).encode(s),
-            |dst, simm32, s| add_mi64_sxl::<R>::new(dst, simm32).encode(s),
+            |dst, simm32, s| match i8::try_from(simm32) {
+                Ok(simm8) if short_add_enabled() => add_mi64_sxb::<R>::new(dst, simm8).encode(s),
+                _ => add_mi64_sxl::<R>::new(dst, simm32).encode(s),
+            },
             |dst, reg, s| add_rm64::<R>::new(dst, reg).encode(s),
         ),
 
@@ -2193,6 +2199,19 @@ fn emit_maybe_shrink(inst: &AsmInst, sink: &mut impl asm::CodeSink) {
         // return `false` to emit them as usual.
         _ => inst.encode(sink),
     }
+}
+
+/// greent patch (off with `GREENT_CRANELIFT_SHORT_ADD=0`): add a constant that
+/// fits in a byte with the form that has a 1-byte immediate.
+#[cfg(feature = "std")]
+fn short_add_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_SHORT_ADD").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn short_add_enabled() -> bool {
+    true
 }
 
 /// If `lea` can actually get encoded as an `add` then do that instead.

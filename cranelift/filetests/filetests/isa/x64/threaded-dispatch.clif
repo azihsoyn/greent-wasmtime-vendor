@@ -115,26 +115,27 @@ block6:
 ;   movslq (%rdx, %rcx, 4), %rcx
 ;   addq %rcx, %rdx
 ;   jmpq *%rdx
-;   movl $0x8f000000, %edx
+;   movsl (%rsi), (%rdi)
 ;   addb %al, (%rax)
-;   addb %ah, (%rax, %rax)
-;   addb %bh, (%rcx)
+;   addb %al, 0x5b000000(%rax)
 ;   addb %al, (%rax)
-;   addb %ah, %ch
+;   addb %dh, (%rsi)
+;   addb %al, (%rax)
+;   addb %cl, %dl
 ;   addb %al, (%rax)
 ;   .byte 0x00
-; block2: ; offset 0x40
+; block2: ; offset 0x3d
 ;   movl (%rdi), %edx ; trap: heap_oob
 ;   addq $4, %rdi
 ;   movl $4, %ecx
 ;   movl %edx, %edx
 ;   cmpl %ecx, %edx
 ;   cmovbl %edx, %ecx
-;   leaq -0x30(%rip), %rdx
+;   leaq -0x2d(%rip), %rdx
 ;   movslq (%rdx, %rcx, 4), %rcx
 ;   addq %rcx, %rdx
 ;   jmpq *%rdx
-; block3: ; offset 0x65
+; block3: ; offset 0x5f
 ;   addl $0xd, %eax
 ;   movl (%rdi), %edx ; trap: heap_oob
 ;   addq $4, %rdi
@@ -142,11 +143,11 @@ block6:
 ;   movl %edx, %edx
 ;   cmpl %ecx, %edx
 ;   cmovbl %edx, %ecx
-;   leaq -0x5b(%rip), %rdx
+;   leaq -0x52(%rip), %rdx
 ;   movslq (%rdx, %rcx, 4), %rcx
 ;   addq %rcx, %rdx
 ;   jmpq *%rdx
-; block4: ; offset 0x90
+; block4: ; offset 0x84
 ;   addl $0xc, %eax
 ;   movl (%rdi), %edx ; trap: heap_oob
 ;   addq $4, %rdi
@@ -154,11 +155,11 @@ block6:
 ;   movl %edx, %edx
 ;   cmpl %ecx, %edx
 ;   cmovbl %edx, %ecx
-;   leaq -0x86(%rip), %rdx
+;   leaq -0x77(%rip), %rdx
 ;   movslq (%rdx, %rcx, 4), %rcx
 ;   addq %rcx, %rdx
 ;   jmpq *%rdx
-; block5: ; offset 0xbb
+; block5: ; offset 0xa9
 ;   addl $0xb, %eax
 ;   movl (%rdi), %edx ; trap: heap_oob
 ;   addq $4, %rdi
@@ -166,11 +167,11 @@ block6:
 ;   movl %edx, %edx
 ;   cmpl %ecx, %edx
 ;   cmovbl %edx, %ecx
-;   leaq -0xb1(%rip), %rdx
+;   leaq -0x9c(%rip), %rdx
 ;   movslq (%rdx, %rcx, 4), %rcx
 ;   addq %rcx, %rdx
 ;   jmpq *%rdx
-; block6: ; offset 0xe6
+; block6: ; offset 0xce
 ;   addl $0xa, %eax
 ;   movl (%rdi), %edx ; trap: heap_oob
 ;   addq $4, %rdi
@@ -178,11 +179,11 @@ block6:
 ;   movl %edx, %edx
 ;   cmpl %ecx, %edx
 ;   cmovbl %edx, %ecx
-;   leaq -0xdc(%rip), %rdx
+;   leaq -0xc1(%rip), %rdx
 ;   movslq (%rdx, %rcx, 4), %rcx
 ;   addq %rcx, %rdx
 ;   jmpq *%rdx
-; block7: ; offset 0x111
+; block7: ; offset 0xf3
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq

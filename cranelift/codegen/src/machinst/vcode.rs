@@ -207,6 +207,32 @@ pub struct VCode<I: VCodeInst> {
     log2_min_function_alignment: u8,
 }
 
+/// greent patch (off with `GREENT_CRANELIFT_SHORT_JUMPS=0`): whether to use the
+/// short form of near branches.
+#[cfg(feature = "std")]
+fn short_jumps_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_SHORT_JUMPS").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn short_jumps_enabled() -> bool {
+    true
+}
+
+/// greent patch (off with `GREENT_CRANELIFT_FIT_LOOPS=0`): whether to pad so that
+/// a loop that fits in a cache line does not span two.
+#[cfg(feature = "std")]
+fn fit_loops_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_FIT_LOOPS").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn fit_loops_enabled() -> bool {
+    true
+}
+
 /// The result of `VCode::emit`. Contains all information computed
 /// during emission: actual machine code, optionally a disassembly,
 /// and optionally metadata about the code layout.
@@ -983,6 +1009,36 @@ impl<I: VCodeInst> VCode<I> {
         (tail > header && shared).then_some(tail)
     }
 
+    /// greent patch: the position in `order` of the last block of each innermost
+    /// loop, by the loop's header.
+    fn innermost_loops(&self, order: &[BlockIndex]) -> FxHashMap<BlockIndex, usize> {
+        let mut position = vec![usize::MAX; self.num_blocks()];
+        for (i, block) in order.iter().enumerate() {
+            position[block.index()] = i;
+        }
+        // The last jump back to each header.
+        let mut last = vec![None; order.len()];
+        for (i, &block) in order.iter().enumerate() {
+            for succ in RegallocFunction::block_succs(self, block) {
+                let header = position[succ.index()];
+                if header <= i {
+                    last[header] = Some(i);
+                }
+            }
+        }
+        let mut loops = FxHashMap::default();
+        let mut next_header = usize::MAX;
+        for header in (0..order.len()).rev() {
+            if let Some(last) = last[header] {
+                if last < next_header {
+                    loops.insert(order[header], last);
+                }
+                next_header = header;
+            }
+        }
+        loops
+    }
+
     /// Emit the instructions to a `MachBuffer`, containing fixed-up
     /// code and external reloc/trap/etc. records ready for use. Takes
     /// the regalloc results as well.
@@ -1080,6 +1136,17 @@ impl<I: VCodeInst> VCode<I> {
         let mut threaded = self.threaded_dispatch_copies(regalloc, &ra_edits_per_block);
         let hot = final_order.len() - cold_blocks.len();
         self.rotate_loops(&mut final_order[..hot], &ra_edits_per_block, &threaded.jumps);
+        // greent patch: `MachBuffer::tighten` moves code, so not with value labels,
+        // which keep offsets of their own.
+        let tighten = I::TIGHTEN
+            && (short_jumps_enabled() || fit_loops_enabled())
+            && self.debug_value_labels.is_empty()
+            && flags.bb_padding_log2_minus_one() == 0;
+        let loops = if tighten && fit_loops_enabled() {
+            self.innermost_loops(&final_order[..hot])
+        } else {
+            FxHashMap::default()
+        };
         let mut bb_padding = match flags.bb_padding_log2_minus_one() {
             0 => Vec::new(),
             n => vec![0; 1 << (n - 1)],
@@ -1562,6 +1629,24 @@ impl<I: VCodeInst> VCode<I> {
         // emission state is not needed anymore, move control plane back out
         *ctrl_plane = state.take_ctrl_plane();
 
+        // greent patch
+        let mut small_loops = false;
+        if tighten {
+            let label = |i: usize| MachLabel::from_block(final_order[i]);
+            let mut ranges: SmallVec<[_; 8]> = SmallVec::new();
+            for i in 0..final_order.len() {
+                if let Some(&last) = loops.get(&final_order[i]) {
+                    let after = (last + 1 < final_order.len()).then(|| label(last + 1));
+                    ranges.push((label(i), after));
+                }
+            }
+            let edits;
+            (edits, small_loops) = buffer.tighten(&ranges, short_jumps_enabled());
+            for start in bb_starts.iter_mut().flatten() {
+                *start = edits.map(*start);
+            }
+        }
+
         let func_body_len = buffer.cur_offset();
 
         // Create `bb_edges` and final (filtered) `bb_starts`.
@@ -1601,6 +1686,10 @@ impl<I: VCodeInst> VCode<I> {
                 refs,
             });
 
+        // greent patch: the padding only holds from the start of a cache line.
+        if small_loops {
+            text.set_log2_min_function_alignment(CACHE_LINE.ilog2() as u8);
+        }
         Ok(EmitResult {
             buffer: text.finish(&self.constants, ctrl_plane),
             constants,

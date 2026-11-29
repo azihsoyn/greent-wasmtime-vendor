@@ -70,21 +70,21 @@ block4:
 ; block1: ; offset 0x4
 ;   xorl %r8d, %r8d
 ;   movq %r8, %rax
-;   jmp 0x1f
-; block2: ; offset 0xf
+;   jmp 0x15
+; block2: ; offset 0xc
 ;   addl $1, %r8d
 ;   cmpl %esi, %r8d
-;   jae 0x3e
-; block3: ; offset 0x1f
+;   jae 0x2a
+; block3: ; offset 0x15
 ;   movl %r8d, %ecx
 ;   movzbq (%rdi, %rcx), %rdx ; trap: heap_oob
 ;   testb %dl, %dl
-;   je 0xf
-; block4: ; offset 0x2f
+;   je 0xc
+; block4: ; offset 0x21
 ;   movb $0, (%rdi, %rcx) ; trap: heap_oob
 ;   addl $1, %eax
-;   jmp 0xf
-; block5: ; offset 0x3e
+;   jmp 0xc
+; block5: ; offset 0x2a
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq

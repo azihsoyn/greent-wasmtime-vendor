@@ -1,0 +1,1049 @@
+test interpret
+test run
+set opt_level=speed
+target x86_64
+target aarch64
+
+;; greent patch: branches whose target is just within, or just out of, the reach
+;; of a short jump, around a small loop.
+
+function %reach12(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    brif v0, block1(v0), block3(v1)
+
+block1(v2: i64):
+    v3 = iconst.i64 1
+    v4 = isub v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    v10 = bxor v1, v0
+    v11 = imul v10, v1
+    v12 = bxor v11, v0
+    v13 = imul v12, v1
+    v14 = bxor v13, v0
+    v15 = imul v14, v1
+    v16 = bxor v15, v0
+    v17 = imul v16, v1
+    v18 = bxor v17, v0
+    v19 = imul v18, v1
+    v20 = bxor v19, v0
+    v21 = imul v20, v1
+    v22 = bxor v21, v0
+    v23 = imul v22, v1
+    v24 = bxor v23, v0
+    v25 = imul v24, v1
+    v26 = bxor v25, v0
+    v27 = imul v26, v1
+    v28 = bxor v27, v0
+    v29 = imul v28, v1
+    v30 = bxor v29, v0
+    v31 = imul v30, v1
+    v32 = bxor v31, v0
+    v33 = imul v32, v1
+    jump block3(v33)
+
+block3(v5: i64):
+    v6 = icmp eq v5, v1
+    brif v6, block4, block5
+
+block4:
+    return v0
+
+block5:
+    return v5
+}
+; run: %reach12(0, 7) == 0
+; run: %reach12(5, 3) == 3839991
+; run: %reach12(100, -9) == -29768348686185
+
+function %reach13(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    brif v0, block1(v0), block3(v1)
+
+block1(v2: i64):
+    v3 = iconst.i64 1
+    v4 = isub v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    v10 = bxor v1, v0
+    v11 = imul v10, v1
+    v12 = bxor v11, v0
+    v13 = imul v12, v1
+    v14 = bxor v13, v0
+    v15 = imul v14, v1
+    v16 = bxor v15, v0
+    v17 = imul v16, v1
+    v18 = bxor v17, v0
+    v19 = imul v18, v1
+    v20 = bxor v19, v0
+    v21 = imul v20, v1
+    v22 = bxor v21, v0
+    v23 = imul v22, v1
+    v24 = bxor v23, v0
+    v25 = imul v24, v1
+    v26 = bxor v25, v0
+    v27 = imul v26, v1
+    v28 = bxor v27, v0
+    v29 = imul v28, v1
+    v30 = bxor v29, v0
+    v31 = imul v30, v1
+    v32 = bxor v31, v0
+    v33 = imul v32, v1
+    v34 = bxor v33, v0
+    v35 = imul v34, v1
+    jump block3(v35)
+
+block3(v5: i64):
+    v6 = icmp eq v5, v1
+    brif v6, block4, block5
+
+block4:
+    return v0
+
+block5:
+    return v5
+}
+; run: %reach13(0, 7) == 0
+; run: %reach13(5, 3) == 11519958
+; run: %reach13(100, -9) == 267915138174837
+
+function %reach14(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    brif v0, block1(v0), block3(v1)
+
+block1(v2: i64):
+    v3 = iconst.i64 1
+    v4 = isub v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    v10 = bxor v1, v0
+    v11 = imul v10, v1
+    v12 = bxor v11, v0
+    v13 = imul v12, v1
+    v14 = bxor v13, v0
+    v15 = imul v14, v1
+    v16 = bxor v15, v0
+    v17 = imul v16, v1
+    v18 = bxor v17, v0
+    v19 = imul v18, v1
+    v20 = bxor v19, v0
+    v21 = imul v20, v1
+    v22 = bxor v21, v0
+    v23 = imul v22, v1
+    v24 = bxor v23, v0
+    v25 = imul v24, v1
+    v26 = bxor v25, v0
+    v27 = imul v26, v1
+    v28 = bxor v27, v0
+    v29 = imul v28, v1
+    v30 = bxor v29, v0
+    v31 = imul v30, v1
+    v32 = bxor v31, v0
+    v33 = imul v32, v1
+    v34 = bxor v33, v0
+    v35 = imul v34, v1
+    v36 = bxor v35, v0
+    v37 = imul v36, v1
+    jump block3(v37)
+
+block3(v5: i64):
+    v6 = icmp eq v5, v1
+    brif v6, block4, block5
+
+block4:
+    return v0
+
+block5:
+    return v5
+}
+; run: %reach14(0, 7) == 0
+; run: %reach14(5, 3) == 34559865
+; run: %reach14(100, -9) == -2411236243572633
+
+function %reach15(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    brif v0, block1(v0), block3(v1)
+
+block1(v2: i64):
+    v3 = iconst.i64 1
+    v4 = isub v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    v10 = bxor v1, v0
+    v11 = imul v10, v1
+    v12 = bxor v11, v0
+    v13 = imul v12, v1
+    v14 = bxor v13, v0
+    v15 = imul v14, v1
+    v16 = bxor v15, v0
+    v17 = imul v16, v1
+    v18 = bxor v17, v0
+    v19 = imul v18, v1
+    v20 = bxor v19, v0
+    v21 = imul v20, v1
+    v22 = bxor v21, v0
+    v23 = imul v22, v1
+    v24 = bxor v23, v0
+    v25 = imul v24, v1
+    v26 = bxor v25, v0
+    v27 = imul v26, v1
+    v28 = bxor v27, v0
+    v29 = imul v28, v1
+    v30 = bxor v29, v0
+    v31 = imul v30, v1
+    v32 = bxor v31, v0
+    v33 = imul v32, v1
+    v34 = bxor v33, v0
+    v35 = imul v34, v1
+    v36 = bxor v35, v0
+    v37 = imul v36, v1
+    v38 = bxor v37, v0
+    v39 = imul v38, v1
+    jump block3(v39)
+
+block3(v5: i64):
+    v6 = icmp eq v5, v1
+    brif v6, block4, block5
+
+block4:
+    return v0
+
+block5:
+    return v5
+}
+; run: %reach15(0, 7) == 0
+; run: %reach15(5, 3) == 103679604
+; run: %reach15(100, -9) == 21701126192154597
+
+function %reach16(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    brif v0, block1(v0), block3(v1)
+
+block1(v2: i64):
+    v3 = iconst.i64 1
+    v4 = isub v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    v10 = bxor v1, v0
+    v11 = imul v10, v1
+    v12 = bxor v11, v0
+    v13 = imul v12, v1
+    v14 = bxor v13, v0
+    v15 = imul v14, v1
+    v16 = bxor v15, v0
+    v17 = imul v16, v1
+    v18 = bxor v17, v0
+    v19 = imul v18, v1
+    v20 = bxor v19, v0
+    v21 = imul v20, v1
+    v22 = bxor v21, v0
+    v23 = imul v22, v1
+    v24 = bxor v23, v0
+    v25 = imul v24, v1
+    v26 = bxor v25, v0
+    v27 = imul v26, v1
+    v28 = bxor v27, v0
+    v29 = imul v28, v1
+    v30 = bxor v29, v0
+    v31 = imul v30, v1
+    v32 = bxor v31, v0
+    v33 = imul v32, v1
+    v34 = bxor v33, v0
+    v35 = imul v34, v1
+    v36 = bxor v35, v0
+    v37 = imul v36, v1
+    v38 = bxor v37, v0
+    v39 = imul v38, v1
+    v40 = bxor v39, v0
+    v41 = imul v40, v1
+    jump block3(v41)
+
+block3(v5: i64):
+    v6 = icmp eq v5, v1
+    brif v6, block4, block5
+
+block4:
+    return v0
+
+block5:
+    return v5
+}
+; run: %reach16(0, 7) == 0
+; run: %reach16(5, 3) == 311038803
+; run: %reach16(100, -9) == -195310135729390473
+
+function %reach17(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    brif v0, block1(v0), block3(v1)
+
+block1(v2: i64):
+    v3 = iconst.i64 1
+    v4 = isub v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    v10 = bxor v1, v0
+    v11 = imul v10, v1
+    v12 = bxor v11, v0
+    v13 = imul v12, v1
+    v14 = bxor v13, v0
+    v15 = imul v14, v1
+    v16 = bxor v15, v0
+    v17 = imul v16, v1
+    v18 = bxor v17, v0
+    v19 = imul v18, v1
+    v20 = bxor v19, v0
+    v21 = imul v20, v1
+    v22 = bxor v21, v0
+    v23 = imul v22, v1
+    v24 = bxor v23, v0
+    v25 = imul v24, v1
+    v26 = bxor v25, v0
+    v27 = imul v26, v1
+    v28 = bxor v27, v0
+    v29 = imul v28, v1
+    v30 = bxor v29, v0
+    v31 = imul v30, v1
+    v32 = bxor v31, v0
+    v33 = imul v32, v1
+    v34 = bxor v33, v0
+    v35 = imul v34, v1
+    v36 = bxor v35, v0
+    v37 = imul v36, v1
+    v38 = bxor v37, v0
+    v39 = imul v38, v1
+    v40 = bxor v39, v0
+    v41 = imul v40, v1
+    v42 = bxor v41, v0
+    v43 = imul v42, v1
+    jump block3(v43)
+
+block3(v5: i64):
+    v6 = icmp eq v5, v1
+    brif v6, block4, block5
+
+block4:
+    return v0
+
+block5:
+    return v5
+}
+; run: %reach17(0, 7) == 0
+; run: %reach17(5, 3) == 933116418
+; run: %reach17(100, -9) == 1757791221564515157
+
+function %reach18(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    brif v0, block1(v0), block3(v1)
+
+block1(v2: i64):
+    v3 = iconst.i64 1
+    v4 = isub v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    v10 = bxor v1, v0
+    v11 = imul v10, v1
+    v12 = bxor v11, v0
+    v13 = imul v12, v1
+    v14 = bxor v13, v0
+    v15 = imul v14, v1
+    v16 = bxor v15, v0
+    v17 = imul v16, v1
+    v18 = bxor v17, v0
+    v19 = imul v18, v1
+    v20 = bxor v19, v0
+    v21 = imul v20, v1
+    v22 = bxor v21, v0
+    v23 = imul v22, v1
+    v24 = bxor v23, v0
+    v25 = imul v24, v1
+    v26 = bxor v25, v0
+    v27 = imul v26, v1
+    v28 = bxor v27, v0
+    v29 = imul v28, v1
+    v30 = bxor v29, v0
+    v31 = imul v30, v1
+    v32 = bxor v31, v0
+    v33 = imul v32, v1
+    v34 = bxor v33, v0
+    v35 = imul v34, v1
+    v36 = bxor v35, v0
+    v37 = imul v36, v1
+    v38 = bxor v37, v0
+    v39 = imul v38, v1
+    v40 = bxor v39, v0
+    v41 = imul v40, v1
+    v42 = bxor v41, v0
+    v43 = imul v42, v1
+    v44 = bxor v43, v0
+    v45 = imul v44, v1
+    jump block3(v45)
+
+block3(v5: i64):
+    v6 = icmp eq v5, v1
+    brif v6, block4, block5
+
+block4:
+    return v0
+
+block5:
+    return v5
+}
+; run: %reach18(0, 7) == 0
+; run: %reach18(5, 3) == 2799349269
+; run: %reach18(100, -9) == 2626623079628915527
+
+function %reach19(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    brif v0, block1(v0), block3(v1)
+
+block1(v2: i64):
+    v3 = iconst.i64 1
+    v4 = isub v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    v10 = bxor v1, v0
+    v11 = imul v10, v1
+    v12 = bxor v11, v0
+    v13 = imul v12, v1
+    v14 = bxor v13, v0
+    v15 = imul v14, v1
+    v16 = bxor v15, v0
+    v17 = imul v16, v1
+    v18 = bxor v17, v0
+    v19 = imul v18, v1
+    v20 = bxor v19, v0
+    v21 = imul v20, v1
+    v22 = bxor v21, v0
+    v23 = imul v22, v1
+    v24 = bxor v23, v0
+    v25 = imul v24, v1
+    v26 = bxor v25, v0
+    v27 = imul v26, v1
+    v28 = bxor v27, v0
+    v29 = imul v28, v1
+    v30 = bxor v29, v0
+    v31 = imul v30, v1
+    v32 = bxor v31, v0
+    v33 = imul v32, v1
+    v34 = bxor v33, v0
+    v35 = imul v34, v1
+    v36 = bxor v35, v0
+    v37 = imul v36, v1
+    v38 = bxor v37, v0
+    v39 = imul v38, v1
+    v40 = bxor v39, v0
+    v41 = imul v40, v1
+    v42 = bxor v41, v0
+    v43 = imul v42, v1
+    v44 = bxor v43, v0
+    v45 = imul v44, v1
+    v46 = bxor v45, v0
+    v47 = imul v46, v1
+    jump block3(v47)
+
+block3(v5: i64):
+    v6 = icmp eq v5, v1
+    brif v6, block4, block5
+
+block4:
+    return v0
+
+block5:
+    return v5
+}
+; run: %reach19(0, 7) == 0
+; run: %reach19(5, 3) == 8398047792
+; run: %reach19(100, -9) == -5192863642950687803
+
+function %reach20(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    brif v0, block1(v0), block3(v1)
+
+block1(v2: i64):
+    v3 = iconst.i64 1
+    v4 = isub v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    v10 = bxor v1, v0
+    v11 = imul v10, v1
+    v12 = bxor v11, v0
+    v13 = imul v12, v1
+    v14 = bxor v13, v0
+    v15 = imul v14, v1
+    v16 = bxor v15, v0
+    v17 = imul v16, v1
+    v18 = bxor v17, v0
+    v19 = imul v18, v1
+    v20 = bxor v19, v0
+    v21 = imul v20, v1
+    v22 = bxor v21, v0
+    v23 = imul v22, v1
+    v24 = bxor v23, v0
+    v25 = imul v24, v1
+    v26 = bxor v25, v0
+    v27 = imul v26, v1
+    v28 = bxor v27, v0
+    v29 = imul v28, v1
+    v30 = bxor v29, v0
+    v31 = imul v30, v1
+    v32 = bxor v31, v0
+    v33 = imul v32, v1
+    v34 = bxor v33, v0
+    v35 = imul v34, v1
+    v36 = bxor v35, v0
+    v37 = imul v36, v1
+    v38 = bxor v37, v0
+    v39 = imul v38, v1
+    v40 = bxor v39, v0
+    v41 = imul v40, v1
+    v42 = bxor v41, v0
+    v43 = imul v42, v1
+    v44 = bxor v43, v0
+    v45 = imul v44, v1
+    v46 = bxor v45, v0
+    v47 = imul v46, v1
+    v48 = bxor v47, v0
+    v49 = imul v48, v1
+    jump block3(v49)
+
+block3(v5: i64):
+    v6 = icmp eq v5, v1
+    brif v6, block4, block5
+
+block4:
+    return v0
+
+block5:
+    return v5
+}
+; run: %reach20(0, 7) == 0
+; run: %reach20(5, 3) == 25194143391
+; run: %reach20(100, -9) == -8604459434572464297
+
+function %reach21(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    brif v0, block1(v0), block3(v1)
+
+block1(v2: i64):
+    v3 = iconst.i64 1
+    v4 = isub v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    v10 = bxor v1, v0
+    v11 = imul v10, v1
+    v12 = bxor v11, v0
+    v13 = imul v12, v1
+    v14 = bxor v13, v0
+    v15 = imul v14, v1
+    v16 = bxor v15, v0
+    v17 = imul v16, v1
+    v18 = bxor v17, v0
+    v19 = imul v18, v1
+    v20 = bxor v19, v0
+    v21 = imul v20, v1
+    v22 = bxor v21, v0
+    v23 = imul v22, v1
+    v24 = bxor v23, v0
+    v25 = imul v24, v1
+    v26 = bxor v25, v0
+    v27 = imul v26, v1
+    v28 = bxor v27, v0
+    v29 = imul v28, v1
+    v30 = bxor v29, v0
+    v31 = imul v30, v1
+    v32 = bxor v31, v0
+    v33 = imul v32, v1
+    v34 = bxor v33, v0
+    v35 = imul v34, v1
+    v36 = bxor v35, v0
+    v37 = imul v36, v1
+    v38 = bxor v37, v0
+    v39 = imul v38, v1
+    v40 = bxor v39, v0
+    v41 = imul v40, v1
+    v42 = bxor v41, v0
+    v43 = imul v42, v1
+    v44 = bxor v43, v0
+    v45 = imul v44, v1
+    v46 = bxor v45, v0
+    v47 = imul v46, v1
+    v48 = bxor v47, v0
+    v49 = imul v48, v1
+    v50 = bxor v49, v0
+    v51 = imul v50, v1
+    jump block3(v51)
+
+block3(v5: i64):
+    v6 = icmp eq v5, v1
+    brif v6, block4, block5
+
+block4:
+    return v0
+
+block5:
+    return v5
+}
+; run: %reach21(0, 7) == 0
+; run: %reach21(5, 3) == 75582430158
+; run: %reach21(100, -9) == 3653158616313972533
+
+function %reach22(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    brif v0, block1(v0), block3(v1)
+
+block1(v2: i64):
+    v3 = iconst.i64 1
+    v4 = isub v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    v10 = bxor v1, v0
+    v11 = imul v10, v1
+    v12 = bxor v11, v0
+    v13 = imul v12, v1
+    v14 = bxor v13, v0
+    v15 = imul v14, v1
+    v16 = bxor v15, v0
+    v17 = imul v16, v1
+    v18 = bxor v17, v0
+    v19 = imul v18, v1
+    v20 = bxor v19, v0
+    v21 = imul v20, v1
+    v22 = bxor v21, v0
+    v23 = imul v22, v1
+    v24 = bxor v23, v0
+    v25 = imul v24, v1
+    v26 = bxor v25, v0
+    v27 = imul v26, v1
+    v28 = bxor v27, v0
+    v29 = imul v28, v1
+    v30 = bxor v29, v0
+    v31 = imul v30, v1
+    v32 = bxor v31, v0
+    v33 = imul v32, v1
+    v34 = bxor v33, v0
+    v35 = imul v34, v1
+    v36 = bxor v35, v0
+    v37 = imul v36, v1
+    v38 = bxor v37, v0
+    v39 = imul v38, v1
+    v40 = bxor v39, v0
+    v41 = imul v40, v1
+    v42 = bxor v41, v0
+    v43 = imul v42, v1
+    v44 = bxor v43, v0
+    v45 = imul v44, v1
+    v46 = bxor v45, v0
+    v47 = imul v46, v1
+    v48 = bxor v47, v0
+    v49 = imul v48, v1
+    v50 = bxor v49, v0
+    v51 = imul v50, v1
+    v52 = bxor v51, v0
+    v53 = imul v52, v1
+    jump block3(v53)
+
+block3(v5: i64):
+    v6 = icmp eq v5, v1
+    brif v6, block4, block5
+
+block4:
+    return v0
+
+block5:
+    return v5
+}
+; run: %reach22(0, 7) == 0
+; run: %reach22(5, 3) == 226747290465
+; run: %reach22(100, -9) == 4015060600593350183
+
+function %reach23(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    brif v0, block1(v0), block3(v1)
+
+block1(v2: i64):
+    v3 = iconst.i64 1
+    v4 = isub v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    v10 = bxor v1, v0
+    v11 = imul v10, v1
+    v12 = bxor v11, v0
+    v13 = imul v12, v1
+    v14 = bxor v13, v0
+    v15 = imul v14, v1
+    v16 = bxor v15, v0
+    v17 = imul v16, v1
+    v18 = bxor v17, v0
+    v19 = imul v18, v1
+    v20 = bxor v19, v0
+    v21 = imul v20, v1
+    v22 = bxor v21, v0
+    v23 = imul v22, v1
+    v24 = bxor v23, v0
+    v25 = imul v24, v1
+    v26 = bxor v25, v0
+    v27 = imul v26, v1
+    v28 = bxor v27, v0
+    v29 = imul v28, v1
+    v30 = bxor v29, v0
+    v31 = imul v30, v1
+    v32 = bxor v31, v0
+    v33 = imul v32, v1
+    v34 = bxor v33, v0
+    v35 = imul v34, v1
+    v36 = bxor v35, v0
+    v37 = imul v36, v1
+    v38 = bxor v37, v0
+    v39 = imul v38, v1
+    v40 = bxor v39, v0
+    v41 = imul v40, v1
+    v42 = bxor v41, v0
+    v43 = imul v42, v1
+    v44 = bxor v43, v0
+    v45 = imul v44, v1
+    v46 = bxor v45, v0
+    v47 = imul v46, v1
+    v48 = bxor v47, v0
+    v49 = imul v48, v1
+    v50 = bxor v49, v0
+    v51 = imul v50, v1
+    v52 = bxor v51, v0
+    v53 = imul v52, v1
+    v54 = bxor v53, v0
+    v55 = imul v54, v1
+    jump block3(v55)
+
+block3(v5: i64):
+    v6 = icmp eq v5, v1
+    brif v6, block4, block5
+
+block4:
+    return v0
+
+block5:
+    return v5
+}
+; run: %reach23(0, 7) == 0
+; run: %reach23(5, 3) == 680241871404
+; run: %reach23(100, -9) == 757942742078951333
+
+function %reach24(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    brif v0, block1(v0), block3(v1)
+
+block1(v2: i64):
+    v3 = iconst.i64 1
+    v4 = isub v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    v10 = bxor v1, v0
+    v11 = imul v10, v1
+    v12 = bxor v11, v0
+    v13 = imul v12, v1
+    v14 = bxor v13, v0
+    v15 = imul v14, v1
+    v16 = bxor v15, v0
+    v17 = imul v16, v1
+    v18 = bxor v17, v0
+    v19 = imul v18, v1
+    v20 = bxor v19, v0
+    v21 = imul v20, v1
+    v22 = bxor v21, v0
+    v23 = imul v22, v1
+    v24 = bxor v23, v0
+    v25 = imul v24, v1
+    v26 = bxor v25, v0
+    v27 = imul v26, v1
+    v28 = bxor v27, v0
+    v29 = imul v28, v1
+    v30 = bxor v29, v0
+    v31 = imul v30, v1
+    v32 = bxor v31, v0
+    v33 = imul v32, v1
+    v34 = bxor v33, v0
+    v35 = imul v34, v1
+    v36 = bxor v35, v0
+    v37 = imul v36, v1
+    v38 = bxor v37, v0
+    v39 = imul v38, v1
+    v40 = bxor v39, v0
+    v41 = imul v40, v1
+    v42 = bxor v41, v0
+    v43 = imul v42, v1
+    v44 = bxor v43, v0
+    v45 = imul v44, v1
+    v46 = bxor v45, v0
+    v47 = imul v46, v1
+    v48 = bxor v47, v0
+    v49 = imul v48, v1
+    v50 = bxor v49, v0
+    v51 = imul v50, v1
+    v52 = bxor v51, v0
+    v53 = imul v52, v1
+    v54 = bxor v53, v0
+    v55 = imul v54, v1
+    v56 = bxor v55, v0
+    v57 = imul v56, v1
+    jump block3(v57)
+
+block3(v5: i64):
+    v6 = icmp eq v5, v1
+    brif v6, block4, block5
+
+block4:
+    return v0
+
+block5:
+    return v5
+}
+; run: %reach24(0, 7) == 0
+; run: %reach24(5, 3) == 2040725614203
+; run: %reach24(100, -9) == -6821484678710562249
+
+function %reach25(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    brif v0, block1(v0), block3(v1)
+
+block1(v2: i64):
+    v3 = iconst.i64 1
+    v4 = isub v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    v10 = bxor v1, v0
+    v11 = imul v10, v1
+    v12 = bxor v11, v0
+    v13 = imul v12, v1
+    v14 = bxor v13, v0
+    v15 = imul v14, v1
+    v16 = bxor v15, v0
+    v17 = imul v16, v1
+    v18 = bxor v17, v0
+    v19 = imul v18, v1
+    v20 = bxor v19, v0
+    v21 = imul v20, v1
+    v22 = bxor v21, v0
+    v23 = imul v22, v1
+    v24 = bxor v23, v0
+    v25 = imul v24, v1
+    v26 = bxor v25, v0
+    v27 = imul v26, v1
+    v28 = bxor v27, v0
+    v29 = imul v28, v1
+    v30 = bxor v29, v0
+    v31 = imul v30, v1
+    v32 = bxor v31, v0
+    v33 = imul v32, v1
+    v34 = bxor v33, v0
+    v35 = imul v34, v1
+    v36 = bxor v35, v0
+    v37 = imul v36, v1
+    v38 = bxor v37, v0
+    v39 = imul v38, v1
+    v40 = bxor v39, v0
+    v41 = imul v40, v1
+    v42 = bxor v41, v0
+    v43 = imul v42, v1
+    v44 = bxor v43, v0
+    v45 = imul v44, v1
+    v46 = bxor v45, v0
+    v47 = imul v46, v1
+    v48 = bxor v47, v0
+    v49 = imul v48, v1
+    v50 = bxor v49, v0
+    v51 = imul v50, v1
+    v52 = bxor v51, v0
+    v53 = imul v52, v1
+    v54 = bxor v53, v0
+    v55 = imul v54, v1
+    v56 = bxor v55, v0
+    v57 = imul v56, v1
+    v58 = bxor v57, v0
+    v59 = imul v58, v1
+    jump block3(v59)
+
+block3(v5: i64):
+    v6 = icmp eq v5, v1
+    brif v6, block4, block5
+
+block4:
+    return v0
+
+block5:
+    return v5
+}
+; run: %reach25(0, 7) == 0
+; run: %reach25(5, 3) == 6122176842618
+; run: %reach25(100, -9) == 6053129887266405141
+
+function %reach26(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    brif v0, block1(v0), block3(v1)
+
+block1(v2: i64):
+    v3 = iconst.i64 1
+    v4 = isub v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    v10 = bxor v1, v0
+    v11 = imul v10, v1
+    v12 = bxor v11, v0
+    v13 = imul v12, v1
+    v14 = bxor v13, v0
+    v15 = imul v14, v1
+    v16 = bxor v15, v0
+    v17 = imul v16, v1
+    v18 = bxor v17, v0
+    v19 = imul v18, v1
+    v20 = bxor v19, v0
+    v21 = imul v20, v1
+    v22 = bxor v21, v0
+    v23 = imul v22, v1
+    v24 = bxor v23, v0
+    v25 = imul v24, v1
+    v26 = bxor v25, v0
+    v27 = imul v26, v1
+    v28 = bxor v27, v0
+    v29 = imul v28, v1
+    v30 = bxor v29, v0
+    v31 = imul v30, v1
+    v32 = bxor v31, v0
+    v33 = imul v32, v1
+    v34 = bxor v33, v0
+    v35 = imul v34, v1
+    v36 = bxor v35, v0
+    v37 = imul v36, v1
+    v38 = bxor v37, v0
+    v39 = imul v38, v1
+    v40 = bxor v39, v0
+    v41 = imul v40, v1
+    v42 = bxor v41, v0
+    v43 = imul v42, v1
+    v44 = bxor v43, v0
+    v45 = imul v44, v1
+    v46 = bxor v45, v0
+    v47 = imul v46, v1
+    v48 = bxor v47, v0
+    v49 = imul v48, v1
+    v50 = bxor v49, v0
+    v51 = imul v50, v1
+    v52 = bxor v51, v0
+    v53 = imul v52, v1
+    v54 = bxor v53, v0
+    v55 = imul v54, v1
+    v56 = bxor v55, v0
+    v57 = imul v56, v1
+    v58 = bxor v57, v0
+    v59 = imul v58, v1
+    v60 = bxor v59, v0
+    v61 = imul v60, v1
+    jump block3(v61)
+
+block3(v5: i64):
+    v6 = icmp eq v5, v1
+    brif v6, block4, block5
+
+block4:
+    return v0
+
+block5:
+    return v5
+}
+; run: %reach26(0, 7) == 0
+; run: %reach26(5, 3) == 18366530527869
+; run: %reach26(100, -9) == 862063235731007751
+
+function %reach27(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    brif v0, block1(v0), block3(v1)
+
+block1(v2: i64):
+    v3 = iconst.i64 1
+    v4 = isub v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    v10 = bxor v1, v0
+    v11 = imul v10, v1
+    v12 = bxor v11, v0
+    v13 = imul v12, v1
+    v14 = bxor v13, v0
+    v15 = imul v14, v1
+    v16 = bxor v15, v0
+    v17 = imul v16, v1
+    v18 = bxor v17, v0
+    v19 = imul v18, v1
+    v20 = bxor v19, v0
+    v21 = imul v20, v1
+    v22 = bxor v21, v0
+    v23 = imul v22, v1
+    v24 = bxor v23, v0
+    v25 = imul v24, v1
+    v26 = bxor v25, v0
+    v27 = imul v26, v1
+    v28 = bxor v27, v0
+    v29 = imul v28, v1
+    v30 = bxor v29, v0
+    v31 = imul v30, v1
+    v32 = bxor v31, v0
+    v33 = imul v32, v1
+    v34 = bxor v33, v0
+    v35 = imul v34, v1
+    v36 = bxor v35, v0
+    v37 = imul v36, v1
+    v38 = bxor v37, v0
+    v39 = imul v38, v1
+    v40 = bxor v39, v0
+    v41 = imul v40, v1
+    v42 = bxor v41, v0
+    v43 = imul v42, v1
+    v44 = bxor v43, v0
+    v45 = imul v44, v1
+    v46 = bxor v45, v0
+    v47 = imul v46, v1
+    v48 = bxor v47, v0
+    v49 = imul v48, v1
+    v50 = bxor v49, v0
+    v51 = imul v50, v1
+    v52 = bxor v51, v0
+    v53 = imul v52, v1
+    v54 = bxor v53, v0
+    v55 = imul v54, v1
+    v56 = bxor v55, v0
+    v57 = imul v56, v1
+    v58 = bxor v57, v0
+    v59 = imul v58, v1
+    v60 = bxor v59, v0
+    v61 = imul v60, v1
+    v62 = bxor v61, v0
+    v63 = imul v62, v1
+    jump block3(v63)
+
+block3(v5: i64):
+    v6 = icmp eq v5, v1
+    brif v6, block4, block5
+
+block4:
+    return v0
+
+block5:
+    return v5
+}
+; run: %reach27(0, 7) == 0
+; run: %reach27(5, 3) == 55099591583592
+; run: %reach27(100, -9) == -7758569121579070587
+

@@ -306,6 +306,48 @@ impl core::fmt::Display for LabelOrOffset {
     }
 }
 
+/// greent patch: the size of a cache line.
+pub(crate) const CACHE_LINE: CodeOffset = 64;
+
+/// The size of a short branch.
+const SHORT_BRANCH: CodeOffset = 2;
+
+/// A change of the emitted code: `skip` bytes at `at` go away, or `pad` bytes of
+/// padding come in front of it.
+struct Edit {
+    at: CodeOffset,
+    skip: CodeOffset,
+    pad: CodeOffset,
+    /// How far the code after this moves in all.
+    delta: i32,
+}
+
+/// The changes of `MachBuffer::tighten`, in the order of the code.
+#[derive(Default)]
+pub(crate) struct Edits {
+    list: Vec<Edit>,
+}
+
+impl Edits {
+    /// Where the instruction at `offset`, or the field in one, is now.
+    pub(crate) fn map(&self, offset: CodeOffset) -> CodeOffset {
+        self.moved(offset, self.list.partition_point(|e| e.at <= offset))
+    }
+
+    /// Where the instruction that ended at `offset` ends now.
+    fn map_end(&self, offset: CodeOffset) -> CodeOffset {
+        self.moved(
+            offset,
+            self.list.partition_point(|e| e.at < offset || (e.at == offset && e.skip > 0)),
+        )
+    }
+
+    fn moved(&self, offset: CodeOffset, edits: usize) -> CodeOffset {
+        let last = edits.checked_sub(1).map(|i| &self.list[i]);
+        offset.wrapping_add_signed(last.map_or(0, |e| e.delta))
+    }
+}
+
 /// A buffer of output to be produced, fixed up, and then emitted to a CodeSink
 /// in bulk.
 ///
@@ -837,6 +879,200 @@ impl<I: VCodeInst> MachBuffer<I> {
         self.optimize_branches(ctrl_plane);
 
         // Post-invariant: by `optimize_branches()` (see argument there).
+    }
+
+    /// greent patch: make the branches whose target is near short, and pad so
+    /// that a loop that fits in a cache line does not span two.
+    /// `loops` are the labels at the start and the end of each loop, in the order
+    /// of the code, none inside another; without a label, the loop ends with the
+    /// code. Call this when all code is emitted, before `finish`. Returns the
+    /// changes, and whether there is any small loop.
+    pub(crate) fn tighten(
+        &mut self,
+        loops: &[(MachLabel, Option<MachLabel>)],
+        short_branches: bool,
+    ) -> (Edits, bool) {
+        let mut edits = Edits::default();
+        let end = self.cur_offset();
+        if self.open_patchable
+            || !self.patchable_call_sites.is_empty()
+            || !self.debug_tags.is_empty()
+            || !self.fixup_records.is_empty()
+            || !self.used_constants.is_empty()
+        {
+            return (edits, false);
+        }
+
+        // Branches that may become short: start, old size and target.
+        struct Branch {
+            start: CodeOffset,
+            size: CodeOffset,
+            target: CodeOffset,
+        }
+        let mut branches: Vec<Branch> = Vec::new();
+        let fixups = if short_branches { &self.pending_fixup_records[..] } else { &[] };
+        for f in fixups {
+            let target = self.resolve_label_offset(f.label);
+            // No more than two thirds of the code in between can go away.
+            if target == UNKNOWN_LABEL_OFFSET || target.abs_diff(f.offset) > 3 * 128 {
+                continue;
+            }
+            if let Some(start) = f.kind.short_branch_start(&self.data, f.offset) {
+                let size = f.offset + f.kind.patch_size() - start;
+                branches.push(Branch { start, size, target });
+            }
+        }
+        branches.sort_unstable_by_key(|b| b.start);
+
+        let mut small: SmallVec<[(CodeOffset, CodeOffset); 8]> = SmallVec::new();
+        for &(header, after) in loops {
+            let start = self.label_offsets[header.0 as usize];
+            let after = after.map_or(end, |l| self.label_offsets[l.0 as usize]);
+            if start == UNKNOWN_LABEL_OFFSET
+                || after == UNKNOWN_LABEL_OFFSET
+                || self.label_aliases[header.0 as usize] != UNKNOWN_LABEL
+                || after <= start
+                || after - start > 3 * CACHE_LINE
+                || small.last().is_some_and(|l| start < l.1)
+            {
+                continue;
+            }
+            small.push((start, after));
+        }
+
+        // Take all of them as short, and take back those that do not reach. The
+        // padding depends on the sizes, so it is computed again each time.
+        let mut any_small;
+        loop {
+            edits.list.clear();
+            any_small = false;
+            let mut delta = 0i32;
+            let mut b = 0;
+            let add = |edits: &mut Edits, delta: &mut i32, branch: &Branch| {
+                *delta -= (branch.size - SHORT_BRANCH) as i32;
+                edits.list.push(Edit {
+                    at: branch.start + SHORT_BRANCH,
+                    skip: branch.size - SHORT_BRANCH,
+                    pad: 0,
+                    delta: *delta,
+                });
+            };
+            for &(start, after) in &small {
+                while b < branches.len() && branches[b].start < start {
+                    add(&mut edits, &mut delta, &branches[b]);
+                    b += 1;
+                }
+                let inside = branches[b..].iter().take_while(|b| b.start < after);
+                let saved: CodeOffset = inside.map(|b| b.size - SHORT_BRANCH).sum();
+                let size = after - start - saved;
+                if size > CACHE_LINE {
+                    continue;
+                }
+                any_small = true;
+                let offset = start.wrapping_add_signed(delta) % CACHE_LINE;
+                if offset + size > CACHE_LINE {
+                    let pad = CACHE_LINE - offset;
+                    delta += pad as i32;
+                    edits.list.push(Edit {
+                        at: start,
+                        skip: 0,
+                        pad,
+                        delta,
+                    });
+                }
+            }
+            for branch in &branches[b..] {
+                add(&mut edits, &mut delta, branch);
+            }
+            let before = branches.len();
+            branches.retain(|b| {
+                let from = edits.map(b.start) + SHORT_BRANCH;
+                i8::try_from(i64::from(edits.map(b.target)) - i64::from(from)).is_ok()
+            });
+            if branches.len() == before {
+                break;
+            }
+        }
+        if edits.list.is_empty() {
+            return (edits, any_small);
+        }
+
+        // Copy the code.
+        let nops = I::gen_nop_units();
+        let last = edits.list.last().unwrap().delta;
+        let mut data: SmallVec<[u8; 1024]> =
+            SmallVec::with_capacity(end.wrapping_add_signed(last) as usize);
+        let mut from = 0;
+        for e in &edits.list {
+            data.extend_from_slice(&self.data[from..e.at as usize]);
+            from = (e.at + e.skip) as usize;
+            let mut pad = e.pad as usize;
+            while pad > 0 {
+                let nop = nops.iter().filter(|n| n.len() <= pad).max_by_key(|n| n.len());
+                let nop = nop.expect("there is a nop of the smallest size");
+                data.extend_from_slice(nop);
+                pad -= nop.len();
+            }
+        }
+        data.extend_from_slice(&self.data[from..]);
+
+        // Write the short branches; the others still have their fixups.
+        let mut done = branches.iter().peekable();
+        self.pending_fixup_records.sort_by_key(|f| f.offset);
+        let old = mem::take(&mut self.inner.data);
+        self.pending_fixup_records.retain(|f| {
+            let end = f.offset + f.kind.patch_size();
+            match done.next_if(|b| b.start + b.size == end) {
+                Some(b) => {
+                    let start = edits.map(b.start);
+                    let to = i64::from(edits.map(b.target)) - i64::from(start + SHORT_BRANCH);
+                    let code = f.kind.short_branch(&old, b.start, i8::try_from(to).unwrap());
+                    data[start as usize..][..code.len()].copy_from_slice(&code);
+                    false
+                }
+                None => true,
+            }
+        });
+        assert!(done.next().is_none());
+        self.inner.data = data;
+
+        for f in &mut self.pending_fixup_records {
+            f.offset = edits.map(f.offset);
+        }
+        for l in &mut self.label_offsets {
+            if *l != UNKNOWN_LABEL_OFFSET {
+                *l = edits.map(*l);
+            }
+        }
+        let inner = &mut *self.inner;
+        for t in &mut inner.traps {
+            t.offset = edits.map(t.offset);
+        }
+        for r in &mut inner.relocs {
+            r.offset = edits.map(r.offset);
+        }
+        // These are at the end of an instruction, not at the start of the next.
+        for c in &mut inner.call_sites {
+            c.ret_addr = edits.map_end(c.ret_addr);
+        }
+        for m in &mut inner.user_stack_maps {
+            m.0 = edits.map_end(m.0);
+        }
+        for u in &mut inner.unwind_info {
+            u.0 = edits.map_end(u.0);
+        }
+        for l in &mut inner.srclocs {
+            l.start = edits.map(l.start);
+            l.end = edits.map_end(l.end);
+        }
+        if let Some((offset, _)) = &mut self.cur_srcloc {
+            *offset = edits.map(*offset);
+        }
+        // All of this is about the end of the old code.
+        self.latest_branches.clear();
+        self.labels_at_tail.clear();
+        self.labels_at_tail_off = self.cur_offset();
+        (edits, any_small)
     }
 
     /// Lazily clear `labels_at_tail` if the tail offset has moved beyond the

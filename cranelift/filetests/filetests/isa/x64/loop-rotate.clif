@@ -49,16 +49,16 @@ block3:
 ;   pushq %rbp
 ;   movq %rsp, %rbp
 ; block1: ; offset 0x4
-;   xorq %rax, %rax
-;   jmp 0x12
-; block2: ; offset 0xc
+;   xorl %eax, %eax
+;   jmp 0xe
+; block2: ; offset 0x8
 ;   addq %rsi, %rdi
 ;   addq %r10, %rax
-; block3: ; offset 0x12
+; block3: ; offset 0xe
 ;   movq (%rdi), %r10 ; trap: heap_oob
 ;   testq %r10, %r10
-;   jne 0xc
-; block4: ; offset 0x1e
+;   jne 8
+; block4: ; offset 0x16
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
@@ -122,21 +122,21 @@ block5:
 ;   pushq %rbp
 ;   movq %rsp, %rbp
 ; block1: ; offset 0x4
-;   xorq %rax, %rax
-;   jmp 0x1f
-; block2: ; offset 0xc
+;   xorl %eax, %eax
+;   jmp 0x17
+; block2: ; offset 0x8
 ;   addq %r8, %rax
-; block3: ; offset 0xf
+; block3: ; offset 0xb
 ;   movq 8(%r8), %r8 ; trap: heap_oob
 ;   testq %r8, %r8
-;   jne 0xc
-; block4: ; offset 0x1c
+;   jne 8
+; block4: ; offset 0x14
 ;   addq %rsi, %rdi
-; block5: ; offset 0x1f
+; block5: ; offset 0x17
 ;   movq (%rdi), %r8 ; trap: heap_oob
 ;   testq %r8, %r8
-;   jne 0xf
-; block6: ; offset 0x2b
+;   jne 0xb
+; block6: ; offset 0x1f
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
