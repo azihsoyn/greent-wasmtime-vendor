@@ -194,7 +194,7 @@ impl ComponentStoreData {
         // in their `Drop::drop` implementations, in which case they'll need to
         // be called from with in the context of a `tls::set` closure.
         #[cfg(feature = "component-model-async")]
-        if store.0.component_data().task_state.is_concurrent() {
+        if store.0.store_data().components.as_ref().is_some_and(|c| c.task_state.is_concurrent()) {
             ComponentStoreData::drop_fibers_and_futures(store.0);
             store.0.clean_up_task_groups();
         }
@@ -352,26 +352,41 @@ impl StoreComponentInstanceId {
 }
 
 impl StoreData {
+    /// Panics if the engine has the component model turned off; no component
+    /// can be created then.
+    fn components(&self) -> &ComponentStoreData {
+        self.components.as_deref().expect("the engine has the component model turned off")
+    }
+
+    fn components_mut(&mut self) -> &mut ComponentStoreData {
+        self.components.as_deref_mut().expect("the engine has the component model turned off")
+    }
+
+    pub(crate) fn next_component_instance_id(&self) -> ComponentInstanceId {
+        self.components().next_component_instance_id()
+    }
+
     pub(crate) fn push_component_instance(
         &mut self,
         data: OwnedComponentInstance,
     ) -> Result<ComponentInstanceId, OutOfMemory> {
         let expected = data.get().id();
-        let ret = self.components.instances.push(Some(data))?;
+        let components = self.components_mut();
+        let ret = components.instances.push(Some(data))?;
         assert_eq!(expected, ret);
-        self.components.has_components = true;
+        components.has_components = true;
         Ok(ret)
     }
 
     pub(crate) fn component_instance(&self, id: ComponentInstanceId) -> &ComponentInstance {
-        self.components.instances[id].as_ref().unwrap().get()
+        self.components().instances[id].as_ref().unwrap().get()
     }
 
     pub(crate) fn component_instance_mut(
         &mut self,
         id: ComponentInstanceId,
     ) -> Pin<&mut ComponentInstance> {
-        self.components.instances[id].as_mut().unwrap().get_mut()
+        self.components_mut().instances[id].as_mut().unwrap().get_mut()
     }
 
     #[cfg(feature = "component-model-async")]
@@ -379,7 +394,7 @@ impl StoreData {
         &mut self,
         id: ComponentInstanceId,
     ) -> (Pin<&mut ComponentInstance>, &mut HandleCounter) {
-        let data = &mut self.components;
+        let data = self.components_mut();
         (
             data.instances[id].as_mut().unwrap().get_mut(),
             &mut data.handle_counter,
@@ -390,12 +405,13 @@ impl StoreData {
 impl StoreOpaque {
     #[inline]
     pub(crate) fn component_trapped(&self) -> bool {
-        self.store_data().components.task_state.trapped()
+        self.store_data().components.as_ref().is_some_and(|c| c.task_state.trapped())
     }
 
     pub(crate) fn set_trapped(&mut self) {
-        let component_data = &mut self.store_data_mut().components;
-        if component_data.has_components {
+        if let Some(component_data) = &mut self.store_data_mut().components
+            && component_data.has_components
+        {
             component_data.task_state.set_trapped();
         }
     }
@@ -409,11 +425,11 @@ impl StoreOpaque {
     }
 
     pub(crate) fn component_data(&self) -> &ComponentStoreData {
-        &self.store_data().components
+        self.store_data().components()
     }
 
     pub(crate) fn component_data_mut(&mut self) -> &mut ComponentStoreData {
-        &mut self.store_data_mut().components
+        self.store_data_mut().components_mut()
     }
 
     pub(crate) fn push_component_instance(&mut self, instance: Instance) {
@@ -469,7 +485,11 @@ impl StoreOpaque {
     #[inline]
     #[cfg(feature = "component-model-async")]
     pub(crate) fn concurrency_support(&self) -> bool {
-        let support = self.component_data().task_state.is_concurrent();
+        // greent patch: a store without component data has no concurrency.
+        let Some(components) = self.store_data().components.as_deref() else {
+            return false;
+        };
+        let support = components.task_state.is_concurrent();
         debug_assert_eq!(support, self.engine().tunables().concurrency_support);
         support
     }
@@ -544,7 +564,7 @@ impl StoreOpaque {
             let (vm_store_context, store_data) = self.vm_store_context_and_store_data_mut();
             let (mut tables, _, lazy_lenders) =
                 store_data
-                    .components
+                    .components_mut()
                     .resource_tables(store_id, Some(instance), None);
             match tables.resource_lift_borrow_lazy(index, lazy_lenders, vm_store_context)? {
                 Some(rep) => return Ok(rep),
