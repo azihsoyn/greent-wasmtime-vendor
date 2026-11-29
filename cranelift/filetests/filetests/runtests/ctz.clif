@@ -1,6 +1,7 @@
 test interpret
 test run
 target aarch64
+target aarch64 has_cssc
 target s390x
 target x86_64
 target x86_64 has_bmi1

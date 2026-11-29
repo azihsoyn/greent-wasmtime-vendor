@@ -133,6 +133,10 @@ pub fn infer_native_flags(isa_builder: &mut dyn Configurable) -> Result<(), &'st
             isa_builder.enable("has_i8mm").unwrap();
         }
 
+        if has_cssc() {
+            isa_builder.enable("has_cssc").unwrap();
+        }
+
         #[cfg(target_os = "macos")]
         {
             // Describing return addresses as signed when macOS has disabled
@@ -200,6 +204,47 @@ pub fn infer_native_flags(isa_builder: &mut dyn Configurable) -> Result<(), &'st
 
 /// Version number of this crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Whether the CPU has FEAT_CSSC, which `is_aarch64_feature_detected!` does
+/// not tell on stable Rust yet.
+#[cfg(target_arch = "aarch64")]
+fn has_cssc() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn sysctlbyname(
+                name: *const core::ffi::c_char,
+                old: *mut core::ffi::c_void,
+                old_len: *mut usize,
+                new: *mut core::ffi::c_void,
+                new_len: usize,
+            ) -> i32;
+        }
+        let mut value = 0_u32;
+        let mut len = size_of::<u32>();
+        let result = unsafe {
+            sysctlbyname(
+                c"hw.optional.arm.FEAT_CSSC".as_ptr(),
+                (&raw mut value).cast(),
+                &mut len,
+                core::ptr::null_mut(),
+                0,
+            )
+        };
+        return result == 0 && value == 1;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        unsafe extern "C" {
+            fn getauxval(kind: core::ffi::c_ulong) -> core::ffi::c_ulong;
+        }
+        const AT_HWCAP2: core::ffi::c_ulong = 26;
+        const HWCAP2_CSSC: u64 = 1 << 34;
+        return unsafe { getauxval(AT_HWCAP2) } as u64 & HWCAP2_CSSC != 0;
+    }
+    #[allow(unreachable_code, reason = "other systems")]
+    false
+}
 
 #[cfg(test)]
 mod tests {

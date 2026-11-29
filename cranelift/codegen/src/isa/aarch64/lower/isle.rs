@@ -225,6 +225,14 @@ impl Context for IsleContext<'_, '_, MInst, AArch64Backend> {
         }
     }
 
+    fn use_cssc(&mut self, _: Inst) -> Option<()> {
+        if self.backend.isa_flags.has_cssc() && cssc_enabled() {
+            Some(())
+        } else {
+            None
+        }
+    }
+
     fn use_i8mm(&mut self, _: Inst) -> Option<()> {
         if self.backend.isa_flags.has_i8mm() {
             Some(())
@@ -1201,6 +1209,17 @@ fn mul_add_enabled() -> bool {
 
 #[cfg(not(feature = "std"))]
 fn mul_add_enabled() -> bool {
+    true
+}
+
+#[cfg(feature = "std")]
+fn cssc_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_CSSC").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn cssc_enabled() -> bool {
     true
 }
 

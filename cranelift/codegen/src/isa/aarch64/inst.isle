@@ -1519,6 +1519,9 @@
     (Rev16)
     (Rev32)
     (Rev64)
+    ;; Count trailing zeros, and set bits (FEAT_CSSC)
+    (Ctz)
+    (Cnt)
 ))
 
 (model MemLabel (type !))
@@ -2225,6 +2228,10 @@
 ;; Matches any instruction when the `has_dotprod` (FEAT_DotProd) setting is on.
 (decl use_dotprod () Inst)
 (extern extractor use_dotprod use_dotprod)
+
+;; Matches any instruction when the `has_cssc` (FEAT_CSSC) setting is on.
+(decl use_cssc () Inst)
+(extern extractor use_cssc use_cssc)
 
 ;; Matches any instruction when the `has_i8mm` (FEAT_I8MM) setting is on.
 (decl use_i8mm () Inst)
@@ -3708,6 +3715,12 @@
 (attr a64_clz (veri chain))
 (decl a64_clz (Type Reg) Reg)
 (rule (a64_clz ty x) (bit_rr (BitOp.Clz) ty x))
+
+;; Helpers for generating the `ctz` and `cnt` instructions of FEAT_CSSC.
+(decl a64_ctz (Type Reg) Reg)
+(rule (a64_ctz ty x) (bit_rr (BitOp.Ctz) ty x))
+(decl a64_cnt (Type Reg) Reg)
+(rule (a64_cnt ty x) (bit_rr (BitOp.Cnt) ty x))
 
 ;; Helpers for generating `cls` instructions.
 (attr a64_cls (veri chain))

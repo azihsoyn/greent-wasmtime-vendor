@@ -1142,6 +1142,8 @@ impl MachInstEmit for Inst {
                     BitOp::Rev16 => (0b00000, 0b000001),
                     BitOp::Rev32 => (0b00000, 0b000010),
                     BitOp::Rev64 => (0b00000, 0b000011),
+                    BitOp::Ctz => (0b00000, 0b000110),
+                    BitOp::Cnt => (0b00000, 0b000111),
                 };
                 sink.put4(enc_bit_rr(size.sf_bit(), op1, op2, rn, rd))
             }

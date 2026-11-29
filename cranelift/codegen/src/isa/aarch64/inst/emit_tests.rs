@@ -1451,6 +1451,50 @@ fn test_aarch64_binemit() {
     ));
 
     insns.push((
+        Inst::BitRR {
+            op: BitOp::Ctz,
+            size: OperandSize::Size32,
+            rd: writable_xreg(1),
+            rn: xreg(10),
+        },
+        "4119C05A",
+        "ctz w1, w10",
+    ));
+
+    insns.push((
+        Inst::BitRR {
+            op: BitOp::Ctz,
+            size: OperandSize::Size64,
+            rd: writable_xreg(1),
+            rn: xreg(10),
+        },
+        "4119C0DA",
+        "ctz x1, x10",
+    ));
+
+    insns.push((
+        Inst::BitRR {
+            op: BitOp::Cnt,
+            size: OperandSize::Size32,
+            rd: writable_xreg(1),
+            rn: xreg(10),
+        },
+        "411DC05A",
+        "cnt w1, w10",
+    ));
+
+    insns.push((
+        Inst::BitRR {
+            op: BitOp::Cnt,
+            size: OperandSize::Size64,
+            rd: writable_xreg(1),
+            rn: xreg(10),
+        },
+        "411DC0DA",
+        "cnt x1, x10",
+    ));
+
+    insns.push((
         Inst::ULoad8 {
             rd: writable_xreg(1),
             mem: AMode::Unscaled {
