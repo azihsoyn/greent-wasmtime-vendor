@@ -38,6 +38,22 @@ pub struct WastContext {
     modules_by_filename: Arc<HashMap<String, Vec<u8>>>,
     configure_store: Arc<dyn Fn(&mut Store<()>) + Send + Sync>,
     ignore_error_messages: bool,
+    core_module_hooks: Option<Arc<dyn CoreModuleHooks>>,
+}
+
+/// greent patch: lets a runner change each core module before it is compiled
+/// and add imports before it is instantiated, to run the suite through the
+/// runner's own module transformation.
+pub trait CoreModuleHooks: Send + Sync {
+    /// The bytes to compile in place of `wasm`.
+    fn transform(&self, engine: &Engine, wasm: &[u8]) -> Result<Vec<u8>>;
+    /// Called before `module` is instantiated with `linker`.
+    fn before_instantiate(
+        &self,
+        store: &mut Store<()>,
+        linker: &mut Linker<()>,
+        module: &Module,
+    ) -> Result<()>;
 }
 
 enum Outcome<T = Results> {
@@ -149,7 +165,14 @@ impl WastContext {
             modules_by_filename: Arc::default(),
             configure_store: Arc::new(configure),
             ignore_error_messages: false,
+            core_module_hooks: None,
         }
+    }
+
+    /// greent patch: see [`CoreModuleHooks`].
+    pub fn core_module_hooks(&mut self, hooks: Arc<dyn CoreModuleHooks>) -> &mut Self {
+        self.core_module_hooks = Some(hooks);
+        self
     }
 
     fn engine(&self) -> &Engine {
@@ -206,6 +229,12 @@ impl WastContext {
     }
 
     fn instantiate_module(&mut self, module: &Module) -> Result<Outcome<Instance>> {
+        // Creating what the module imports is part of instantiating it.
+        if let Some(hooks) = self.core_module_hooks.clone() {
+            if let Err(e) = hooks.before_instantiate(&mut self.core_store, &mut self.core_linker, module) {
+                return Ok(Outcome::Trap(e));
+            }
+        }
         let instance = match &self.async_runtime {
             Some(rt) => rt.block_on(
                 self.core_linker
@@ -482,7 +511,10 @@ impl WastContext {
                 let bytes = &self.modules_by_filename[&name[..]];
 
                 if wasmparser::Parser::is_core_wasm(&bytes) {
-                    let module = Module::new(self.engine(), &bytes)?;
+                    let module = match &self.core_module_hooks {
+                        Some(hooks) => Module::new(self.engine(), &hooks.transform(self.engine(), bytes)?)?,
+                        None => Module::new(self.engine(), &bytes)?,
+                    };
                     Ok(ModuleKind::Core(module))
                 } else {
                     #[cfg(feature = "component-model")]
@@ -858,6 +890,7 @@ impl WastContext {
                     precompile_save: self.precompile_save.clone(),
                     configure_store: self.configure_store.clone(),
                     ignore_error_messages: self.ignore_error_messages,
+                    core_module_hooks: self.core_module_hooks.clone(),
                 };
                 let child = scope.spawn(move || child_cx.run_directives(commands, filename));
                 threads.insert(name.to_string(), child);
