@@ -1,0 +1,104 @@
+;; greent patch: a sum whose constant takes two instructions to add is made
+;; from a nearby one in one.
+test compile precise-output
+set unwind_info=false
+set opt_level=speed
+target aarch64
+
+;; An element of two arrays, and the next element of both.
+function %arrays(i64, i32) -> i32 {
+block0(v0: i64, v1: i32):
+    v2 = iconst.i32 0x17100
+    v3 = iadd v1, v2
+    v4 = uextend.i64 v3
+    v5 = iadd v0, v4
+    v6 = load.i32 v5
+    v7 = iconst.i32 0x15100
+    v8 = iadd v1, v7
+    v9 = uextend.i64 v8
+    v10 = iadd v0, v9
+    v11 = load.i32 v10
+    v12 = iconst.i32 0x17104
+    v13 = iadd v1, v12
+    v14 = uextend.i64 v13
+    v15 = iadd v0, v14
+    v16 = load.i32 v15
+    v17 = iconst.i32 0x15104
+    v18 = iadd v1, v17
+    v19 = uextend.i64 v18
+    v20 = iadd v0, v19
+    v21 = load.i32 v20
+    v22 = iadd v6, v11
+    v23 = iadd v16, v21
+    v24 = bxor v22, v23
+    return v24
+}
+
+; VCode:
+; block0:
+;   add w13, w1, #94208
+;   add w1, w13, #256
+;   ldr w14, [x0, w1, UXTW]
+;   sub w2, w1, #8192
+;   ldr w15, [x0, w2, UXTW]
+;   add w1, w1, #4
+;   ldr w1, [x0, w1, UXTW]
+;   add w2, w2, #4
+;   ldr w0, [x0, w2, UXTW]
+;   add w14, w14, w15
+;   add w15, w1, w0
+;   eor w0, w14, w15
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   add w13, w1, #0x17, lsl #12
+;   add w1, w13, #0x100
+;   ldr w14, [x0, w1, uxtw] ; trap: heap_oob
+;   sub w2, w1, #2, lsl #12
+;   ldr w15, [x0, w2, uxtw] ; trap: heap_oob
+;   add w1, w1, #4
+;   ldr w1, [x0, w1, uxtw] ; trap: heap_oob
+;   add w2, w2, #4
+;   ldr w0, [x0, w2, uxtw] ; trap: heap_oob
+;   add w14, w14, w15
+;   add w15, w1, w0
+;   eor w0, w14, w15
+;   ret
+
+;; Too far apart, and constants that take one instruction anyway.
+function %apart(i32) -> i32, i32, i32, i32 {
+block0(v0: i32):
+    v1 = iconst.i32 0x17100
+    v2 = iadd v0, v1
+    v3 = iconst.i32 0x15244
+    v4 = iadd v0, v3
+    v5 = iconst.i32 0x100
+    v6 = iadd v0, v5
+    v7 = iconst.i32 0x17000
+    v8 = iadd v0, v7
+    return v2, v4, v6, v8
+}
+
+; VCode:
+; block0:
+;   add w6, w0, #94208
+;   add w8, w6, #256
+;   add w6, w0, #86016
+;   add w1, w6, #580
+;   add w2, w0, #256
+;   add w3, w0, #94208
+;   mov x0, x8
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   add w6, w0, #0x17, lsl #12
+;   add w8, w6, #0x100
+;   add w6, w0, #0x15, lsl #12
+;   add w1, w6, #0x244
+;   add w2, w0, #0x100
+;   add w3, w0, #0x17, lsl #12
+;   mov x0, x8
+;   ret
+
