@@ -662,6 +662,19 @@ impl Module {
         &self.inner.code
     }
 
+    /// greent patch: the address ranges of this module's compiled wasm
+    /// function bodies (not trampolines), sorted, for telling from a signal
+    /// whether wasm was running (`Config::async_preemption`).
+    pub fn function_body_ranges(&self) -> Vec<core::ops::Range<usize>> {
+        let base = self.engine_code().text().as_ptr() as usize;
+        let mut ranges: Vec<_> = self
+            .functions()
+            .map(|f| base + f.offset..base + f.offset + f.len)
+            .collect();
+        ranges.sort_by_key(|r| r.start);
+        ranges
+    }
+
     /// greent patch: whether an instance of this module can be shared by
     /// several stores (`Store::adopt_shared_module`) without changing what
     /// any thread observes. It needs a memory and every memory shared, which

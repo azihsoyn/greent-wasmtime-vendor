@@ -90,6 +90,11 @@ define_tunables! {
         /// the pinned register and the module's `thread_globals` in it.
         pub pinned_store_context: bool,
 
+        /// greent patch: whether epoch interruption comes from a signal that
+        /// stops wasm anywhere (`preempt_running_wasm`), so compiled code has
+        /// no epoch checks.
+        pub async_preemption: bool,
+
         /// Whether or not to retain DWARF sections in compiled modules.
         pub parse_wasm_debuginfo: bool,
 
@@ -312,6 +317,7 @@ impl Tunables {
             branch_hinting: false,
             debug_symbols: true,
             pinned_store_context: false,
+            async_preemption: false,
         }
     }
 

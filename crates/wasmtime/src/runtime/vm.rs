@@ -116,6 +116,7 @@ pub use crate::runtime::vm::instance::{
 pub use crate::runtime::vm::interpreter::*;
 pub use crate::runtime::vm::memory::WATCH_CLEAN;
 pub(crate) use crate::runtime::vm::instance::PassiveElementSegment;
+pub use crate::runtime::vm::libcalls::{PreemptTrap, preempt_running_wasm};
 #[cfg(feature = "debug")]
 pub use crate::runtime::vm::memory::WATCH_DEBUG;
 pub use crate::runtime::vm::memory::{Memory, ShadowMemory, SharedMemory};
