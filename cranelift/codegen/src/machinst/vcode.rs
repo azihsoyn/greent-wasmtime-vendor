@@ -24,7 +24,9 @@ use crate::ranges::Ranges;
 use crate::timing;
 use crate::trace;
 use crate::{LabelValueLoc, ValueLocRange};
-use super::slot_copies::{SlotCopies, pair_spills_enabled, reload_copy_enabled};
+use super::slot_copies::{
+    SlotCopies, early_reload_enabled, pair_spills_enabled, reload_copy_enabled,
+};
 use crate::{machinst::*, trace_log_enabled};
 use regalloc2::{
     Edit, Function as RegallocFunction, InstOrEdit, InstPosition, InstRange, Operand,
@@ -1089,10 +1091,11 @@ impl<I: VCodeInst> VCode<I> {
         let mut slot_copies = SlotCopies::default();
         let reload_copy = reload_copy_enabled();
         let pair_spills = pair_spills_enabled();
+        let early_reload = I::EARLY_RELOAD && reload_copy && early_reload_enabled();
         // Edits already emitted as the second half of a pair.
         let mut paired: SmallVec<[usize; 8]> = SmallVec::new();
         // Pairs that a later spill emits: its index and the instruction.
-        let mut sunk: SmallVec<[(usize, I); 4]> = SmallVec::new();
+        let mut sunk: SmallVec<[(usize, PReg, I); 4]> = SmallVec::new();
 
         for &block in final_order.iter() {
             trace!("emitting block {:?}", block);
@@ -1516,12 +1519,12 @@ impl<I: VCodeInst> VCode<I> {
                                 };
                                 let mut done = false;
                                 if let Some(i) = sunk.iter().position(|s| s.0 == k) {
-                                    let (_, inst) = sunk.swap_remove(i);
+                                    let (_, _, inst) = sunk.swap_remove(i);
                                     do_aux_emit(&inst, &mut disasm, &mut buffer, &mut state);
                                     done = true;
                                 } else if pair_spills && !paired.contains(&k) {
                                     if let Some((j, _, _, inst)) = pair_at(true) {
-                                        sunk.push((j, inst));
+                                        sunk.push((j, from, inst));
                                         paired.push(j);
                                         done = true;
                                     } else if let Some((j, slot, reg, inst)) = pair_at(false) {
@@ -1535,6 +1538,24 @@ impl<I: VCodeInst> VCode<I> {
                                     let from_rreg = RealReg::from(from);
                                     let spill = self.abi.gen_spill(to, from_rreg);
                                     do_aux_emit(&spill, &mut disasm, &mut buffer, &mut state);
+                                }
+                                // greent patch: copy the value now to the
+                                // register that soon reloads it, if that one
+                                // is free until then. The reload then finds
+                                // its value there. A spill that moved down
+                                // still has to read its register.
+                                if early_reload
+                                    && let Some(reg) =
+                                        self.early_reload(regalloc, &items, k, from, to)
+                                    && sunk.iter().all(|s| s.1 != reg)
+                                {
+                                    let mv = I::gen_move(
+                                        Writable::from_reg(reg.into()),
+                                        from.into(),
+                                        I::canonical_type_for_rc(from.class()),
+                                    );
+                                    do_aux_emit(&mv, &mut disasm, &mut buffer, &mut state);
+                                    slot_copies.copy(from, reg);
                                 }
                             }
                             (None, Some(to)) => {
@@ -1698,6 +1719,57 @@ impl<I: VCodeInst> VCode<I> {
 
             next_offset = inst_offset;
         }
+    }
+
+    /// greent patch: the register that a later edit in `items` reloads `slot`
+    /// into, where edit `k` spills `reg` to `slot`, if nothing in between uses
+    /// that register or writes `slot`, and something writes `reg`.
+    fn early_reload(
+        &self,
+        regalloc: &regalloc2::Output,
+        items: &[InstOrEdit<'_>],
+        k: usize,
+        reg: PReg,
+        slot: SpillSlot,
+    ) -> Option<PReg> {
+        const WINDOW: usize = 32;
+        if reg.class() != RegClass::Int {
+            return None;
+        }
+        let rest = &items[k + 1..items.len().min(k + 1 + WINDOW)];
+        let (len, to) = rest.iter().enumerate().find_map(|(j, item)| match item {
+            InstOrEdit::Edit(Edit::Move { from, to }) if from.as_stack() == Some(slot) => {
+                Some((j, to.as_reg()?))
+            }
+            _ => None,
+        })?;
+        let mut overwritten = false;
+        for item in &rest[..len] {
+            match item {
+                InstOrEdit::Inst(iix) => {
+                    if self.clobbers.contains_key(iix) {
+                        return None;
+                    }
+                    for (op, a) in self.inst_operands(*iix).iter().zip(regalloc.inst_allocs(*iix)) {
+                        let def = op.kind() == OperandKind::Def;
+                        if a.as_reg() == Some(to) || (def && a.as_stack() == Some(slot)) {
+                            return None;
+                        }
+                        overwritten |= def && a.as_reg() == Some(reg);
+                    }
+                }
+                InstOrEdit::Edit(Edit::Move { from, to: dst }) => {
+                    if from.as_reg() == Some(to)
+                        || dst.as_reg() == Some(to)
+                        || dst.as_stack() == Some(slot)
+                    {
+                        return None;
+                    }
+                    overwritten |= dst.as_reg() == Some(reg);
+                }
+            }
+        }
+        (overwritten && to != reg).then_some(to)
     }
 
     /// greent patch: a later edit in `items` that spills an integer register
