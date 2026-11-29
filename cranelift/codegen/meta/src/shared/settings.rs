@@ -103,6 +103,24 @@ pub(crate) fn define() -> SettingGroup {
         false,
     );
 
+    // greent patch.
+    settings.add_enum(
+        "schedule_for",
+        "The CPU that the order of instructions in computing code is chosen for.",
+        r#"
+            The code runs on every CPU, and does the same, with each of them.
+            Only effective on aarch64, when `opt_level` is `speed` or
+            `speed_and_size`.
+
+            Supported options:
+
+            - `generic`: an order that no CPU measured is slower with.
+            - `neoverse_n2`: Arm Neoverse N2. Slower on Neoverse V3.
+            - `neoverse_v3`: Arm Neoverse V3. Slower on Neoverse N2.
+        "#,
+        vec!["generic", "neoverse_n2", "neoverse_v3"],
+    );
+
     settings.add_bool(
         "enable_verifier",
         "Run the Cranelift IR verifier at strategic times during compilation.",
