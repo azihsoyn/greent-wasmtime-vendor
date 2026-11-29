@@ -545,6 +545,10 @@ impl ABIMachineSpec for X64ABIMachineSpec {
         }
     }
 
+    fn pinned_reg() -> Option<Reg> {
+        Some(regs::pinned_reg())
+    }
+
     fn get_stacklimit_reg(_call_conv: isa::CallConv) -> Reg {
         // As per comment on trait definition, we must return a caller-save
         // register that is not used as an argument here.

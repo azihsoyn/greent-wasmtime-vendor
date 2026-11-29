@@ -16,6 +16,17 @@ use crate::{
 /// defined by the component model's `context.{get,set}` intrinsics.
 pub const NUM_COMPONENT_CONTEXT_SLOTS: usize = 2;
 
+/// greent patch: how many of a module's mutable globals live inline in the
+/// `VMStoreContext`; the rest live in `thread_globals_overflow`.
+pub const NUM_THREAD_GLOBALS: usize = 4;
+
+/// greent patch: bytes per `VMStoreContext::thread_globals` slot, the size of
+/// a `VMGlobalDefinition`.
+pub const THREAD_GLOBAL_BYTES: u32 = 16;
+
+/// greent patch: `u64` words in `VMStoreContext::thread_globals`.
+pub const THREAD_GLOBAL_WORDS: usize = NUM_THREAD_GLOBALS * 2;
+
 /// Capacity of the `lazy_lenders` buffer in the `VMStoreContext`.
 ///
 /// Fast paths usually lend only one or two handles, so this is small; a lend
@@ -76,6 +87,7 @@ macro_rules! define_vm_type_offsets {
     (@size ($p:expr) NonZeroU32) => { 4u32 };
     (@size ($p:expr) Option < VMGcRef >) => { 4u32 };
     (@size ($p:expr) [u32; $n:expr]) => { 4u32 * u32::try_from($n).unwrap() };
+    (@size ($p:expr) [u64; $n:expr]) => { 8u32 * u32::try_from($n).unwrap() };
     (@size ($p:expr) VMSharedTypeIndex) => { u32::from(($p).size_of_vmshared_type_index()) };
     (@size ($p:expr) DefinedTableIndex) => { 4u32 };
     (@size ($p:expr) DefinedMemoryIndex) => { 4u32 };
@@ -135,6 +147,7 @@ macro_rules! define_vm_type_offsets {
     (@align ($p:expr) NonZeroU32) => { 4u32 };
     (@align ($p:expr) Option < VMGcRef >) => { 4u32 };
     (@align ($p:expr) [u32; $n:expr]) => { 4u32 };
+    (@align ($p:expr) [u64; $n:expr]) => { 8u32 };
     (@align ($p:expr) VMSharedTypeIndex) => { u32::from(($p).align_of_vmshared_type_index()) };
     (@align ($p:expr) DefinedTableIndex) => { 4u32 };
     (@align ($p:expr) DefinedMemoryIndex) => { 4u32 };
@@ -650,7 +663,7 @@ macro_rules! define_vmctx_static_offsets {
 /// These types are namespaced within their own module so that they never collide
 /// with the real definitions of the `VM*` types themselves.
 pub mod offsets {
-    use super::{NUM_COMPONENT_CONTEXT_SLOTS, PtrSize, align};
+    use super::{NUM_COMPONENT_CONTEXT_SLOTS, PtrSize, THREAD_GLOBAL_WORDS, align};
 
     for_each_vm_type!(define_vm_type_offsets);
     for_each_vmctx_type!(define_vmctx_static_offsets);

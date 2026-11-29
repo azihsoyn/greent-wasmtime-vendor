@@ -250,6 +250,23 @@ fn memory_grow(
     memory_index: u32,
 ) -> Result<Option<AllocationSize>> {
     let memory_index = DefinedMemoryIndex::from_u32(memory_index);
+    // greent patch: an instance shared by several stores is only reached
+    // through `&`, which is enough to grow a shared memory.
+    // An unshared memory's instance is never shared either, so it takes the
+    // usual path (which panics on another store's instance).
+    if store.engine().tunables().pinned_store_context {
+        let vmctx = store.pinned_host_vmctx.take().expect("set by enter_host_from_wasm");
+        // SAFETY: the vmctx is of the instance that called this libcall,
+        // which outlives the call.
+        let instance = unsafe { vm::Instance::from_vmctx(vmctx.as_non_null()).as_ref() };
+        if let Some(memory) = instance.defined_shared_memory(memory_index) {
+            let module = instance.env_module();
+            let page_size_log2 = module.memories[module.memory_index(memory_index)].page_size_log2;
+            return Ok(memory
+                .grow(delta)?
+                .map(|(old, _new)| AllocationSize(old >> page_size_log2)));
+        }
+    }
     let (mut limiter, store) = store.resource_limiter_and_store_opaque();
     let limiter = limiter.as_mut();
     block_on!(store, async |store, _| {
@@ -309,6 +326,12 @@ unsafe impl HostResultHasUnwindSentinel for Option<AllocationSize> {
     }
 }
 
+/// greent patch: the id `enter_host_from_wasm` gives another store's
+/// (shared) instance; its per-thread state is the calling store's own.
+fn is_foreign(instance: InstanceId) -> bool {
+    instance == InstanceId::from_u32(u32::MAX)
+}
+
 /// Implementation of `table.grow`.
 unsafe fn table_grow(
     store: &mut dyn VMStore,
@@ -320,11 +343,19 @@ unsafe fn table_grow(
     let (mut limiter, store) = store.resource_limiter_and_store_opaque();
     let limiter = limiter.as_mut();
     block_on!(store, async |store, _| unsafe {
-        let result = store
-            .instance_mut(instance)
-            .defined_table_grow(defined_table_index, limiter, delta)
-            .await?
-            .map(AllocationSize);
+        // greent patch: a shared instance's tables are this store's own.
+        let result = if is_foreign(instance) {
+            let table = store.thread_table_mut(defined_table_index);
+            let grown = table.grow(limiter, delta).await?;
+            store.refresh_thread_table(defined_table_index);
+            grown.map(AllocationSize)
+        } else {
+            store
+                .instance_mut(instance)
+                .defined_table_grow(defined_table_index, limiter, delta)
+                .await?
+                .map(AllocationSize)
+        };
         // Whether growth fails depends on the host, so replay must reproduce
         // the failure, but the trace does not represent it yet.
         if result.is_none() {
@@ -340,6 +371,9 @@ fn passive_elem_segment_len(
     elem_index: u32,
 ) -> usize {
     let elem_index = PassiveElemIndex::from_u32(elem_index);
+    if is_foreign(instance) {
+        return store.thread_passive_mut(elem_index).elements_mut().len();
+    }
     store
         .instance_mut(instance)
         .passive_element_segment(elem_index)
@@ -352,6 +386,9 @@ fn passive_elem_segment_base(
     elem_index: u32,
 ) -> *mut u8 {
     let elem_index = PassiveElemIndex::from_u32(elem_index);
+    if is_foreign(instance) {
+        return store.thread_passive_mut(elem_index).elements_mut().as_mut_ptr().cast();
+    }
     store
         .instance_mut(instance)
         .passive_element_segment(elem_index)
@@ -366,6 +403,10 @@ fn passive_elem_segment_drop(
     elem_index: u32,
 ) -> Result<()> {
     let elem_index = PassiveElemIndex::from_u32(elem_index);
+    if is_foreign(instance) {
+        store.thread_passive_mut(elem_index).clear(None);
+        return Ok(());
+    }
     let (gc_store, instance) = store.optional_gc_store_and_instance_mut(instance);
     instance.passive_elem_drop(gc_store, elem_index)?;
     Ok(())

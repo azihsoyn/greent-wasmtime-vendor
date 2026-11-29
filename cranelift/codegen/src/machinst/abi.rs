@@ -512,6 +512,11 @@ pub trait ABIMachineSpec {
     ///   temporary as this one.
     fn get_stacklimit_reg(call_conv: isa::CallConv) -> Reg;
 
+    /// The pinned register (`enable_pinned_reg`), if this ISA has one.
+    fn pinned_reg() -> Option<Reg> {
+        None
+    }
+
     /// Generate a load to the given [base+offset] address.
     fn gen_load_base_offset(into_reg: Writable<Reg>, base: Reg, offset: i32, ty: Type) -> Self::I;
 
@@ -1528,6 +1533,7 @@ fn generate_gv<M: ABIMachineSpec>(
             get_special_purpose_param_register(f, sigs, sig, ir::ArgumentPurpose::VMContext)
                 .expect("no vmcontext parameter found")
         }
+        ir::GlobalValueData::PinnedReg => M::pinned_reg().expect("no pinned register on this ISA"),
         // Load our base value into a register, then load from that register
         // in to a temporary register.
         ir::GlobalValueData::Load {
