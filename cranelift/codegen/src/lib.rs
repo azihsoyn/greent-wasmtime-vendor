@@ -88,6 +88,7 @@ mod context;
 mod ctxhash;
 mod egraph;
 mod inst_predicates;
+mod jump_thread;
 mod isle_prelude;
 mod nan_canonicalization;
 mod opts;
