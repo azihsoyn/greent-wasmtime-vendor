@@ -386,6 +386,10 @@ impl Instance {
                 let defs = instance.id.get_mut(store).defined_table_definitions();
                 store.set_thread_tables(defs.as_ptr() as usize);
             }
+            if store.engine().tunables().gc_safepoint_sites {
+                let vmctx = instance.id.get_mut(store).vmctx();
+                store.set_safepoint_vmctx(vmctx.as_ptr() as usize);
+            }
         }
 
         let needs_startup = instance.id.get_mut(store).needs_startup();

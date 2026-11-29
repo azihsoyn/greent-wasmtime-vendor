@@ -136,7 +136,7 @@ impl BuiltinFunctions {
         let types = &self.types;
         *self
             .breakpoint_trampoline
-            .get_or_insert_with(|| Self::patchable(types, func, BuiltinFunctionIndex::breakpoint()))
+            .get_or_insert_with(|| Self::patchable(types, func, BuiltinFunctionIndex::breakpoint(), true))
     }
 
     /// greent patch: see `Tunables::gc_safepoint_sites`.
@@ -144,18 +144,21 @@ impl BuiltinFunctions {
         let types = &self.types;
         *self
             .gc_safepoint_trampoline
-            .get_or_insert_with(|| Self::patchable(types, func, BuiltinFunctionIndex::gc_safepoint()))
+            .get_or_insert_with(|| Self::patchable(types, func, BuiltinFunctionIndex::gc_safepoint(), false))
     }
 
     fn patchable(
         types: &BuiltinFunctionSignatures,
         func: &mut Function,
         builtin: BuiltinFunctionIndex,
+        with_vmctx: bool,
     ) -> ir::FuncRef {
         let mut signature = ir::Signature::new(CallConv::PreserveAll);
-        signature
-            .params
-            .push(ir::AbiParam::new(types.pointer_type));
+        if with_vmctx {
+            signature
+                .params
+                .push(ir::AbiParam::new(types.pointer_type));
+        }
         let signature = func.import_signature(signature);
         let key = FuncKey::PatchableToBuiltinTrampoline(builtin);
         let (namespace, index) = key.into_raw_parts();
@@ -254,6 +257,10 @@ pub struct FuncEnvironment<'module_environment> {
     /// spill, and this isn't any worse than reloading each time.
     epoch_ptr_var: cranelift_frontend::Variable,
 
+    /// greent patch: the GC safepoint site at the function's entry, which
+    /// `after_translate_function` removes if the function calls nothing.
+    entry_safepoint: Option<ir::Inst>,
+
     fuel_consumed: i64,
 
     /// Function-local support for translating stack-switching operations.
@@ -342,6 +349,7 @@ impl<'module_environment> FuncEnvironment<'module_environment> {
             fuel_var: Variable::reserved_value(),
             epoch_deadline_var: Variable::reserved_value(),
             epoch_ptr_var: Variable::reserved_value(),
+            entry_safepoint: None,
 
             // Start with at least one fuel being consumed because even empty
             // functions should consume at least some fuel.
@@ -912,7 +920,7 @@ impl<'module_environment> FuncEnvironment<'module_environment> {
     fn epoch_function_entry(&mut self, builder: &mut FunctionBuilder<'_>) {
         // greent patch: a signal stops the wasm instead (`async_preemption`).
         if self.tunables.async_preemption {
-            self.gc_safepoint_site(builder);
+            self.entry_safepoint = self.gc_safepoint_site(builder);
             return;
         }
         debug_assert!(self.epoch_deadline_var.is_reserved_value());
@@ -989,13 +997,35 @@ impl<'module_environment> FuncEnvironment<'module_environment> {
     /// until a collection of a shared GC heap patches it in
     /// (`Tunables::gc_safepoint_sites`). Its return address has a stack map,
     /// unlike the places a signal stops wasm.
-    fn gc_safepoint_site(&mut self, builder: &mut FunctionBuilder<'_>) {
+    fn gc_safepoint_site(&mut self, builder: &mut FunctionBuilder<'_>) -> Option<ir::Inst> {
         if !self.tunables.gc_safepoint_sites {
-            return;
+            return None;
         }
+        // The trampoline finds vmctx through the pinned store context
+        // (`VMStoreContext::safepoint_vmctx`), so the site passes nothing.
         let builtin = self.builtin_functions.patchable_gc_safepoint(builder.func);
-        let vmctx = self.vmctx_val(&mut builder.cursor());
-        self.call_builtin(builder, builtin, &[vmctx]);
+        Some(self.call_builtin(builder, builtin, &[]))
+    }
+
+    /// greent patch: a function that calls nothing ends after running each
+    /// instruction at most once per pass of its loops, whose headers have
+    /// sites, so it needs no site at its entry. Without one it may keep its
+    /// frame out (a leaf function).
+    fn drop_needless_entry_safepoint(&mut self, builder: &mut FunctionBuilder<'_>) {
+        let Some(entry) = self.entry_safepoint.take() else { return };
+        let site = self.builtin_functions.gc_safepoint_trampoline;
+        let func = &*builder.func;
+        let calls = func.layout.blocks().any(|block| {
+            func.layout.block_insts(block).any(|inst| {
+                let data = &func.dfg.insts[inst];
+                data.opcode() == ir::Opcode::StackSwitch
+                    || data.opcode().is_call()
+                    && !matches!(data, ir::InstructionData::Call { func_ref, .. } if Some(*func_ref) == site)
+            })
+        });
+        if !calls {
+            builder.func.layout.remove_inst(entry);
+        }
     }
 
     fn epoch_ptr(&mut self, builder: &mut FunctionBuilder<'_>) -> ir::Value {
@@ -6367,6 +6397,7 @@ impl FuncEnvironment<'_> {
         if self.tunables.consume_fuel && self.is_reachable() {
             self.fuel_function_exit(builder);
         }
+        self.drop_needless_entry_safepoint(builder);
         self.finish_debug_metadata(builder);
         Ok(())
     }
