@@ -38,6 +38,19 @@ pub const FORWARDING_REF_OFFSET: u32 = HEADER_SIZE;
 /// forwarding reference that the copying collector writes during collection.
 pub const MIN_OBJECT_SIZE: u32 = FORWARDING_REF_OFFSET + mem::size_of::<u32>() as u32;
 
+/// greent patch: the young part of a generational shared heap is
+/// `0..YOUNG_MAX` (`Tunables::generational_gc`).
+pub const YOUNG_MAX: u32 = 128 << 20;
+
+/// greent patch: a card, one byte of the card table, stands for this many
+/// bytes of a generational heap, as a shift. It is 1 if a reference to a young
+/// object may have been stored there.
+pub const CARD_SHIFT: u32 = 9;
+
+/// greent patch: the card table's size, for the largest heap there is. It is
+/// mapped right before the heap.
+pub const CARD_TABLE_SIZE: u32 = 1 << (32 - CARD_SHIFT);
+
 /// The layout of Wasm GC objects in the copying collector.
 #[derive(Default)]
 pub struct CopyingTypeLayouts;

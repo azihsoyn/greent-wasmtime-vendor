@@ -593,6 +593,9 @@ pub fn write_field_at_addr(
                     flags,
                     initialized,
                 )?;
+                if initialized == Initialized::Yes && r.heap_type.is_vmgcref_type_and_not_i31() {
+                    mark_card(func_env, builder, field_addr, new_val)?;
+                }
             }
             WasmHeapTopType::Cont => {
                 let id = intern_cont_ref(func_env, builder, r, new_val);
@@ -607,6 +610,52 @@ pub fn write_field_at_addr(
             builder.ins().store(flags, new_val, field_addr, 0);
         }
     }
+    Ok(())
+}
+
+/// greent patch: with a generational heap, after `new_val` was stored at
+/// `field_addr`: if it is a young object and the field is in the old part,
+/// mark the field's card, so that a collection of the young part finds it.
+fn mark_card(
+    func_env: &mut FuncEnvironment<'_>,
+    builder: &mut FunctionBuilder<'_>,
+    field_addr: ir::Value,
+    new_val: ir::Value,
+) -> WasmResult<()> {
+    use wasmtime_environ::copying::{CARD_SHIFT, CARD_TABLE_SIZE, YOUNG_MAX};
+    if !func_env.tunables.generational_gc {
+        return Ok(());
+    }
+    let base = func_env.get_gc_heap_base(builder)?;
+    let offset = builder.ins().isub(field_addr, base);
+    let old = builder.ins().icmp_imm_u(
+        IntCC::UnsignedGreaterThanOrEqual,
+        offset,
+        i64::from(YOUNG_MAX),
+    );
+    // Null wraps around.
+    let less_one = builder.ins().iadd_imm_s(new_val, -1);
+    let last = i64::from(YOUNG_MAX - 1);
+    let young = builder
+        .ins()
+        .icmp_imm_u(IntCC::UnsignedLessThan, less_one, last);
+    let both = builder.ins().band(old, young);
+    let mark = builder.create_block();
+    let done = builder.create_block();
+    builder.set_cold_block(mark);
+    builder.ins().brif(both, mark, &[], done, &[]);
+    builder.seal_block(mark);
+    builder.switch_to_block(mark);
+    let card = builder.ins().ushr_imm_u(offset, i64::from(CARD_SHIFT));
+    let card = builder.ins().iadd(base, card);
+    let card = builder.ins().iadd_imm_s(card, -i64::from(CARD_TABLE_SIZE));
+    let one = builder.ins().iconst(ir::types::I32, 1);
+    builder
+        .ins()
+        .istore8(ir::MemFlagsData::trusted(), one, card, 0);
+    builder.ins().jump(done, &[]);
+    builder.seal_block(done);
+    builder.switch_to_block(done);
     Ok(())
 }
 
@@ -824,6 +873,12 @@ fn atomic_field_op(
     {
         let flags = func_env.gc_memflags(&mut builder.func, access);
         let i32 = ir::types::I32;
+        let stored = match op {
+            AtomicFieldOp::Set(v) | AtomicFieldOp::Rmw(_, v) | AtomicFieldOp::Cmpxchg(_, v) => {
+                Some(v)
+            }
+            _ => None,
+        };
         let result = match op {
             AtomicFieldOp::Get(_) => Some(builder.ins().atomic_load(i32, flags, addr)),
             AtomicFieldOp::Set(v) => {
@@ -838,6 +893,11 @@ fn atomic_field_op(
         };
         if let Some(v) = result {
             func_env.note_atomic_ref(builder, WasmValType::Ref(r), v);
+        }
+        if let Some(v) = stored
+            && r.heap_type.is_vmgcref_type_and_not_i31()
+        {
+            mark_card(func_env, builder, addr, v)?;
         }
         return Ok(result);
     }

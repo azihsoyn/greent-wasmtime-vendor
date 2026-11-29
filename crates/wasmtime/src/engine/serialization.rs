@@ -354,6 +354,7 @@ impl Metadata<'_> {
             pinned_store_context,
             async_preemption,
             gc_safepoint_sites,
+            generational_gc,
             external_wasm_abi,
         } = self.tunables;
 
@@ -396,6 +397,7 @@ impl Metadata<'_> {
         )?;
         Self::check_bool(async_preemption, other.async_preemption, "async preemption")?;
         Self::check_bool(gc_safepoint_sites, other.gc_safepoint_sites, "GC safepoint sites")?;
+        Self::check_bool(generational_gc, other.generational_gc, "generational GC")?;
         Self::check_bool(external_wasm_abi, other.external_wasm_abi, "external wasm ABI")?;
         Self::check_bool(memory_may_move, other.memory_may_move, "memory may move")?;
         Self::check_bool(

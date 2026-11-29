@@ -845,6 +845,15 @@ impl Config {
         self
     }
 
+    /// greent patch: give a [`SharedGcHeap`](crate::SharedGcHeap) a young
+    /// part, where objects are allocated and which most collections collect
+    /// alone. Needs the copying collector, and every store that uses GC then
+    /// needs a shared heap with a [`StopTheWorld`](crate::StopTheWorld).
+    pub fn generational_gc(&mut self, enable: bool) -> &mut Self {
+        self.tunables.generational_gc = Some(enable);
+        self
+    }
+
     /// greent patch: keep the `VMStoreContext` pointer in the pinned register
     /// (x21 / r15) and the module's first mutable globals in the
     /// `VMStoreContext`. Only one instance per store may use them.
@@ -3127,6 +3136,13 @@ impl Config {
         } else {
             None
         };
+        if tunables.generational_gc {
+            ensure!(
+                tunables.collector == Some(wasmtime_environ::Collector::Copying)
+                    && cfg!(target_pointer_width = "64"),
+                "generational_gc needs the copying collector and a 64-bit host"
+            );
+        }
 
         if tunables.debug_guest {
             ensure!(

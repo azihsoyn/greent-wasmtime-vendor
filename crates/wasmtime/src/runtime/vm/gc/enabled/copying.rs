@@ -28,7 +28,7 @@ use wasmtime_environ::copying::{
     ALIGN, ARRAY_LENGTH_OFFSET, CopyingTypeLayouts, HEADER_COPIED_BIT, HEADER_SIZE, InlineTraceInfo,
 };
 #[cfg(feature = "std")]
-use wasmtime_environ::copying::{FORWARDING_REF_OFFSET, MIN_OBJECT_SIZE};
+use wasmtime_environ::copying::{CARD_SHIFT, FORWARDING_REF_OFFSET, MIN_OBJECT_SIZE};
 use wasmtime_environ::{
     GcArrayLayout, GcStructLayout, GcTypeLayouts, POISON, VMGcKind, VMSharedTypeIndex, gc_assert,
 };
@@ -319,7 +319,14 @@ struct CopyingHeap {
     /// greent patch: the keys of the waitqueues the collection in progress
     /// has copied so far.
     live_waitqueues: Vec<u32>,
+
+    /// greent patch: the collection in progress is one of only the young part
+    /// of a generational shared heap, copying into the old one from here on.
+    minor: Option<u32>,
 }
+
+/// greent patch: objects larger than this are allocated in the old part.
+const LARGE: u32 = 32 << 10;
 
 impl CopyingHeap {
     fn new() -> Result<Self> {
@@ -339,6 +346,7 @@ impl CopyingHeap {
             shared: None,
             waitqueues: Default::default(),
             live_waitqueues: Vec::new(),
+            minor: None,
         })
     }
 
@@ -756,8 +764,27 @@ unsafe impl GcHeap for CopyingHeap {
         self.shared.as_ref()
     }
 
-    fn begin_shared_collection(&mut self, from: core::ops::Range<u32>, to: core::ops::Range<u32>) {
+    fn gc_object_data_mut(&mut self, gc_ref: &VMGcRef) -> Result<&mut crate::vm::VMGcObjectData> {
+        let start = gc_ref.heap_index()?.get();
+        let size = self.object_size(gc_ref)?;
+        if let Some(shared) = &self.shared {
+            shared.mark(start, u32::try_from(size)?);
+        }
+        let start = usize::try_from(start)?;
+        match self.heap_slice_mut().get_mut(start..start.saturating_add(size)) {
+            Some(data) => Ok(data.into()),
+            None => bail_bug!("gc object out of bounds"),
+        }
+    }
+
+    fn begin_shared_collection(
+        &mut self,
+        from: core::ops::Range<u32>,
+        to: core::ops::Range<u32>,
+        minor: Option<u32>,
+    ) {
         debug_assert!(self.shared.is_some());
+        self.minor = minor;
         debug_assert!(self.active_extern_ref_set_head.is_none());
         self.active_space_start = from.start;
         self.set_active_space_end(from.end);
@@ -821,6 +848,7 @@ unsafe impl GcHeap for CopyingHeap {
             shared,
             waitqueues,
             live_waitqueues,
+            minor: _,
         } = self;
         // greent patch: a shared heap's waitqueues outlive this store.
         if shared.take().is_none() {
@@ -992,8 +1020,22 @@ unsafe impl GcHeap for CopyingHeap {
             .ok_or_else(|| crate::Trap::AllocationTooLarge)?;
 
         let mut index = self.allocate(size);
-        if index.is_none() && self.take_shared_chunk(size) {
-            index = self.allocate(size);
+        if index.is_none() {
+            if let Some(shared) = self.shared.as_ref().filter(|s| s.nursery() > 0 && size > LARGE) {
+                index = shared.take_old(size);
+                // Filling it runs no barriers.
+                if let Some(at) = index
+                    && !matches!(
+                        InlineTraceInfo::decode(header.reserved_u26()),
+                        InlineTraceInfo::Struct { gc_ref_bitmap: 0 }
+                            | InlineTraceInfo::Array { elems_are_gc_refs: false }
+                    )
+                {
+                    shared.mark(at, size);
+                }
+            } else if self.take_shared_chunk(size) {
+                index = self.allocate(size);
+            }
         }
         let gc_ref = match index {
             None => {
@@ -1224,7 +1266,10 @@ impl CopyingCollection<'_, '_> {
                 || self.heap.idle_space_end <= self.heap.active_space_start
         );
 
-        self.heap.flip();
+        match self.heap.minor {
+            Some(next) => self.heap.set_bump_ptr(next),
+            None => self.heap.flip(),
+        }
         self.heap.initialize_worklist();
         self.heap.live_waitqueues.clear();
 
@@ -1330,7 +1375,9 @@ impl CopyingCollection<'_, '_> {
         self.sweep_extern_refs()?;
         // greent patch: give back the keys of the waitqueues not copied.
         let live = mem::take(&mut self.heap.live_waitqueues);
-        self.heap.waitqueues.keep_only(live);
+        if self.heap.minor.take().is_none() {
+            self.heap.waitqueues.keep_only(live);
+        }
         // greent patch: a shared heap's semi-spaces are fixed.
         if self.heap.shared.is_none() {
             self.heap.resize_semi_spaces();
@@ -1447,6 +1494,12 @@ mod parallel {
         to_end: u32,
         /// Where the next block of the new semi-space starts.
         bump: AtomicU32,
+        /// The heap, if generational.
+        generational: Option<Arc<super::super::SharedGcHeapInner>>,
+        /// The end of the young part, 0 if there is none.
+        nursery: u32,
+        /// Only the young part is collected.
+        minor: bool,
     }
 
     // SAFETY: threads only touch the heap as the protocol above describes:
@@ -1489,7 +1542,31 @@ mod parallel {
         }
 
         fn in_from(&self, index: u32) -> bool {
-            self.from.contains(&index)
+            index < self.nursery || (!self.minor && self.from.contains(&index))
+        }
+
+        /// The end of the part of the old space that `index` is in.
+        fn from_end(&self, index: u32) -> u32 {
+            if index < self.nursery {
+                self.nursery
+            } else {
+                self.from.end
+            }
+        }
+
+        /// Fill an unused part of the old generation with an object without
+        /// references, so that a walk over the objects passes it.
+        fn gap(&self, gap: core::ops::Range<u32>) -> Result<()> {
+            if let Some(shared) = &self.generational
+                && !gap.is_empty()
+            {
+                let size = gap.end - gap.start;
+                let kind = VMGcKind::StructRef.as_u32() | InlineTraceInfo::NO_GC_EDGES.encode();
+                self.write(gap.start, kind)?;
+                self.write(gap.start + SIZE_OFFSET, size)?;
+                shared.note_object(gap.start, size);
+            }
+            Ok(())
         }
     }
 
@@ -1553,7 +1630,8 @@ mod parallel {
                 ) {
                     Ok(_) => {
                         if take > size {
-                            self.block = cur + size..cur + take;
+                            let block = cur + size..cur + take;
+                            sh.heap.gap(mem::replace(&mut self.block, block))?;
                         }
                         return Ok(cur);
                     }
@@ -1586,11 +1664,14 @@ mod parallel {
             let size = old;
             if size < MIN_OBJECT_SIZE
                 || size % ALIGN != 0
-                || from.checked_add(size).is_none_or(|e| e > heap.from.end)
+                || from.checked_add(size).is_none_or(|e| e > heap.from_end(from))
             {
                 bail_bug!("corrupt object size in gc heap");
             }
             let to = self.alloc(sh, size)?;
+            if let Some(shared) = &heap.generational {
+                shared.note_object(to, size);
+            }
             let (src, dst) = (heap.check(from, size)?, heap.check(to, size)?);
             // SAFETY: both in bounds and apart (from- and to-space). Only the
             // size word is written meanwhile (by losing claims, atomically),
@@ -1637,6 +1718,9 @@ mod parallel {
                 return Ok(());
             }
             if !sh.heap.in_from(raw) {
+                if sh.heap.minor {
+                    return Ok(());
+                }
                 bail_bug!("gc reference outside the old semi-space");
             }
             let to = self.forward(sh, raw)?;
@@ -1644,6 +1728,11 @@ mod parallel {
         }
 
         fn scan(&mut self, sh: &Shared, obj: u32) -> Result<()> {
+            self.scan_part(sh, obj, 0..u32::MAX)
+        }
+
+        /// Scan the fields of `obj` at addresses in `part`.
+        fn scan_part(&mut self, sh: &Shared, obj: u32, part: core::ops::Range<u32>) -> Result<()> {
             let word = sh.heap.read(obj)?;
             let size = sh.heap.read(obj + SIZE_OFFSET)?;
             match InlineTraceInfo::decode(word & VMGcKind::UNUSED_MASK) {
@@ -1651,7 +1740,10 @@ mod parallel {
                     let mut remaining = gc_ref_bitmap;
                     while remaining != 0 {
                         let slot = remaining.trailing_zeros();
-                        self.field(sh, obj + HEADER_SIZE + slot * 4)?;
+                        let at = obj + HEADER_SIZE + slot * 4;
+                        if part.contains(&at) {
+                            self.field(sh, at)?;
+                        }
                         remaining &= remaining - 1;
                     }
                 }
@@ -1665,7 +1757,8 @@ mod parallel {
                             Some(end) if end <= size => end,
                             _ => bail_bug!("corrupt array length in gc heap"),
                         };
-                        let mut at = GC_REF_ARRAY_ELEMS_OFFSET;
+                        let mut at = GC_REF_ARRAY_ELEMS_OFFSET.max(part.start.saturating_sub(obj));
+                        let end = end.min(part.end.saturating_sub(obj));
                         while at < end {
                             self.field(sh, obj + at)?;
                             at += 4;
@@ -1698,10 +1791,48 @@ mod parallel {
                     let offsets = mem::take(self.out_of_line.get_mut(&ty_raw).unwrap());
                     let result = offsets
                         .iter()
+                        .filter(|&&off| part.contains(&(obj + off)))
                         .try_for_each(|&off| self.field(sh, obj + off));
                     *self.out_of_line.get_mut(&ty_raw).unwrap() = offsets;
                     result?;
                 }
+            }
+            Ok(())
+        }
+
+        /// Forward the young objects that marked cards of the old part refer
+        /// to, and clear the marks. Objects end at `end`.
+        fn scan_cards(&mut self, sh: &Shared, end: u32) -> Result<()> {
+            let shared = sh.heap.generational.as_ref().unwrap();
+            let cards = shared.cards();
+            let mut card = sh.heap.from.start >> CARD_SHIFT;
+            let last = end.div_ceil(1 << CARD_SHIFT);
+            while card < last {
+                // SAFETY: the cards are in the table, whose size is a multiple
+                // of 8, and nobody else touches them during a collection.
+                let marked = unsafe {
+                    if card % 8 == 0 && cards.add(card as usize).cast::<u64>().read() == 0 {
+                        card += 8;
+                        continue;
+                    }
+                    cards.add(card as usize).replace(0) != 0
+                };
+                if marked {
+                    let part = card << CARD_SHIFT..((card + 1) << CARD_SHIFT).min(end);
+                    let mut obj = shared.object_at(card).load(Ordering::Relaxed);
+                    if obj > part.start {
+                        bail_bug!("corrupt object starts in gc heap");
+                    }
+                    while obj < part.end {
+                        self.scan_part(sh, obj, part.clone())?;
+                        let size = sh.heap.read(obj + SIZE_OFFSET)?;
+                        if size == 0 || size % ALIGN != 0 {
+                            bail_bug!("corrupt object size in gc heap");
+                        }
+                        obj += size;
+                    }
+                }
+                card += 1;
             }
             Ok(())
         }
@@ -1779,7 +1910,13 @@ mod parallel {
         infos: &mut TraceInfos,
         trace_state: &mut GcStoreTraceState<'_>,
     ) -> Result<()> {
-        let from = heap.idle_space_start..heap.idle_space_end;
+        let minor = heap.minor.is_some();
+        let from = if minor {
+            heap.active_space_start..heap.active_space_end()
+        } else {
+            heap.idle_space_start..heap.idle_space_end
+        };
+        let generational = heap.shared.clone().filter(|s| s.nursery() > 0);
         let start = heap.bump_ptr();
         let to_end = heap.active_space_end();
         let to_start = heap.active_space_start;
@@ -1792,6 +1929,9 @@ mod parallel {
                 from,
                 to_end,
                 bump: AtomicU32::new(start),
+                nursery: generational.as_ref().map_or(0, |s| s.nursery()),
+                generational,
+                minor,
             },
             threads,
             pool: Mutex::new(Pool {
@@ -1824,6 +1964,13 @@ mod parallel {
             }
             let to = main.forward(&sh, index)?;
             root.set(VMGcRef::from_raw_u32(to).unwrap());
+        }
+        if minor {
+            main.scan_cards(&sh, start)?;
+        } else if let Some(shared) = &sh.heap.generational {
+            shared.clear_cards();
+            // `reset_bump_ptr` may skip the first bytes of the space.
+            sh.heap.gap(to_start..start)?;
         }
         let mut scanned = 0;
         while scanned < alone()
@@ -1870,6 +2017,15 @@ mod parallel {
             });
             for r in results {
                 locals.push(r?);
+            }
+        }
+        for local in &mut locals {
+            let block = mem::take(&mut local.block);
+            // Give the end of the last block back.
+            if block.end == sh.heap.bump.load(Ordering::Relaxed) && !block.is_empty() {
+                sh.heap.bump.store(block.start, Ordering::Relaxed);
+            } else {
+                sh.heap.gap(block)?;
             }
         }
         let end = sh.heap.bump.load(Ordering::Relaxed);

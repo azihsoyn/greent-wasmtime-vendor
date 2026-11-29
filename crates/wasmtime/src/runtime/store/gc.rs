@@ -92,7 +92,11 @@ impl SharedGcHeap {
         );
         Ok(Self {
             engine: engine.clone(),
-            inner: vm::SharedGcHeapInner::new(size, engine.dense_memories())?,
+            inner: vm::SharedGcHeapInner::new(
+                size,
+                engine.dense_memories(),
+                engine.tunables().generational_gc,
+            )?,
         })
     }
 
@@ -833,6 +837,7 @@ impl StoreOpaque {
     ) -> Result<Result<(), vm::ActivationsOnOtherThread>> {
         let stores = shared.stores.lock();
         let (from, to) = shared.spaces();
+        let minor = shared.minor();
         log::trace!("collecting a shared GC heap: {} stores, {from:#x?} -> {to:#x?}", stores.len());
         let mut roots = alloc::vec::Vec::with_capacity(stores.len());
         for store in stores.iter() {
@@ -860,7 +865,7 @@ impl StoreOpaque {
         // SAFETY: per this function's contract.
         let requester = unsafe { &mut *requester.as_ptr() };
         let gc_store = requester.gc_store.as_deref_mut().unwrap();
-        gc_store.gc_heap.get_mut().begin_shared_collection(from, to);
+        gc_store.gc_heap.get_mut().begin_shared_collection(from, to, minor);
         vm::assert_ready(gc_store.gc(
             Asyncness::No,
             // SAFETY: the roots stay valid while every store is stopped.
@@ -885,6 +890,7 @@ impl StoreOpaque {
         }
         log::trace!("shared GC heap now allocates from {next:#x} in {active:#x?}");
         shared.activate(active, next);
+        shared.reset_nursery(minor.map(|start| next - start), stores.len());
         // Before the others go on: they could fill the heap before this store
         // retries its allocation, which would then look like a full heap.
         let gc_store = requester.gc_store.as_deref_mut().unwrap();
@@ -1345,6 +1351,12 @@ impl StoreOpaque {
         let gc_runtime = engine
             .gc_runtime()
             .context("no GC runtime: GC disabled at compile time or configuration time")?;
+
+        // greent patch: compiled code marks cards, which only a shared heap has.
+        ensure!(
+            !engine.tunables().generational_gc,
+            "generational_gc needs a shared GC heap in every store"
+        );
 
         // First, allocate the memory that will be our GC heap's storage.
         let mut request = InstanceAllocationRequest {

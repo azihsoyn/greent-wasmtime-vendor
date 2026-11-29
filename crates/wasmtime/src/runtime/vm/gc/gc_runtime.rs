@@ -138,8 +138,15 @@ pub unsafe trait GcHeap: 'static + Send + Sync {
     /// `from` into `to`: its `gc` then copies what the roots it is given
     /// reach, from every store's allocations.
     #[cfg(feature = "gc-copying")]
-    fn begin_shared_collection(&mut self, from: core::ops::Range<u32>, to: core::ops::Range<u32>) {
-        let _ = (from, to);
+    /// With `minor`, only the young part of a generational heap is collected,
+    /// into the free part of `from` that starts there.
+    fn begin_shared_collection(
+        &mut self,
+        from: core::ops::Range<u32>,
+        to: core::ops::Range<u32>,
+        minor: Option<u32>,
+    ) {
+        let _ = (from, to, minor);
         unreachable!("not a shared heap")
     }
 
