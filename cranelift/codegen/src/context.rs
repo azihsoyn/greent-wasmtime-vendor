@@ -412,6 +412,9 @@ impl Context {
                         target_lexicon::Architecture::Aarch64(_)
                     )
                 }),
+            // greent patch: an address holds a constant only here.
+            fisa.isa
+                .is_some_and(|isa| isa.triple().architecture == Architecture::X86_64),
         );
         pass.run();
         log::debug!("egraph stats: {:?}", pass.stats);
