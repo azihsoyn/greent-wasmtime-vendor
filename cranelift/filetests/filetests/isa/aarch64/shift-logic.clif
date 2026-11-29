@@ -1,0 +1,194 @@
+test compile precise-output
+set unwind_info=false
+target aarch64
+
+function %xor_rotl_i64(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+  v2 = iconst.i64 13
+  v3 = rotl v1, v2
+  v4 = bxor v0, v3
+  return v4
+}
+
+; VCode:
+; block0:
+;   eor x0, x0, x1, ROR 51
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   eor x0, x0, x1, ror #51
+;   ret
+
+function %xor_rotl_left_i32(i32, i32) -> i32 {
+block0(v0: i32, v1: i32):
+  v2 = iconst.i32 13
+  v3 = rotl v1, v2
+  v4 = bxor v3, v0
+  return v4
+}
+
+; VCode:
+; block0:
+;   eor w0, w0, w1, ROR 19
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   eor w0, w0, w1, ror #19
+;   ret
+
+function %or_rotr_i64(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+  v2 = iconst.i64 13
+  v3 = rotr v1, v2
+  v4 = bor v0, v3
+  return v4
+}
+
+; VCode:
+; block0:
+;   orr x0, x0, x1, ROR 13
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   orr x0, x0, x1, ror #13
+;   ret
+
+function %and_rotl_zero(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+  v2 = iconst.i64 64
+  v3 = rotl v1, v2
+  v4 = band v0, v3
+  return v4
+}
+
+; VCode:
+; block0:
+;   and x0, x0, x1, ROR 0
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   and x0, x0, x1, ror #0
+;   ret
+
+function %xor_ushr_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 33
+  v2 = ushr v0, v1
+  v3 = bxor v0, v2
+  return v3
+}
+
+; VCode:
+; block0:
+;   eor x0, x0, x0, LSR 33
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   eor x0, x0, x0, lsr #33
+;   ret
+
+function %xor_ushr_masked_i32(i32, i32) -> i32 {
+block0(v0: i32, v1: i32):
+  v2 = iconst.i32 37
+  v3 = ushr v1, v2
+  v4 = bxor v0, v3
+  return v4
+}
+
+; VCode:
+; block0:
+;   eor w0, w0, w1, LSR 5
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   eor w0, w0, w1, lsr #5
+;   ret
+
+function %and_not_sshr_i32(i32, i32) -> i32 {
+block0(v0: i32, v1: i32):
+  v2 = iconst.i32 31
+  v3 = sshr v1, v2
+  v4 = bnot v3
+  v5 = band v0, v4
+  return v5
+}
+
+; VCode:
+; block0:
+;   bic w0, w0, w1, ASR 31
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   bic w0, w0, w1, asr #31
+;   ret
+
+function %used_twice(i64, i64) -> i64, i64 {
+block0(v0: i64, v1: i64):
+  v2 = iconst.i64 13
+  v3 = rotl v1, v2
+  v4 = bxor v0, v3
+  return v4, v3
+}
+
+; VCode:
+; block0:
+;   extr x1, x1, #51
+;   eor x0, x0, x1
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   ror x1, x1, #0x33
+;   eor x0, x0, x1
+;   ret
+
+function %narrow(i8, i8) -> i8 {
+block0(v0: i8, v1: i8):
+  v2 = iconst.i8 3
+  v3 = ushr v1, v2
+  v4 = bxor v0, v3
+  return v4
+}
+
+; VCode:
+; block0:
+;   uxtb w4, w1
+;   lsr w6, w4, #3
+;   eor w0, w0, w6
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   uxtb w4, w1
+;   lsr w6, w4, #3
+;   eor w0, w0, w6
+;   ret
+
+function %variable(i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64):
+  v3 = rotl v1, v2
+  v4 = bxor v0, v3
+  return v4
+}
+
+; VCode:
+; block0:
+;   sub x5, xzr, x2
+;   extr x7, x1, x5
+;   eor x0, x0, x7
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   neg x5, x2
+;   ror x7, x1, x5
+;   eor x0, x0, x7
+;   ret
+

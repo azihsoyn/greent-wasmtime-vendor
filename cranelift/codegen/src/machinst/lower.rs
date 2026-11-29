@@ -5,7 +5,7 @@
 // TODO: separate the IR-query core of `Lower` from the lowering logic built on
 // top of it, e.g. the side-effect/coloring analysis and the scan support.
 
-use crate::entity::SecondaryMap;
+use crate::entity::{EntitySet, SecondaryMap};
 use crate::inst_predicates::{
     has_lowering_side_effect, is_constant_64bit, must_lower_even_if_unused,
 };
@@ -200,6 +200,11 @@ pub struct Lower<'func, I: VCodeInst> {
     ///
     /// See doc comment on `ValueUseState` for more details.
     value_ir_uses: SecondaryMap<Value, ValueUseState>,
+
+    /// greent patch: the values that more than one operand names. Unlike
+    /// `ValueUseState::Multiple` this doesn't spread to the operands of an
+    /// instruction whose result is used more than once.
+    multiple_direct_uses: EntitySet<Value>,
 
     /// Actual uses of each SSA value so far, incremented while lowering.
     value_lowered_uses: SecondaryMap<Value, u32>,
@@ -499,7 +504,7 @@ impl<'func, I: VCodeInst> Lower<'func, I> {
             block_end_colors[bb] = InstColor::new(cur_color);
         }
 
-        let value_ir_uses = compute_use_states(f, sret_param);
+        let (value_ir_uses, multiple_direct_uses) = compute_use_states(f, sret_param);
 
         Ok(Lower {
             f,
@@ -510,6 +515,7 @@ impl<'func, I: VCodeInst> Lower<'func, I> {
             block_end_colors,
             side_effect_inst_entry_colors,
             value_ir_uses,
+            multiple_direct_uses,
             value_lowered_uses: SecondaryMap::default(),
             edge_sunk: FxHashMap::default(),
             opportunistic_defs: FxHashMap::default(),
@@ -1490,7 +1496,7 @@ fn map_to_first_result(f: &Function, val: Value) -> Value {
 fn compute_use_states(
     f: &Function,
     sret_param: Option<Value>,
-) -> SecondaryMap<Value, ValueUseState> {
+) -> (SecondaryMap<Value, ValueUseState>, EntitySet<Value>) {
     // We perform the analysis without recursion, so we don't
     // overflow the stack on long chains of ops in the input.
     //
@@ -1556,6 +1562,12 @@ fn compute_use_states(
         }
     }
 
+    // greent patch: before step 2, these are the values with several direct uses.
+    let mut multiple_direct_uses = EntitySet::new();
+    for &value in &multiple_stack {
+        multiple_direct_uses.insert(value);
+    }
+
     // Step 2: propagate multiplicity. `Multiple` is
     // transitive/contagious: if we can lower any value `v` multiple
     // times, that might involve lowering its uses multiple times, and
@@ -1567,11 +1579,20 @@ fn compute_use_states(
         }
     }
 
-    value_ir_uses
+    (value_ir_uses, multiple_direct_uses)
 }
 
 /// Function-level queries.
 impl<'func, I: VCodeInst> Lower<'func, I> {
+    /// greent patch: whether a single operand in the whole function names the
+    /// result of `val`'s instruction, however often that operand's instruction
+    /// is used itself.
+    pub fn has_one_direct_use(&self, val: Value) -> bool {
+        !self
+            .multiple_direct_uses
+            .contains(map_to_first_result(self.f, val))
+    }
+
     pub fn dfg(&self) -> &DataFlowGraph {
         &self.f.dfg
     }

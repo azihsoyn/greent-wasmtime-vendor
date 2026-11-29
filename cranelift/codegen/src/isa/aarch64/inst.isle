@@ -2444,6 +2444,14 @@
 (decl pure partial lshl_from_u64 (Type u64) ShiftOpAndAmt)
 (extern constructor lshl_from_u64 lshl_from_u64)
 
+;; greent patch (on unless `GREENT_CRANELIFT_SHIFT_LOGIC=0`): for a 32- or 64-bit
+;; rotate or right shift by a constant whose result is used once, the shift as
+;; the operand of a logical instruction, and the value it shifts.
+(decl pure partial shift_used_once (Type Value) ShiftOpAndAmt)
+(extern constructor shift_used_once shift_used_once)
+(decl pure partial shift_used_once_src (Value) Value)
+(extern constructor shift_used_once_src shift_used_once_src)
+
 (decl pure partial ashr_from_u64 (Type u64) ShiftOpAndAmt)
 (extern constructor ashr_from_u64 ashr_from_u64)
 
@@ -4068,8 +4076,18 @@
 (decl alu_rs_imm_logic_commutative (ALUOp Type Value Value) Reg)
 
 ;; Base case of operating on registers.
-(rule -1 (alu_rs_imm_logic_commutative op ty x y)
+(rule -3 (alu_rs_imm_logic_commutative op ty x y)
       (alu_rrr op ty x y))
+
+;; greent patch: rotates and right shifts.
+(rule -2 (alu_rs_imm_logic_commutative op ty x y)
+      (if-let amt (shift_used_once ty y))
+      (if-let src (shift_used_once_src y))
+      (alu_rrr_shift op ty x src amt))
+(rule -1 (alu_rs_imm_logic_commutative op ty x y)
+      (if-let amt (shift_used_once ty x))
+      (if-let src (shift_used_once_src x))
+      (alu_rrr_shift op ty y src amt))
 
 ;; Special cases for when one operand is a constant.
 (rule (alu_rs_imm_logic_commutative op ty x (iconst _ k))
@@ -4091,8 +4109,13 @@
 ;; that the operation is commutative.
 (attr alu_rs_imm_logic (veri chain))
 (decl alu_rs_imm_logic (ALUOp Type Value Value) Reg)
-(rule -1 (alu_rs_imm_logic op ty x y)
+(rule -2 (alu_rs_imm_logic op ty x y)
       (alu_rrr op ty x y))
+;; greent patch: rotates and right shifts.
+(rule -1 (alu_rs_imm_logic op ty x y)
+      (if-let amt (shift_used_once ty y))
+      (if-let src (shift_used_once_src y))
+      (alu_rrr_shift op ty x src amt))
 (rule (alu_rs_imm_logic op ty x (iconst _ k))
       (if-let imm (imm_logic_from_imm64 ty k))
       (alu_rr_imm_logic op ty x imm))
