@@ -3633,6 +3633,69 @@ impl<'a> InstructionSink<'a> {
         self
     }
 
+    /// Encode [`Instruction::StructWait`].
+    pub fn struct_wait(&mut self, struct_type_index: u32, field_index: u32) -> &mut Self {
+        self.sink.push(0xFE);
+        self.sink.push(0x05);
+        struct_type_index.encode(self.sink);
+        field_index.encode(self.sink);
+        self
+    }
+
+    /// Encode [`Instruction::WaitqueueNotify`].
+    pub fn waitqueue_notify(&mut self) -> &mut Self {
+        self.sink.push(0xFE);
+        self.sink.push(0x06);
+        self
+    }
+
+    /// Encode [`Instruction::WaitqueueNew`].
+    pub fn waitqueue_new(&mut self) -> &mut Self {
+        self.sink.push(0xFE);
+        self.sink.push(0x07);
+        self
+    }
+
+    /// Encode [`Instruction::ArrayWait`].
+    pub fn array_wait(&mut self, array_type_index: u32) -> &mut Self {
+        self.sink.push(0xFE);
+        self.sink.push(0x08);
+        array_type_index.encode(self.sink);
+        self
+    }
+
+    /// Encode [`Instruction::GlobalWait`].
+    pub fn global_wait(&mut self, global_index: u32) -> &mut Self {
+        self.sink.push(0xFE);
+        self.sink.push(0x09);
+        global_index.encode(self.sink);
+        self
+    }
+
+    /// Encode [`Instruction::TableWait`].
+    pub fn table_wait(&mut self, table_index: u32) -> &mut Self {
+        self.sink.push(0xFE);
+        self.sink.push(0x0A);
+        table_index.encode(self.sink);
+        self
+    }
+
+    /// Encode [`Instruction::MemoryWait32`].
+    pub fn memory_wait32(&mut self, memory_index: u32) -> &mut Self {
+        self.sink.push(0xFE);
+        self.sink.push(0x0B);
+        memory_index.encode(self.sink);
+        self
+    }
+
+    /// Encode [`Instruction::MemoryWait64`].
+    pub fn memory_wait64(&mut self, memory_index: u32) -> &mut Self {
+        self.sink.push(0xFE);
+        self.sink.push(0x0C);
+        memory_index.encode(self.sink);
+        self
+    }
+
     /// Encode [`Instruction::I32AtomicLoad`].
     pub fn i32_atomic_load(&mut self, memarg: MemArg) -> &mut Self {
         self.sink.push(0xFE);

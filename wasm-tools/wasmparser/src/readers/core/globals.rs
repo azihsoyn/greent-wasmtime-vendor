@@ -39,13 +39,16 @@ impl<'a> FromReader<'a> for GlobalType {
     fn from_reader(reader: &mut BinaryReader<'a>) -> Result<Self> {
         let content_type = reader.read()?;
         let flags = reader.read_u8()?;
-        if flags > 0b11 {
+        // greent: bit 2 marks a `thread_local` global, which the
+        // shared-everything-threads overview leaves without an encoding.
+        if flags > 0b111 || flags & 0b110 == 0b110 {
             bail!(reader.original_position() - 1, "malformed global flags")
         }
         Ok(GlobalType {
             content_type,
-            mutable: (flags & 0b01) > 0,
-            shared: (flags & 0b10) > 0,
+            mutable: (flags & 0b001) > 0,
+            shared: (flags & 0b010) > 0,
+            thread_local: (flags & 0b100) > 0,
         })
     }
 }

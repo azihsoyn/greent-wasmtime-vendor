@@ -1011,6 +1011,7 @@ impl CodeBuilderAllocations {
                 val_type: ty,
                 mutable: true,
                 shared: false,
+                thread_local: false,
             });
             module.defined_globals.push((global_idx, init));
 

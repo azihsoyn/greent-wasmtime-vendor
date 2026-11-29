@@ -1187,7 +1187,8 @@ impl TypeList {
                     Cont => matches!(a_ty.inner, CT::Cont(_)),
                     // Nothing else matches. (Avoid full wildcard matches so
                     // that adding/modifying variants is easier in the future.)
-                    Extern | Exn | I31 | None | NoFunc | NoExtern | NoExn | NoCont => false,
+                    Extern | Exn | I31 | None | NoFunc | NoExtern | NoExn | NoCont | Waitqueue
+                    | NoWaitqueue => false,
                 }
             }
 
@@ -1204,7 +1205,7 @@ impl TypeList {
                     // Nothing else matches. (Avoid full wildcard matches so
                     // that adding/modifying variants is easier in the future.)
                     Cont | Func | Extern | Exn | Any | Eq | Array | I31 | Struct | NoExtern
-                    | NoExn => false,
+                    | NoExn | Waitqueue | NoWaitqueue => false,
                 }
             }
 
@@ -1280,6 +1281,7 @@ impl TypeList {
                     Any | Eq | Struct | Array | I31 | None => Any,
                     Exn | NoExn => Exn,
                     Cont | NoCont => Cont,
+                    Waitqueue | NoWaitqueue => Waitqueue,
                 };
                 HeapType::Abstract { shared, ty }
             }

@@ -340,6 +340,7 @@ impl FixupModule {
                     .into(),
                     mutable: true,
                     shared: false,
+                    thread_local: false,
                 },
             )?;
 

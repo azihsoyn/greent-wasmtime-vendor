@@ -476,6 +476,12 @@ pub enum AbstractHeapType {
 
     /// The abstract `nocont` heap type.
     NoCont,
+
+    /// The abstract `waitqueue` heap type (shared-everything-threads).
+    Waitqueue,
+
+    /// The abstract `nowaitqueue` heap type (shared-everything-threads).
+    NoWaitqueue,
 }
 
 impl Encode for AbstractHeapType {
@@ -496,6 +502,8 @@ impl Encode for AbstractHeapType {
             NoExn => sink.push(0x74),
             Cont => sink.push(0x68),
             NoCont => sink.push(0x75),
+            Waitqueue => sink.push(0x5C),
+            NoWaitqueue => sink.push(0x5B),
         }
     }
 }

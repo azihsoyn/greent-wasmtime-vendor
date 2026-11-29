@@ -1346,6 +1346,17 @@ pub enum Instruction<'a> {
         array_type_index: u32,
     },
     RefI31Shared,
+    StructWait {
+        struct_type_index: u32,
+        field_index: u32,
+    },
+    WaitqueueNotify,
+    WaitqueueNew,
+    ArrayWait(u32),
+    GlobalWait(u32),
+    TableWait(u32),
+    MemoryWait32(u32),
+    MemoryWait64(u32),
     // Stack switching
     ContNew(u32),
     ContBind {
@@ -2202,6 +2213,17 @@ impl Encode for Instruction<'_> {
                 array_type_index,
             } => sink.array_atomic_rmw_cmpxchg(ordering, array_type_index),
             Instruction::RefI31Shared => sink.ref_i31_shared(),
+            Instruction::StructWait {
+                struct_type_index,
+                field_index,
+            } => sink.struct_wait(struct_type_index, field_index),
+            Instruction::WaitqueueNotify => sink.waitqueue_notify(),
+            Instruction::WaitqueueNew => sink.waitqueue_new(),
+            Instruction::ArrayWait(i) => sink.array_wait(i),
+            Instruction::GlobalWait(i) => sink.global_wait(i),
+            Instruction::TableWait(i) => sink.table_wait(i),
+            Instruction::MemoryWait32(i) => sink.memory_wait32(i),
+            Instruction::MemoryWait64(i) => sink.memory_wait64(i),
             Instruction::ContNew(type_index) => sink.cont_new(type_index),
             Instruction::ContBind {
                 argument_index,

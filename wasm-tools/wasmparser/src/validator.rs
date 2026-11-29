@@ -338,6 +338,12 @@ impl WasmFeatures {
                         "continuation refs not supported without the stack switching feature",
                         offset,
                     ),
+
+                    (Waitqueue | NoWaitqueue, _) => require_feature::shared_everything_threads(
+                        *self,
+                        "waitqueue refs not supported without the shared-everything-threads feature",
+                        offset,
+                    ),
                 }
             }
         }
@@ -1559,7 +1565,8 @@ mod tests {
             GlobalType {
                 content_type: ValType::I32,
                 mutable: true,
-                shared: false
+                shared: false,
+                thread_local: false,
             }
         );
 

@@ -1776,6 +1776,14 @@ impl<'a> BinaryReader<'a> {
                 visitor.visit_atomic_fence(ordering)
             }
             0x04 => visitor.visit_pause(),
+            0x05 => visitor.visit_struct_wait(self.read_var_u32()?, self.read_var_u32()?),
+            0x06 => visitor.visit_waitqueue_notify(),
+            0x07 => visitor.visit_waitqueue_new(),
+            0x08 => visitor.visit_array_wait(self.read_var_u32()?),
+            0x09 => visitor.visit_global_wait(self.read_var_u32()?),
+            0x0a => visitor.visit_table_wait(self.read_var_u32()?),
+            0x0b => visitor.visit_memory_wait32(self.read_var_u32()?),
+            0x0c => visitor.visit_memory_wait64(self.read_var_u32()?),
             0x10 => visitor.visit_i32_atomic_load(self.read_atomic_memarg(2)?),
             0x11 => visitor.visit_i64_atomic_load(self.read_atomic_memarg(3)?),
             0x12 => visitor.visit_i32_atomic_load8_u(self.read_atomic_memarg(0)?),

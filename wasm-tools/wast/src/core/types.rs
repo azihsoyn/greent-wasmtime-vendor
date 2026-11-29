@@ -194,6 +194,12 @@ pub enum AbstractHeapType {
     NoExn,
     /// The bottom type of the contref hierarchy. Part of the stack switching proposal.
     NoCont,
+    /// The top type of the waitqueue hierarchy. Part of the
+    /// shared-everything-threads proposal.
+    Waitqueue,
+    /// The bottom type of the waitqueue hierarchy. Part of the
+    /// shared-everything-threads proposal.
+    NoWaitqueue,
 }
 
 impl<'a> Parse<'a> for AbstractHeapType {
@@ -241,6 +247,12 @@ impl<'a> Parse<'a> for AbstractHeapType {
         } else if l.peek::<kw::none>()? {
             parser.parse::<kw::none>()?;
             Ok(AbstractHeapType::None)
+        } else if l.peek::<kw::waitqueue>()? {
+            parser.parse::<kw::waitqueue>()?;
+            Ok(AbstractHeapType::Waitqueue)
+        } else if l.peek::<kw::nowaitqueue>()? {
+            parser.parse::<kw::nowaitqueue>()?;
+            Ok(AbstractHeapType::NoWaitqueue)
         } else {
             Err(l.error())
         }
@@ -262,7 +274,9 @@ impl Peek for AbstractHeapType {
             || kw::noextern::peek(cursor)?
             || kw::noexn::peek(cursor)?
             || kw::nocont::peek(cursor)?
-            || kw::none::peek(cursor)?)
+            || kw::none::peek(cursor)?
+            || kw::waitqueue::peek(cursor)?
+            || kw::nowaitqueue::peek(cursor)?)
     }
     fn display() -> &'static str {
         "absheaptype"
@@ -559,17 +573,26 @@ pub struct GlobalType<'a> {
     pub mutable: bool,
     /// Whether or not the global is shared.
     pub shared: bool,
+    /// Whether or not the global is thread-local (shared-everything-threads).
+    pub thread_local: bool,
 }
 
 impl<'a> Parse<'a> for GlobalType<'a> {
     fn parse(parser: Parser<'a>) -> Result<Self> {
-        if parser.peek2::<kw::shared>()? || parser.peek2::<kw::r#mut>()? {
+        if parser.peek2::<kw::shared>()?
+            || parser.peek2::<kw::thread_local>()?
+            || parser.peek2::<kw::r#mut>()?
+        {
             parser.parens(|p| {
                 let mut shared = false;
+                let mut thread_local = false;
                 let mut mutable = false;
                 if p.peek::<kw::shared>()? {
                     p.parse::<kw::shared>()?;
                     shared = true;
+                } else if p.peek::<kw::thread_local>()? {
+                    p.parse::<kw::thread_local>()?;
+                    thread_local = true;
                 }
                 if p.peek::<kw::r#mut>()? {
                     p.parse::<kw::r#mut>()?;
@@ -579,6 +602,7 @@ impl<'a> Parse<'a> for GlobalType<'a> {
                     ty: p.parse()?,
                     mutable,
                     shared,
+                    thread_local,
                 })
             })
         } else {
@@ -586,6 +610,7 @@ impl<'a> Parse<'a> for GlobalType<'a> {
                 ty: parser.parse()?,
                 mutable: false,
                 shared: false,
+                thread_local: false,
             })
         }
     }

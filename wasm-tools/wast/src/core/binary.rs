@@ -455,6 +455,8 @@ impl From<HeapType<'_>> for wasm_encoder::HeapType {
                     AbstractHeapType::I31 => I31,
                     AbstractHeapType::Cont => Cont,
                     AbstractHeapType::NoCont => NoCont,
+                    AbstractHeapType::Waitqueue => Waitqueue,
+                    AbstractHeapType::NoWaitqueue => NoWaitqueue,
                 };
                 Self::Abstract { shared, ty }
             }
@@ -557,6 +559,7 @@ impl GlobalType<'_> {
             val_type: self.ty.into(),
             mutable: self.mutable,
             shared: self.shared,
+            thread_local: self.thread_local,
         }
     }
 }
@@ -700,6 +703,22 @@ impl SectionItem for Elem<'_> {
                 Cow::Owned(exprs.iter().map(|e| e.to_const_expr()).collect()),
             ),
         };
+        if self.shared {
+            let offset;
+            let mode = match &self.kind {
+                ElemKind::Active { table, offset: o } => {
+                    offset = o.to_const_expr();
+                    wasm_encoder::ElementMode::Active {
+                        table: table.map(|t| t.unwrap_u32()),
+                        offset: &offset,
+                    }
+                }
+                ElemKind::Passive => wasm_encoder::ElementMode::Passive,
+                ElemKind::Declared => wasm_encoder::ElementMode::Declared,
+            };
+            section.shared_segment(wasm_encoder::ElementSegment { mode, elements });
+            return;
+        }
         match &self.kind {
             ElemKind::Active { table, offset } => {
                 section.active(
@@ -726,6 +745,21 @@ impl SectionItem for Data<'_> {
         let mut data = Vec::new();
         for val in self.data.iter() {
             val.push_onto(&mut data);
+        }
+        if self.shared {
+            let offset;
+            let mode = match &self.kind {
+                DataKind::Passive => wasm_encoder::DataSegmentMode::Passive,
+                DataKind::Active { memory, offset: o } => {
+                    offset = o.to_const_expr();
+                    wasm_encoder::DataSegmentMode::Active {
+                        memory_index: memory.unwrap_u32(),
+                        offset: &offset,
+                    }
+                }
+            };
+            section.shared_segment(wasm_encoder::DataSegment { mode, data });
+            return;
         }
         match &self.kind {
             DataKind::Passive => {
@@ -1173,6 +1207,30 @@ pub(crate) mod custom_encoders {
             s.inner.r#struct.unwrap_u32(),
             s.inner.field.unwrap_u32(),
         );
+    }
+
+    pub(crate) fn struct_wait(sink: &mut InstructionSink<'_>, s: &StructAccess<'_>) {
+        sink.struct_wait(s.r#struct.unwrap_u32(), s.field.unwrap_u32());
+    }
+
+    pub(crate) fn array_wait(sink: &mut InstructionSink<'_>, i: &Index<'_>) {
+        sink.array_wait(i.unwrap_u32());
+    }
+
+    pub(crate) fn global_wait(sink: &mut InstructionSink<'_>, i: &Index<'_>) {
+        sink.global_wait(i.unwrap_u32());
+    }
+
+    pub(crate) fn table_wait(sink: &mut InstructionSink<'_>, i: &Index<'_>) {
+        sink.table_wait(i.unwrap_u32());
+    }
+
+    pub(crate) fn memory_wait32(sink: &mut InstructionSink<'_>, m: &MemoryArg<'_>) {
+        sink.memory_wait32(m.mem.unwrap_u32());
+    }
+
+    pub(crate) fn memory_wait64(sink: &mut InstructionSink<'_>, m: &MemoryArg<'_>) {
+        sink.memory_wait64(m.mem.unwrap_u32());
     }
 
     pub(crate) fn array_atomic_get(sink: &mut InstructionSink<'_>, i: &Ordered<Index<'_>>) {

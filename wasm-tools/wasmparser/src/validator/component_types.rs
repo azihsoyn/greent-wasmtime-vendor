@@ -4223,7 +4223,11 @@ impl<'a> SubtypeCx<'a> {
             content_type,
             mutable,
             shared,
+            thread_local,
         } = *a;
+        if thread_local != b.thread_local {
+            bail!(offset, "mismatch in the thread_local flag for globals")
+        }
         if mutable != b.mutable {
             bail!(offset, "global types differ in mutability")
         }

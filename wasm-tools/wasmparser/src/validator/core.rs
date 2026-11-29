@@ -61,7 +61,14 @@ impl ModuleState {
     pub fn add_global(&mut self, mut global: Global, types: &TypeList, offset: u64) -> Result<()> {
         self.module
             .check_global_type(&mut global.ty, types, offset)?;
-        self.check_const_expr(&global.init_expr, global.ty.content_type, types)?;
+        if global.ty.thread_local && !is_default_value(&global.init_expr, global.ty.content_type)? {
+            bail!(
+                offset,
+                "thread-local globals must be initialized to the default value of their type"
+            );
+        }
+        let shared = global.ty.shared;
+        self.check_const_expr_shared(&global.init_expr, global.ty.content_type, types, shared)?;
         self.module.assert_mut().globals.push(global.ty);
         Ok(())
     }
@@ -82,7 +89,8 @@ impl ModuleState {
                      the function-references proposal",
                     offset,
                 )?;
-                self.check_const_expr(expr, table.ty.element_type.into(), types)?;
+                let shared = table.ty.shared;
+                self.check_const_expr_shared(expr, table.ty.element_type.into(), types, shared)?;
             }
         }
         self.module.assert_mut().tables.push(table.ty);
@@ -90,6 +98,13 @@ impl ModuleState {
     }
 
     pub fn add_data_segment(&mut self, data: Data, types: &TypeList, offset: u64) -> Result<()> {
+        if data.shared {
+            require_feature::shared_everything_threads(
+                self.module.features,
+                "shared data segments require the shared-everything-threads proposal",
+                offset,
+            )?;
+        }
         match data.kind {
             DataKind::Passive => {
                 require_feature::bulk_memory(
@@ -118,12 +133,23 @@ impl ModuleState {
         // the `funcref` value type is allowed all the way back to the MVP, so
         // don't check it here
         let element_ty = match &mut e.items {
+            crate::ElementItems::Functions(_) if e.shared => RefType::FUNC.shared().unwrap(),
             crate::ElementItems::Functions(_) => RefType::FUNC,
             crate::ElementItems::Expressions(ty, _) => {
                 self.module.check_ref_type(ty, offset)?;
                 *ty
             }
         };
+        if e.shared {
+            require_feature::shared_everything_threads(
+                self.module.features,
+                "shared element segments require the shared-everything-threads proposal",
+                offset,
+            )?;
+            if !types.valtype_is_shared(element_ty.into()) {
+                bail!(offset, "shared element segments must have a shared element type");
+            }
+        }
 
         match e.kind {
             ElementKind::Active {
@@ -142,7 +168,8 @@ impl ModuleState {
                     ));
                 }
 
-                self.check_const_expr(&offset_expr, table.index_type(), types)?;
+                let shared = table.shared;
+                self.check_const_expr_shared(&offset_expr, table.index_type(), types, shared)?;
             }
             ElementKind::Passive | ElementKind::Declared => {
                 require_feature::bulk_memory(
@@ -167,17 +194,24 @@ impl ModuleState {
                 for f in reader.into_iter_with_offsets() {
                     let (offset, f) = f?;
                     self.module.get_func_type(f, types, offset)?;
+                    if e.shared {
+                        let id = self.module.types[self.module.functions[f as usize] as usize];
+                        if !types[id].composite_type.shared {
+                            bail!(offset, "shared element segments cannot hold unshared functions");
+                        }
+                    }
                     self.module.assert_mut().function_references.insert(f);
                 }
             }
             crate::ElementItems::Expressions(ty, reader) => {
                 validate_count(reader.count())?;
                 for expr in reader {
-                    self.check_const_expr(&expr?, ValType::Ref(ty), types)?;
+                    self.check_const_expr_shared(&expr?, ValType::Ref(ty), types, e.shared)?;
                 }
             }
         }
         self.module.assert_mut().element_types.push(element_ty);
+        self.module.assert_mut().element_shared.push(e.shared);
         Ok(())
     }
 
@@ -187,12 +221,25 @@ impl ModuleState {
         expected_ty: ValType,
         types: &TypeList,
     ) -> Result<()> {
+        self.check_const_expr_shared(expr, expected_ty, types, false)
+    }
+
+    /// Like `check_const_expr`, for the initializer of a shared global, table
+    /// or element segment, which may only refer to shared items.
+    fn check_const_expr_shared(
+        &mut self,
+        expr: &ConstExpr<'_>,
+        expected_ty: ValType,
+        types: &TypeList,
+        shared: bool,
+    ) -> Result<()> {
         let mut validator = VisitConstOperator {
             offset: 0,
             uninserted_funcref: false,
             ops: OperatorValidator::new_const_expr(
                 &self.module.features,
                 expected_ty,
+                shared,
                 mem::take(&mut self.const_expr_allocs),
             ),
             resources: OperatorValidatorResources {
@@ -414,6 +461,10 @@ impl ModuleState {
                 $self.validate_shared_everything_threads("ref.i31_shared")?;
                 $self.validator().visit_ref_i31_shared()
             }};
+            (@visit $self:ident visit_waitqueue_new) => {{
+                $self.validate_shared_everything_threads("waitqueue.new")?;
+                $self.validator().visit_waitqueue_new()
+            }};
 
             // `global.get` is a valid const expression for imported, immutable
             // globals.
@@ -471,6 +522,7 @@ pub(crate) struct Module {
     pub memories: Vec<MemoryType>,
     pub globals: Vec<GlobalType>,
     pub element_types: Vec<RefType>,
+    pub element_shared: Vec<bool>,
     pub data_count: Option<u32>,
     // Stores indexes into `types`.
     pub functions: Vec<u32>,
@@ -494,6 +546,7 @@ impl Module {
             memories: Default::default(),
             globals: Default::default(),
             element_types: Default::default(),
+            element_shared: Default::default(),
             data_count: Default::default(),
             functions: Default::default(),
             tags: Default::default(),
@@ -906,6 +959,19 @@ impl Module {
                 offset,
             ));
         }
+        if ty.thread_local {
+            require_feature::shared_everything_threads(
+                self.features,
+                "thread-local globals require the shared-everything-threads proposal",
+                offset,
+            )?;
+            if !types.valtype_is_shared(ty.content_type) {
+                bail!(offset, "thread-local globals must have a shared value type");
+            }
+            if !ty.content_type.is_defaultable() {
+                bail!(offset, "thread-local globals must have a defaultable value type");
+            }
+        }
         Ok(())
     }
 
@@ -1101,6 +1167,17 @@ impl WasmModuleResources for OperatorValidatorResources<'_> {
         self.module.element_types.get(at as usize).cloned()
     }
 
+    fn element_is_shared(&self, at: u32) -> bool {
+        self.module.element_shared.get(at as usize).copied().unwrap_or(false)
+    }
+
+    fn tag_is_shared(&self, at: u32) -> bool {
+        match self.module.tags.get(at as usize) {
+            Some(id) => self.types[*id].composite_type.shared,
+            None => false,
+        }
+    }
+
     fn is_subtype(&self, a: ValType, b: ValType) -> bool {
         self.types.valtype_is_subtype(a, b)
     }
@@ -1183,6 +1260,17 @@ impl WasmModuleResources for ValidatorResources {
 
     fn element_type_at(&self, at: u32) -> Option<RefType> {
         self.0.element_types.get(at as usize).cloned()
+    }
+
+    fn element_is_shared(&self, at: u32) -> bool {
+        self.0.element_shared.get(at as usize).copied().unwrap_or(false)
+    }
+
+    fn tag_is_shared(&self, at: u32) -> bool {
+        match self.0.tags.get(at as usize) {
+            Some(id) => self.0.snapshot.as_ref().unwrap()[*id].composite_type.shared,
+            None => false,
+        }
     }
 
     fn is_subtype(&self, a: ValType, b: ValType) -> bool {
@@ -1301,4 +1389,20 @@ mod arc {
             }
         }
     }
+}
+
+/// Whether `expr` is the single instruction that produces the default value of
+/// `ty`, the only initializer a declared thread-local global may have.
+fn is_default_value(expr: &crate::ConstExpr<'_>, ty: ValType) -> Result<bool> {
+    let mut ops = expr.get_operators_reader();
+    let is_default = match (ops.read()?, ty) {
+        (crate::Operator::I32Const { value: 0 }, ValType::I32) => true,
+        (crate::Operator::I64Const { value: 0 }, ValType::I64) => true,
+        (crate::Operator::F32Const { value }, ValType::F32) => value.bits() == 0,
+        (crate::Operator::F64Const { value }, ValType::F64) => value.bits() == 0,
+        (crate::Operator::V128Const { value }, ValType::V128) => value.i128() == 0,
+        (crate::Operator::RefNull { .. }, ValType::Ref(_)) => true,
+        _ => false,
+    };
+    Ok(is_default && matches!(ops.read()?, crate::Operator::End) && ops.eof())
 }

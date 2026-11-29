@@ -1126,6 +1126,8 @@ pub mod utils {
             NoExn => crate::AbstractHeapType::NoExn,
             Cont => crate::AbstractHeapType::Cont,
             NoCont => crate::AbstractHeapType::NoCont,
+            Waitqueue => crate::AbstractHeapType::Waitqueue,
+            NoWaitqueue => crate::AbstractHeapType::NoWaitqueue,
         }
     }
 
@@ -1435,6 +1437,7 @@ pub mod utils {
             val_type: reencoder.val_type(global_ty.content_type)?,
             mutable: global_ty.mutable,
             shared: global_ty.shared,
+            thread_local: global_ty.thread_local,
         })
     }
 
@@ -1564,6 +1567,27 @@ pub mod utils {
         data: &mut crate::DataSection,
         datum: wasmparser::Data<'_>,
     ) -> Result<(), Error<T::Error>> {
+        if datum.shared {
+            let offset;
+            let mode = match datum.kind {
+                wasmparser::DataKind::Active {
+                    memory_index,
+                    offset_expr,
+                } => {
+                    offset = reencoder.const_expr(offset_expr)?;
+                    crate::DataSegmentMode::Active {
+                        memory_index: reencoder.memory_index(memory_index)?,
+                        offset: &offset,
+                    }
+                }
+                wasmparser::DataKind::Passive => crate::DataSegmentMode::Passive,
+            };
+            data.shared_segment(crate::DataSegment {
+                mode,
+                data: datum.data.iter().copied(),
+            });
+            return Ok(());
+        }
         match datum.kind {
             wasmparser::DataKind::Active {
                 memory_index,
@@ -1599,6 +1623,34 @@ pub mod utils {
         element: wasmparser::Element<'_>,
     ) -> Result<(), Error<T::Error>> {
         let elems = reencoder.element_items(element.items)?;
+        if element.shared {
+            let offset;
+            let mode = match element.kind {
+                wasmparser::ElementKind::Active {
+                    table_index,
+                    offset_expr,
+                } => {
+                    offset = reencoder.const_expr(offset_expr)?;
+                    crate::ElementMode::Active {
+                        table: match (
+                            table_index,
+                            reencoder.table_index(table_index.unwrap_or(0))?,
+                        ) {
+                            (None, 0) => None,
+                            (_, n) => Some(n),
+                        },
+                        offset: &offset,
+                    }
+                }
+                wasmparser::ElementKind::Passive => crate::ElementMode::Passive,
+                wasmparser::ElementKind::Declared => crate::ElementMode::Declared,
+            };
+            elements.shared_segment(crate::ElementSegment {
+                mode,
+                elements: elems,
+            });
+            return Ok(());
+        }
         match element.kind {
             wasmparser::ElementKind::Active {
                 table_index,

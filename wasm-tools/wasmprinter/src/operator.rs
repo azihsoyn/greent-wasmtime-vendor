@@ -709,6 +709,17 @@ macro_rules! define_visit {
             .ok_or_else(|| anyhow!("implementation limit: type index too large"))?;
         $self.printer.print_reftype($self.state, rty)?;
     );
+    (payload $self:ident StructWait $ty:ident $field:ident) => (
+        $self.struct_type_index($ty)?;
+        $self.push_str(" ")?;
+        $self.printer.print_field_idx($self.state, $ty, $field)?;
+    );
+    (payload $self:ident MemoryWait32 $mem:ident) => (
+        $self.memory_index($mem)?;
+    );
+    (payload $self:ident MemoryWait64 $mem:ident) => (
+        $self.memory_index($mem)?;
+    );
     (payload $self:ident StructGet $ty:ident $field:ident) => (
         $self.struct_type_index($ty)?;
         $self.push_str(" ")?;
@@ -1428,6 +1439,14 @@ macro_rules! define_visit {
     (name ArrayAtomicRmwXchg) => ("array.atomic.rmw.xchg");
     (name ArrayAtomicRmwCmpxchg) => ("array.atomic.rmw.cmpxchg");
     (name RefI31Shared) => ("ref.i31_shared");
+    (name StructWait) => ("struct.wait");
+    (name WaitqueueNotify) => ("waitqueue.notify");
+    (name WaitqueueNew) => ("waitqueue.new");
+    (name ArrayWait) => ("array.wait");
+    (name GlobalWait) => ("global.wait");
+    (name TableWait) => ("table.wait");
+    (name MemoryWait32) => ("memory.wait32");
+    (name MemoryWait64) => ("memory.wait64");
     (name ContNew) => ("cont.new");
     (name ContBind) => ("cont.bind");
     (name Suspend) => ("suspend");

@@ -92,6 +92,7 @@ pub fn run(fields: &mut Vec<ModuleField>) {
                                 }),
                             },
                             data,
+                            shared: false,
                         }));
                     }
 
@@ -161,6 +162,7 @@ pub fn run(fields: &mut Vec<ModuleField>) {
                                 }),
                             },
                             payload,
+                            shared: false,
                         }));
                     }
 

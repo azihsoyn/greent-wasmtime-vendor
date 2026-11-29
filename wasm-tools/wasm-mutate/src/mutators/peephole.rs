@@ -327,6 +327,7 @@ impl PeepholeMutator {
                                         val_type: ty,
                                         mutable: *mutable,
                                         shared: *shared,
+                                        thread_local: false,
                                     };
                                     // Add to globals
                                     new_global_section.global(ty, &init);

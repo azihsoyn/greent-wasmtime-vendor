@@ -1107,6 +1107,8 @@ impl RefType {
     const NONE_ABSTYPE: u32 = 0b0000 << 17;
     const CONT_ABSTYPE: u32 = 0b0111 << 17;
     const NOCONT_ABSTYPE: u32 = 0b0110 << 17;
+    const WAITQUEUE_ABSTYPE: u32 = 0b1010 << 17;
+    const NOWAITQUEUE_ABSTYPE: u32 = 0b1011 << 17;
 
     // The `index` is valid only when `concrete == 1`.
     const INDEX_MASK: u32 = (1 << 22) - 1;
@@ -1204,6 +1206,12 @@ impl RefType {
     /// A non-nullable reference to a nocont object aka `(ref nocont)`.
     pub const NOCONT: Self = RefType::from_u32(Self::NOCONT_ABSTYPE);
 
+    /// A non-nullable reference to a waitqueue aka `(ref waitqueue)`.
+    pub const WAITQUEUE: Self = RefType::from_u32(Self::WAITQUEUE_ABSTYPE);
+
+    /// A non-nullable reference to a nowaitqueue aka `(ref nowaitqueue)`.
+    pub const NOWAITQUEUE: Self = RefType::from_u32(Self::NOWAITQUEUE_ABSTYPE);
+
     const fn can_represent_type_index(index: u32) -> bool {
         index & Self::INDEX_MASK == index
     }
@@ -1236,6 +1244,8 @@ impl RefType {
                         | Self::NOEXN_ABSTYPE
                         | Self::CONT_ABSTYPE
                         | Self::NOCONT_ABSTYPE
+                        | Self::WAITQUEUE_ABSTYPE
+                        | Self::NOWAITQUEUE_ABSTYPE
                 )
         );
 
@@ -1289,6 +1299,8 @@ impl RefType {
                     NoExn => Some(Self::from_u32(base32 | Self::NOEXN_ABSTYPE)),
                     Cont => Some(Self::from_u32(base32 | Self::CONT_ABSTYPE)),
                     NoCont => Some(Self::from_u32(base32 | Self::NOCONT_ABSTYPE)),
+                    Waitqueue => Some(Self::from_u32(base32 | Self::WAITQUEUE_ABSTYPE)),
+                    NoWaitqueue => Some(Self::from_u32(base32 | Self::NOWAITQUEUE_ABSTYPE)),
                 }
             }
         }
@@ -1421,6 +1433,8 @@ impl RefType {
                 Self::NOEXN_ABSTYPE => NoExn,
                 Self::CONT_ABSTYPE => Cont,
                 Self::NOCONT_ABSTYPE => NoCont,
+                Self::WAITQUEUE_ABSTYPE => Waitqueue,
+                Self::NOWAITQUEUE_ABSTYPE => NoWaitqueue,
                 _ => unreachable!(),
             };
             HeapType::Abstract { shared, ty }
@@ -1451,6 +1465,8 @@ impl RefType {
                     (true, true, NoExn) => "(shared nullexnref)",
                     (true, true, Cont) => "(shared contref)",
                     (true, true, NoCont) => "(shared nullcontref)",
+                    (true, true, Waitqueue) => "(ref null (shared waitqueue))",
+                    (true, true, NoWaitqueue) => "(ref null (shared nowaitqueue))",
                     // Unshared but nullable.
                     (false, true, Func) => "funcref",
                     (false, true, Extern) => "externref",
@@ -1466,6 +1482,8 @@ impl RefType {
                     (false, true, NoExn) => "nullexnref",
                     (false, true, Cont) => "contref",
                     (false, true, NoCont) => "nullcontref",
+                    (false, true, Waitqueue) => "(ref null waitqueue)",
+                    (false, true, NoWaitqueue) => "(ref null nowaitqueue)",
                     // Shared but not nullable.
                     (true, false, Func) => "(ref (shared func))",
                     (true, false, Extern) => "(ref (shared extern))",
@@ -1481,6 +1499,8 @@ impl RefType {
                     (true, false, NoExn) => "(ref (shared noexn))",
                     (true, false, Cont) => "(ref (shared cont))",
                     (true, false, NoCont) => "(ref (shared nocont))",
+                    (true, false, Waitqueue) => "(ref (shared waitqueue))",
+                    (true, false, NoWaitqueue) => "(ref (shared nowaitqueue))",
                     // Neither shared nor nullable.
                     (false, false, Func) => "(ref func)",
                     (false, false, Extern) => "(ref extern)",
@@ -1496,6 +1516,8 @@ impl RefType {
                     (false, false, NoExn) => "(ref noexn)",
                     (false, false, Cont) => "(ref cont)",
                     (false, false, NoCont) => "(ref nocont)",
+                    (false, false, Waitqueue) => "(ref waitqueue)",
+                    (false, false, NoWaitqueue) => "(ref nowaitqueue)",
                 }
             }
             HeapType::Concrete(_) => {
@@ -1647,6 +1669,19 @@ pub enum AbstractHeapType {
     ///
     /// Introduced in the stack-switching proposal.
     NoCont,
+
+    /// The abstract `waitqueue` heap type.
+    ///
+    /// Introduced in the shared-everything-threads proposal; only the
+    /// shared form is inhabited.
+    Waitqueue,
+
+    /// The abstract `nowaitqueue` heap type.
+    ///
+    /// The common subtype (a.k.a. bottom) of all waitqueue types.
+    ///
+    /// Introduced in the shared-everything-threads proposal.
+    NoWaitqueue,
 }
 
 impl AbstractHeapType {
@@ -1672,6 +1707,8 @@ impl AbstractHeapType {
             (_, Cont) => "cont",
             (true, NoCont) => "nullcont",
             (false, NoCont) => "nocont",
+            (_, Waitqueue) => "waitqueue",
+            (_, NoWaitqueue) => "nowaitqueue",
         }
     }
 
@@ -1688,12 +1725,13 @@ impl AbstractHeapType {
             (None, I31 | Array | Struct) => true,
             (NoExn, Exn) => true,
             (NoCont, Cont) => true,
+            (NoWaitqueue, Waitqueue) => true,
             // Nothing else matches. (Avoid full wildcard matches so
             // that adding/modifying variants is easier in the
             // future.)
             (
                 Func | Extern | Exn | Any | Eq | Array | I31 | Struct | Cont | None | NoFunc
-                | NoExtern | NoExn | NoCont,
+                | NoExtern | NoExn | NoCont | Waitqueue | NoWaitqueue,
                 _,
             ) => false,
         }
@@ -1915,6 +1953,9 @@ impl<'a> FromReader<'a> for AbstractHeapType {
             0x74 => Ok(NoExn),
             0x68 => Ok(Cont),
             0x75 => Ok(NoCont),
+            // V8's prototype codes; the overview's 0x68 is already `cont`.
+            0x5c => Ok(Waitqueue),
+            0x5b => Ok(NoWaitqueue),
             _ => {
                 return Err(Error::invalid_heap_type(
                     "invalid abstract heap type",
@@ -2036,6 +2077,9 @@ pub struct GlobalType {
     pub mutable: bool,
     /// Whether or not the global is shared.
     pub shared: bool,
+    /// Whether or not the global is thread-local (shared-everything-threads):
+    /// every thread sees its own value. Never set together with `shared`.
+    pub thread_local: bool,
 }
 
 /// Represents a tag kind.

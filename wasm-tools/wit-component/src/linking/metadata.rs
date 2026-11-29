@@ -647,6 +647,7 @@ impl<'a> Metadata<'a> {
                                         content_type,
                                         mutable,
                                         shared,
+                                        thread_local: _,
                                     }) => Type::Global(GlobalType {
                                         ty: content_type.try_into()?,
                                         mutable,

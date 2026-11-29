@@ -552,6 +552,9 @@ fn null_heap_ty(ty: HeapType<'_>) -> Result<crate::CoreConst> {
                     value: Some(ContRef::Null),
                 },
                 NoCont => crate::CoreConst::NullContRef,
+                Waitqueue | NoWaitqueue => {
+                    bail!("waitqueue types are not supported in `ref.null`")
+                }
             }
         }
         _ => bail!("unsupported heap type found in `ref.null`"),
