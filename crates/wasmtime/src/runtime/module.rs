@@ -1189,12 +1189,14 @@ impl Module {
             let key = FuncKey::DefinedWasmFunction(module_index, idx);
             let loc = module.func_loc(key);
             let idx = module.module().func_index(idx);
+            let code = &self.text()[loc.start as usize..][..loc.length as usize];
             ModuleFunction {
                 module: module_index,
                 index: idx,
                 name: module.func_name(idx).map(|n| n.to_string()),
                 offset: loc.start as usize,
                 len: loc.length as usize,
+                leaf_without_frame: starts_without_frame(code),
             }
         })
     }
@@ -1307,6 +1309,28 @@ pub struct ModuleFunction {
     pub offset: usize,
     /// The byte length of this function in the text section.
     pub len: usize,
+    /// greent patch: whether the function has no frame record. It calls nothing
+    /// and uses no stack, so anywhere in it the frame pointer is its caller's,
+    /// and its return address is in the link register (aarch64) or at the stack
+    /// pointer (x86_64). A profiler that walks frame pointers has to take the
+    /// caller from there. In other functions neither need be a return address.
+    pub leaf_without_frame: bool,
+}
+
+/// greent patch: whether a function's code begins with the NOP that Cranelift
+/// puts in place of the frame setup of a leaf (`gen_prologue_frame_setup`).
+/// Every other prologue begins with the frame setup itself.
+fn starts_without_frame(code: &[u8]) -> bool {
+    let (landing_pad, nop): ([u8; 4], [u8; 4]) = if cfg!(target_arch = "x86_64") {
+        ([0xf3, 0x0f, 0x1e, 0xfa], [0x0f, 0x1f, 0x40, 0x00]) // endbr64, nopl (%rax)
+    } else if cfg!(target_arch = "aarch64") {
+        ([0x5f, 0x24, 0x03, 0xd5], [0x1f, 0x20, 0x03, 0xd5]) // bti c, nop
+    } else {
+        return false;
+    };
+    code.strip_prefix(&landing_pad)
+        .unwrap_or(code)
+        .starts_with(&nop)
 }
 
 impl Drop for ModuleInner {
