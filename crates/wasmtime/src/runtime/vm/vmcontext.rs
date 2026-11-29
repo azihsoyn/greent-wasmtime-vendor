@@ -1113,7 +1113,7 @@ impl Default for VMStoreContext {
             replay_control: None,
             activation_count: UnsafeCell::new(0),
             recording: 0,
-            thread_globals_pad: 0,
+            gc_heap_data: 0,
             thread_globals: UnsafeCell::new([0; THREAD_GLOBAL_WORDS]),
             thread_globals_overflow: 0,
             thread_tables: 0,

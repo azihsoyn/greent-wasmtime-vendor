@@ -147,7 +147,7 @@ impl Backtrace {
             )
         };
         let _: Result<(), ActivationsOnOtherThread> =
-            unsafe { Self::trace_with_trap_state(vm_store_context, state, trap_pc_and_fp, f) };
+            unsafe { Self::trace_with_trap_state(vm_store_context, state, trap_pc_and_fp, false, f) };
         Backtrace(frames)
     }
 
@@ -173,7 +173,12 @@ impl Backtrace {
                     &mut f,
                 )
             };
-            Self::trace_with_trap_state(vm_store_context, state, None, f)
+            // greent patch: a collection of a shared heap walks stores that
+            // are stopped on other threads.
+            let stopped = store
+                .optional_gc_store()
+                .is_some_and(|gc| gc.gc_heap.get().is_shared());
+            Self::trace_with_trap_state(vm_store_context, state, None, stopped, f)
         })
     }
 
@@ -255,10 +260,16 @@ impl Backtrace {
     /// activations are not on the current thread's stack. In that case, `f` has
     /// only been called on the activations on the current thread's stack and
     /// the walk is incomplete.
+    ///
+    /// greent patch: with `stopped`, the store does not run meanwhile, even if
+    /// it is another thread's, so its frames there can be walked. The registers
+    /// at hand describe its youngest activation, which is complete if there is
+    /// no other; older ones need the other thread's TLS list.
     pub(crate) unsafe fn trace_with_trap_state(
         vm_store_context: *const VMStoreContext,
         state: Option<&CallThreadState>,
         trap_pc_and_fp: Option<(usize, usize)>,
+        stopped: bool,
         mut f: impl FnMut(Activation) -> ControlFlow<()>,
     ) -> Result<(), ActivationsOnOtherThread> {
         log::trace!("====== Capturing Backtrace ======");
@@ -316,7 +327,10 @@ impl Backtrace {
 
         loop {
             let state = states.next();
-            if state.is_none() && seen != activation_count {
+            if state.is_none()
+                && seen != activation_count
+                && !(stopped && seen + 1 == activation_count)
+            {
                 log::trace!(
                     "====== Backtrace incomplete: store has activations on another thread ======"
                 );
@@ -429,7 +443,7 @@ impl Backtrace {
         let mut activations = vec![];
         let vm_store_context = store.vm_store_context();
         tls::with(|state| unsafe {
-            let _ = Self::trace_with_trap_state(vm_store_context, state, None, |act| {
+            let _ = Self::trace_with_trap_state(vm_store_context, state, None, false, |act| {
                 activations.push(act);
                 ControlFlow::Continue(())
             });

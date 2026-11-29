@@ -28,6 +28,10 @@ pub use null::*;
 mod copying;
 #[cfg(feature = "gc-copying")]
 pub use copying::*;
+#[cfg(feature = "gc-copying")]
+mod shared_heap;
+#[cfg(feature = "gc-copying")]
+pub use shared_heap::*;
 
 /// Returns whether every byte in `bytes` is [`wasmtime_environ::POISON`].
 #[cfg(any(feature = "gc-drc", feature = "gc-copying"))]
