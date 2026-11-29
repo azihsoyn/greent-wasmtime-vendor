@@ -1,0 +1,395 @@
+; greent patch: loops that only compute are put in another order on aarch64.
+test interpret
+test run
+set opt_level=speed
+target aarch64
+target x86_64
+
+; Four rounds of SipHash.
+function %sip(i64, i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64, v3: i64):
+    v4 = iconst.i64 0
+    jump block1(v0, v1, v2, v3, v4)
+
+block1(v10: i64, v11: i64, v12: i64, v13: i64, v14: i64):
+    v20 = iconst.i64 13
+    v21 = iconst.i64 32
+    v22 = iconst.i64 16
+    v23 = iconst.i64 21
+    v24 = iconst.i64 17
+    v30 = iadd v10, v11
+    v31 = rotl v11, v20
+    v32 = bxor v31, v30
+    v33 = rotl v30, v21
+    v34 = iadd v12, v13
+    v35 = rotl v13, v22
+    v36 = bxor v35, v34
+    v37 = iadd v33, v36
+    v38 = rotl v36, v23
+    v39 = bxor v38, v37
+    v40 = iadd v34, v32
+    v41 = rotl v32, v24
+    v42 = bxor v41, v40
+    v43 = rotl v40, v21
+    v44 = iconst.i64 1
+    v45 = iadd v14, v44
+    v46 = iconst.i64 4
+    v47 = icmp ult v45, v46
+    brif v47, block1(v37, v42, v43, v39, v45), block2
+
+block2:
+    v50 = bxor v37, v42
+    v51 = bxor v43, v39
+    v52 = bxor v50, v51
+    return v52
+}
+; run: %sip(0x1, 0x2, 0x3, 0x4) == 0xf063077488b06f2
+; run: %sip(0x736f6d6570736575, 0x646f72616e646f6d, 0x6c7967656e657261, 0x7465646279746573) == 0x167952e1b0a20d9c
+
+; Loads and stores of the same two places keep their order.
+function %memory0(i64, i64, i64) -> i64 {
+    ss0 = explicit_slot 16
+
+block0(v0: i64, v1: i64, v2: i64):
+    v3 = iconst.i64 0
+    v4 = stack_addr.i64 ss0
+    store.i64 v3, v4
+    store.i64 v3, v4+8
+    jump block1(v0, v1, v2, v3)
+
+block1(v5: i64, v6: i64, v7: i64, v8: i64):
+    v9 = bor v7, v7
+    v10 = band v7, v9
+    v11 = bxor v10, v7
+    v12 = iadd v6, v7
+    v13 = bxor v7, v11
+    v14 = iconst.i64 62
+    v15 = ushr v10, v14
+    v16 = bor v13, v11
+    v17 = imul v16, v5
+    v18 = iconst.i64 51
+    v19 = ushr v16, v18
+    v20 = bxor v5, v12
+    v21 = isub v7, v15
+    v22 = iconst.i64 27
+    v23 = ushr v19, v22
+    v24 = band v16, v17
+    v25 = load.i64 v4+8
+    v26 = bor v19, v24
+    v27 = bxor v6, v25
+    v28 = bxor v25, v23
+    v29 = iconst.i64 31
+    v30 = ushr v24, v29
+    v31 = iconst.i64 50
+    v32 = rotl v30, v31
+    v33 = bxor v28, v30
+    v34 = iconst.i64 13
+    v35 = ishl v25, v34
+    v36 = imul v33, v27
+    v37 = iconst.i64 4
+    v38 = ushr v33, v37
+    v39 = iconst.i64 11
+    v40 = ishl v20, v39
+    v41 = isub v33, v33
+    v42 = bxor v33, v40
+    v43 = bor v41, v40
+    v44 = iadd v42, v43
+    v45 = band v43, v44
+    v46 = iadd v44, v17
+    v47 = iconst.i64 24
+    v48 = rotl v41, v47
+    v49 = bor v46, v45
+    v50 = iadd v43, v30
+    v51 = isub v46, v44
+    v52 = imul v44, v50
+    v53 = imul v51, v50
+    v54 = bxor v6, v50
+    v55 = iconst.i64 31
+    v56 = ishl v53, v55
+    store.i64 v54, v4+8
+    v57 = iconst.i64 21
+    v58 = ishl v51, v57
+    v59 = iconst.i64 50
+    v60 = rotl v58, v59
+    v61 = iconst.i64 56
+    v62 = ishl v58, v61
+    v63 = isub v60, v21
+    v64 = bxor v62, v54
+    v65 = band v11, v56
+    v66 = bor v60, v63
+    v67 = iconst.i64 44
+    v68 = ushr v33, v67
+    v69 = iconst.i64 21
+    v70 = ushr v65, v69
+    v71 = iconst.i64 39
+    v72 = ushr v9, v71
+    v73 = iconst.i64 53
+    v74 = ushr v68, v73
+    v75 = imul v65, v51
+    v76 = iadd v74, v41
+    v77 = iconst.i64 20
+    v78 = rotl v68, v77
+    v79 = iadd v76, v70
+    v80 = bor v72, v79
+    v81 = isub v27, v76
+    v82 = band v79, v81
+    v83 = iconst.i64 55
+    v84 = ishl v51, v83
+    v85 = iconst.i64 12
+    v86 = ushr v78, v85
+    v87 = iconst.i64 8
+    v88 = ushr v11, v87
+    v89 = bor v82, v86
+    store.i64 v86, v4+8
+    v90 = iconst.i64 30
+    v91 = ishl v49, v90
+    v92 = iconst.i64 1
+    v93 = rotl v88, v92
+    v94 = iadd v86, v89
+    v95 = bxor v91, v88
+    v96 = band v94, v88
+    v97 = iconst.i64 1
+    v98 = iadd v8, v97
+    v99 = iconst.i64 5
+    v100 = icmp ult v98, v99
+    brif v100, block1(v84, v95, v89, v98), block2
+
+block2:
+    v102 = iconst.i64 7
+    v103 = rotl v84, v102
+    v104 = bxor v103, v95
+    v106 = iconst.i64 7
+    v107 = rotl v104, v106
+    v108 = bxor v107, v89
+    return v108
+}
+; run: %memory0(0x56b72466196703cd, 0x9c9dc269563961fb, 0x298e33d958fe91b4) == 0x0
+; run: %memory0(0xef24f01ad8d5b7ec, 0xba12adb033bed1d, 0x7fe0b36e3238bb37) == 0x0
+
+function %memory1(i64, i64, i64) -> i64 {
+    ss0 = explicit_slot 16
+
+block0(v0: i64, v1: i64, v2: i64):
+    v3 = iconst.i64 0
+    v4 = stack_addr.i64 ss0
+    store.i64 v3, v4
+    store.i64 v3, v4+8
+    jump block1(v0, v1, v2, v3)
+
+block1(v5: i64, v6: i64, v7: i64, v8: i64):
+    v9 = band v6, v5
+    v10 = isub v9, v5
+    v11 = bxor v10, v6
+    v12 = iadd v5, v9
+    v13 = isub v7, v9
+    v14 = imul v7, v11
+    v15 = imul v13, v12
+    v16 = band v12, v12
+    v17 = iconst.i64 5
+    v18 = ishl v16, v17
+    v19 = bxor v15, v14
+    v20 = imul v14, v15
+    v21 = imul v10, v19
+    v22 = isub v21, v16
+    v23 = isub v19, v13
+    v24 = iconst.i64 28
+    v25 = rotl v23, v24
+    v26 = iconst.i64 46
+    v27 = rotl v23, v26
+    v28 = iconst.i64 21
+    v29 = rotl v5, v28
+    v30 = iconst.i64 59
+    v31 = ushr v29, v30
+    v32 = imul v25, v14
+    v33 = iconst.i64 30
+    v34 = ushr v5, v33
+    v35 = bxor v32, v13
+    v36 = isub v29, v34
+    v37 = band v36, v35
+    v38 = iconst.i64 8
+    v39 = rotl v5, v38
+    v40 = iadd v39, v37
+    v41 = iconst.i64 14
+    v42 = ushr v14, v41
+    v43 = iconst.i64 18
+    v44 = ushr v35, v43
+    v45 = iconst.i64 28
+    v46 = ishl v44, v45
+    v47 = iconst.i64 12
+    v48 = ushr v32, v47
+    v49 = iconst.i64 10
+    v50 = ushr v46, v49
+    v51 = iconst.i64 28
+    v52 = rotl v48, v51
+    v53 = iconst.i64 37
+    v54 = ushr v48, v53
+    v55 = bxor v46, v46
+    v56 = iconst.i64 21
+    v57 = ushr v52, v56
+    v58 = imul v22, v52
+    v59 = imul v52, v54
+    v60 = iconst.i64 34
+    v61 = rotl v36, v60
+    v62 = bor v55, v61
+    v63 = iadd v55, v57
+    v64 = iadd v61, v13
+    v65 = band v62, v58
+    v66 = iconst.i64 11
+    v67 = ushr v34, v66
+    v68 = bor v29, v62
+    v69 = iconst.i64 15
+    v70 = rotl v31, v69
+    v71 = iconst.i64 6
+    v72 = ushr v65, v71
+    v73 = iconst.i64 32
+    v74 = ishl v72, v73
+    v75 = bxor v70, v68
+    v76 = iadd v68, v67
+    v77 = bxor v76, v72
+    v78 = iadd v64, v75
+    v79 = isub v21, v74
+    v80 = imul v75, v79
+    v81 = iconst.i64 40
+    v82 = ishl v27, v81
+    v83 = iconst.i64 21
+    v84 = ushr v78, v83
+    v85 = iconst.i64 39
+    v86 = ushr v80, v85
+    v87 = band v78, v11
+    v88 = iadd v61, v82
+    v89 = bxor v7, v84
+    v90 = iconst.i64 55
+    v91 = ishl v82, v90
+    v92 = load.i64 v4+0
+    v93 = isub v92, v88
+    store.i64 v44, v4+0
+    store.i64 v87, v4+0
+    v94 = bxor v89, v19
+    v95 = iconst.i64 1
+    v96 = iadd v8, v95
+    v97 = iconst.i64 5
+    v98 = icmp ult v96, v97
+    brif v98, block1(v94, v93, v87, v96), block2
+
+block2:
+    v100 = iconst.i64 7
+    v101 = rotl v94, v100
+    v102 = bxor v101, v93
+    v104 = iconst.i64 7
+    v105 = rotl v102, v104
+    v106 = bxor v105, v87
+    return v106
+}
+; run: %memory1(0x9adc8aad96a23f0c, 0xaabf96cafc00c781, 0x94f6b8803a7c9eb2) == 0x4a41e9dc4dadc19f
+; run: %memory1(0xe488d2fdbb2894fd, 0x81071cae6f712c61, 0x7f292de5948d6bfc) == 0x9fe13708d4d2c0fe
+
+function %memory2(i64, i64) -> i64 {
+    ss0 = explicit_slot 16
+
+block0(v0: i64, v1: i64):
+    v2 = iconst.i64 0
+    v3 = stack_addr.i64 ss0
+    store.i64 v2, v3
+    store.i64 v2, v3+8
+    jump block1(v0, v1, v2)
+
+block1(v4: i64, v5: i64, v6: i64):
+    v7 = band v5, v4
+    v8 = band v4, v7
+    v9 = iadd v8, v7
+    v10 = iconst.i64 59
+    v11 = rotl v4, v10
+    v12 = iconst.i64 39
+    v13 = rotl v4, v12
+    v14 = iconst.i64 56
+    v15 = ishl v7, v14
+    v16 = bor v11, v13
+    v17 = isub v16, v15
+    v18 = iconst.i64 35
+    v19 = rotl v15, v18
+    v20 = iadd v15, v5
+    v21 = load.i64 v3+8
+    v22 = bxor v20, v11
+    v23 = iconst.i64 34
+    v24 = rotl v21, v23
+    v25 = imul v19, v19
+    v26 = bxor v19, v24
+    v27 = bor v9, v21
+    v28 = iconst.i64 12
+    v29 = ishl v22, v28
+    v30 = bxor v22, v4
+    v31 = iadd v29, v21
+    v32 = iadd v30, v26
+    v33 = iadd v31, v26
+    store.i64 v32, v3+8
+    v34 = band v31, v27
+    v35 = iconst.i64 16
+    v36 = rotl v30, v35
+    v37 = imul v32, v31
+    v38 = bor v36, v26
+    v39 = bxor v38, v37
+    v40 = iconst.i64 43
+    v41 = rotl v25, v40
+    v42 = bor v39, v34
+    v43 = imul v39, v25
+    v44 = iadd v37, v38
+    v45 = iconst.i64 30
+    v46 = rotl v41, v45
+    v47 = imul v39, v43
+    v48 = iadd v11, v42
+    v49 = bxor v47, v48
+    v50 = bor v37, v47
+    v51 = iconst.i64 25
+    v52 = ushr v49, v51
+    v53 = iconst.i64 50
+    v54 = ishl v49, v53
+    v55 = band v47, v48
+    store.i64 v48, v3+0
+    v56 = iconst.i64 9
+    v57 = ushr v15, v56
+    v58 = iconst.i64 42
+    v59 = rotl v50, v58
+    v60 = isub v57, v50
+    v61 = bor v54, v25
+    v62 = imul v54, v60
+    v63 = isub v61, v55
+    v64 = isub v60, v57
+    v65 = iconst.i64 28
+    v66 = ushr v60, v65
+    v67 = bor v64, v60
+    v68 = isub v63, v61
+    v69 = iconst.i64 55
+    v70 = ushr v62, v69
+    v71 = bxor v66, v17
+    v72 = bor v66, v68
+    v73 = imul v72, v20
+    v74 = iconst.i64 27
+    v75 = rotl v73, v74
+    v76 = iconst.i64 45
+    v77 = ishl v71, v76
+    v78 = iconst.i64 36
+    v79 = ishl v50, v78
+    v80 = iadd v79, v75
+    v81 = iadd v15, v73
+    v82 = bxor v81, v80
+    v83 = iconst.i64 6
+    v84 = rotl v4, v83
+    v85 = bxor v84, v67
+    v86 = iconst.i64 27
+    v87 = rotl v84, v86
+    v88 = iconst.i64 8
+    v89 = ishl v85, v88
+    v90 = iconst.i64 1
+    v91 = iadd v6, v90
+    v92 = iconst.i64 5
+    v93 = icmp ult v91, v92
+    brif v93, block1(v77, v85, v91), block2
+
+block2:
+    v95 = iconst.i64 7
+    v96 = rotl v77, v95
+    v97 = bxor v96, v85
+    return v97
+}
+; run: %memory2(0xc86e587786e6f84e, 0xd5052581b76bc1f1) == 0xe9009afb7ab3a552
+; run: %memory2(0x9d4462bc0b865e74, 0x10c704764c8f9c1c) == 0x2f96d611499734ca
