@@ -50,7 +50,11 @@ impl Load {
 ///
 /// Used to compute a heap's base address or bound.
 #[derive(Clone, PartialEq, Hash)]
-pub struct VmctxLoadChain(SmallVec<[Load; 2]>);
+pub struct VmctxLoadChain {
+    loads: SmallVec<[Load; 2]>,
+    /// greent patch: the chain starts at the pinned register instead.
+    from_pinned_reg: bool,
+}
 
 impl VmctxLoadChain {
     /// Create a new load sequence.
@@ -58,14 +62,26 @@ impl VmctxLoadChain {
     /// The sequence must be non-empty.
     pub fn new(loads: SmallVec<[Load; 2]>) -> Self {
         assert!(!loads.is_empty());
-        VmctxLoadChain(loads)
+        VmctxLoadChain { loads, from_pinned_reg: false }
+    }
+
+    /// greent patch: a load sequence that starts at the pinned register (the
+    /// store context with `pinned_store_context`) instead of the vmctx.
+    pub fn from_pinned_reg(loads: SmallVec<[Load; 2]>) -> Self {
+        assert!(!loads.is_empty());
+        VmctxLoadChain { loads, from_pinned_reg: true }
     }
 
     /// Emit the load chain, starting from `vmctx`, returning the final loaded
     /// value.
     pub fn emit(&self, cursor: &mut FuncCursor<'_>, vmctx: ir::Value) -> ir::Value {
-        let mut val = vmctx;
-        for load in &self.0 {
+        let mut val = if self.from_pinned_reg {
+            let ty = cursor.func.dfg.value_type(vmctx);
+            cursor.ins().get_pinned_reg(ty)
+        } else {
+            vmctx
+        };
+        for load in &self.loads {
             val = load.emit(cursor, val);
         }
         val
@@ -78,8 +94,13 @@ impl VmctxLoadChain {
     /// required (like the stack limit checks that Cranelift emits inline in the
     /// compiled function's prologue).
     pub fn emit_global(&self, func: &mut ir::Function) -> ir::GlobalValue {
-        let mut val = func.global_values.push(ir::GlobalValueData::VMContext);
-        for load in &self.0 {
+        let root = if self.from_pinned_reg {
+            ir::GlobalValueData::PinnedReg
+        } else {
+            ir::GlobalValueData::VMContext
+        };
+        let mut val = func.global_values.push(root);
+        for load in &self.loads {
             val = load.emit_global(func, val);
         }
         val

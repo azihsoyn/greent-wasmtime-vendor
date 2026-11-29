@@ -100,6 +100,37 @@ cfg_select! {
             }
         }
 
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        impl crate::Handler {
+            /// greent patch: `resume_tailcc`, also setting the pinned register
+            /// (x21 / r15) to `pinned`, for code that keeps a value there.
+            ///
+            /// # Safety
+            ///
+            /// As for `resume_tailcc`.
+            pub unsafe fn resume_tailcc_pinned(
+                &self,
+                payload1: usize,
+                payload2: usize,
+                pinned: usize,
+            ) -> ! {
+                #[cfg(asan)]
+                {
+                    unsafe extern "C" {
+                        fn __asan_handle_no_return();
+                    }
+                    unsafe {
+                        __asan_handle_no_return();
+                    }
+                }
+                unsafe {
+                    imp::resume_to_exception_handler_pinned(
+                        self.pc, self.sp, self.fp, payload1, payload2, pinned,
+                    )
+                }
+            }
+        }
+
         /// Get the return address in the function at the next-older
         /// frame from the given FP.
         ///

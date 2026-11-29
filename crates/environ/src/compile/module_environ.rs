@@ -689,6 +689,12 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
 
                 let cnt = usize::try_from(globals.count()).unwrap();
                 self.result.module.globals.reserve_exact(cnt)?;
+                // greent patch: only modules that can run on several threads
+                // (some memory, all of it shared) keep per-thread globals.
+                // Memories, imported or defined, precede the global section.
+                let memories = &self.result.module.memories;
+                let per_thread_globals =
+                    !memories.is_empty() && memories.values().all(|m| m.shared);
 
                 for entry in globals {
                     let wasmparser::Global { ty, init_expr } = entry?;
@@ -699,6 +705,9 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
                     let ty = self.convert_global_type(&ty)?;
                     let index = self.result.module.globals.push(ty)?;
                     let defined_index = self.result.module.defined_global_index(index).unwrap();
+                    if ty.mutability && per_thread_globals {
+                        self.result.module.thread_globals.push(defined_index)?;
+                    }
                     match initializer.const_eval() {
                         Some(val) => {
                             self.result
@@ -890,6 +899,29 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
 
             Payload::CodeSectionEntry(body) => {
                 let validator = self.validator.code_section_entry(&body)?;
+                // greent patch: a module that can run on several threads and
+                // writes its tables keeps them per thread.
+                if self.tunables.pinned_store_context
+                    && !self.result.module.per_thread_tables
+                    && !self.result.module.memories.is_empty()
+                    && self.result.module.memories.values().all(|m| m.shared)
+                {
+                    let mut ops = body.get_operators_reader()?;
+                    while !ops.eof() {
+                        if matches!(
+                            ops.read()?,
+                            wasmparser::Operator::TableSet { .. }
+                                | wasmparser::Operator::TableGrow { .. }
+                                | wasmparser::Operator::TableFill { .. }
+                                | wasmparser::Operator::TableCopy { .. }
+                                | wasmparser::Operator::TableInit { .. }
+                                | wasmparser::Operator::ElemDrop { .. }
+                        ) {
+                            self.result.module.per_thread_tables = true;
+                            break;
+                        }
+                    }
+                }
                 let func_index =
                     self.result.code_index + self.result.module.num_imported_funcs as u32;
                 let func_index = FuncIndex::from_u32(func_index);

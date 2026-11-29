@@ -336,7 +336,10 @@ macro_rules! for_each_vm_type {
             // System V ABI aligns 64-bit integers to 4 bytes, and `VMOffsets`
             // can't tell that target apart from the ones that align them to 8,
             // since it only knows the target's pointer width.
-            #[repr(C, align(8))]
+            //
+            // greent patch: `align(16)` so that `thread_globals` holds
+            // 16-aligned `VMGlobalDefinition`s.
+            #[repr(C, align(16))]
             #[snake_name = vm_store_context]
             pub struct VMStoreContext {
                 // NB: 64-bit integer fields are located first with pointer-sized fields
@@ -495,6 +498,25 @@ macro_rules! for_each_vm_type {
                 /// `component_context` it is present even without the `rr`
                 /// feature to keep `VMOffsets` unconditional.
                 pub recording: u32,
+
+                /// greent patch: the module's first `NUM_THREAD_GLOBALS`
+                /// mutable globals (`Module::thread_globals`), each laid out
+                /// as a `VMGlobalDefinition`, when `pinned_store_context` is on.
+                #[aggregate]
+                pub thread_globals: UnsafeCell<[u64; THREAD_GLOBAL_WORDS]>,
+
+                /// greent patch: the module's other mutable globals, in the
+                /// same layout, in memory the store owns; null if none.
+                #[readonly]
+                #[can_move]
+                pub thread_globals_overflow: usize,
+
+                /// greent patch: the `VMTableDefinition`s of the defined tables
+                /// of a `per_thread_tables` module as this store sees them;
+                /// null if none.
+                #[readonly]
+                #[can_move]
+                pub thread_tables: usize,
             }
 
             /// JIT-visible representation of the store's current thread for the component
