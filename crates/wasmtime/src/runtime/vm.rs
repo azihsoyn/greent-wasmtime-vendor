@@ -88,6 +88,8 @@ mod vmcontext;
 
 #[cfg(feature = "threads")]
 mod parking_spot;
+#[cfg(feature = "threads")]
+pub mod waitqueue;
 
 // Note that `debug_builtins` here is disabled with a feature or a lack of a
 // native compilation backend because it's only here to assist in debugging
