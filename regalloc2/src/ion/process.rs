@@ -683,11 +683,16 @@ impl<'a, F: Function> Env<'a, F> {
 
     /// Moves what follows the last use in `bundle` to its spill bundle.
     fn trim_end_into_spill_bundle(&mut self, bundle: LiveBundleIndex) {
+        let ranges = &self.ctx.bundles[bundle].ranges;
+        let uses = |r: &LiveRangeListEntry| self.ctx.ranges[r.index].uses.last().map(|u| u.pos);
+        let last_use = ranges.iter().rev().find_map(uses);
+        let carried = last_use.and_then(|u| self.carried_through_loop(bundle, u));
         while let Some(entry) = self.ctx.bundles[bundle].ranges.last().cloned() {
             let end = entry.range.to;
             let vreg = self.ctx.ranges[entry.index].vreg;
             let last_use = self.ctx.ranges[entry.index].uses.last().map(|u| u.pos);
-            if last_use.is_none() {
+            let keep = carried.filter(|&(_, exit)| entry.range.from < exit);
+            if last_use.is_none() && keep.is_none() {
                 let spill = self
                     .get_or_create_spill_bundle(bundle, /* create_if_absent = */ true)
                     .unwrap();
@@ -702,9 +707,13 @@ impl<'a, F: Function> Env<'a, F> {
                 self.ctx.ranges[entry.index].bundle = spill;
                 continue;
             }
-            let last_use = last_use.unwrap();
-            let split = ProgPoint::before(last_use.inst().next());
-            let split = self.trim_after_loop(entry.range, split);
+            let split = match (keep, last_use) {
+                (Some((_, exit)), _) => exit,
+                (None, last_use) => {
+                    let split = ProgPoint::before(last_use.unwrap().inst().next());
+                    self.trim_after_loop(entry.range, split)
+                }
+            };
             if split < end {
                 let spill = self
                     .get_or_create_spill_bundle(bundle, /* create_if_absent = */ true)
@@ -744,6 +753,10 @@ impl<'a, F: Function> Env<'a, F> {
 
     /// Moves what precedes the first use in `bundle` to its spill bundle.
     fn trim_start_into_spill_bundle(&mut self, bundle: LiveBundleIndex) {
+        let ranges = &self.ctx.bundles[bundle].ranges;
+        let uses = |r: &LiveRangeListEntry| self.ctx.ranges[r.index].uses.first().map(|u| u.pos);
+        let first_use = ranges.iter().find_map(uses);
+        let carried = first_use.and_then(|u| self.carried_through_loop(bundle, u));
         while let Some(entry) = self.ctx.bundles[bundle].ranges.first().cloned() {
             if self.ctx.ranges[entry.index].has_flag(LiveRangeFlag::StartsAtDef) {
                 break;
@@ -751,7 +764,8 @@ impl<'a, F: Function> Env<'a, F> {
             let start = entry.range.from;
             let vreg = self.ctx.ranges[entry.index].vreg;
             let first_use = self.ctx.ranges[entry.index].uses.first().map(|u| u.pos);
-            if first_use.is_none() {
+            let keep = carried.filter(|&(header, _)| entry.range.to > header);
+            if first_use.is_none() && keep.is_none() {
                 let spill = self
                     .get_or_create_spill_bundle(bundle, /* create_if_absent = */ true)
                     .unwrap();
@@ -766,9 +780,13 @@ impl<'a, F: Function> Env<'a, F> {
                 self.ctx.ranges[entry.index].bundle = spill;
                 continue;
             }
-            let first_use = first_use.unwrap();
-            let split = ProgPoint::before(first_use.inst());
-            let split = self.trim_before_loop(entry.range, split);
+            let split = match (keep, first_use) {
+                (Some((header, _)), _) => header,
+                (None, first_use) => {
+                    let split = ProgPoint::before(first_use.unwrap().inst());
+                    self.trim_before_loop(entry.range, split)
+                }
+            };
             if split > start {
                 let spill = self
                     .get_or_create_spill_bundle(bundle, /* create_if_absent = */ true)
@@ -800,7 +818,7 @@ impl<'a, F: Function> Env<'a, F> {
                     " -> bundle {:?} range {:?}: first use implies split point {:?}",
                     bundle,
                     entry.index,
-                    first_use,
+                    split,
                 );
                 trace!(
                     " -> moving leading empty region to new spill bundle {:?} with new LR {:?}",
@@ -857,6 +875,74 @@ impl<'a, F: Function> Env<'a, F> {
             covered = Some((cfg.block_entry[first], cfg.block_entry[last + 1]));
         }
         covered
+    }
+
+    /// greent patch: like `loops_covered` for a loop variable, whose value goes
+    /// from range to range through block parameters: the start and end of the
+    /// outermost short loop around `point` that carries the value of `bundle` from
+    /// its end to its start, if there is no call in it.
+    fn carried_through_loop(
+        &self,
+        bundle: LiveBundleIndex,
+        point: ProgPoint,
+    ) -> Option<(ProgPoint, ProgPoint)> {
+        // In a longer loop, a register for the whole loop costs more than the
+        // moves it saves.
+        const MAX_INSTS: usize = 128;
+        let ranges = &self.ctx.bundles[bundle].ranges;
+        // One range is what `loops_covered` looks at.
+        if ranges.len() < 2 || !keep_loop_variables_enabled() {
+            return None;
+        }
+        let start = ranges.first().unwrap().range.from;
+        let end = ranges.last().unwrap().range.to;
+        let live = |at: ProgPoint| {
+            let i = ranges.partition_point(|r| r.range.to <= at);
+            ranges.get(i).is_some_and(|r| r.range.from <= at)
+        };
+        let cfg = &self.ctx.cfginfo;
+        let depth = &cfg.approx_loop_depth;
+        let mut first = cfg.insn_block[point.inst().index()].index();
+        let mut last = first;
+        let mut carried = None;
+        for level in (1..=depth[first]).rev() {
+            while first > 0 && depth[first - 1] >= level && cfg.block_entry[first] >= start {
+                first -= 1;
+            }
+            while last + 1 < depth.len() && depth[last + 1] >= level && cfg.block_entry[last] <= end
+            {
+                last += 1;
+            }
+            if last + 1 == depth.len()
+                || cfg.block_entry[last + 1].inst().index() - cfg.block_entry[first].inst().index()
+                    > MAX_INSTS
+                || !live(cfg.block_entry[first])
+                || !live(cfg.block_entry[last + 1].prev())
+            {
+                break;
+            }
+            carried = Some((cfg.block_entry[first], cfg.block_entry[last + 1]));
+        }
+        // A call takes most registers from the variable anyway.
+        carried.filter(|&(from, to)| !self.clobbers_between(from, to))
+    }
+
+    /// greent patch: whether an instruction from `from` to before `to` clobbers
+    /// registers, as a call does.
+    fn clobbers_between(&self, from: ProgPoint, to: ProgPoint) -> bool {
+        (from.inst().index()..to.inst().index())
+            .any(|i| self.func.inst_clobbers(Inst::new(i)) != crate::PRegSet::empty())
+    }
+
+    /// greent patch: whether all uses of `bundle` that need one register come
+    /// after `point`.
+    fn fixed_uses_after(&self, bundle: LiveBundleIndex, point: ProgPoint) -> bool {
+        self.ctx.bundles[bundle]
+            .ranges
+            .iter()
+            .flat_map(|r| &self.ctx.ranges[r.index].uses)
+            .filter(|u| matches!(u.operand.constraint(), OperandConstraint::FixedReg(_)))
+            .all(|u| u.pos >= point)
     }
 
     /// Does `bundle` have live ranges in both cold and non-cold blocks?
@@ -1593,6 +1679,18 @@ impl<'a, F: Function> Env<'a, F> {
                     }
                 }
 
+                // greent patch: a loop variable that has to be in one register
+                // only after the loop, such as for a call or return there, can
+                // stay in another one in the loop: split after the loop.
+                if matches!(req, Requirement::FixedReg(_)) {
+                    match self.carried_through_loop(bundle, split_at_point) {
+                        Some((_, exit)) if self.fixed_uses_after(bundle, exit) => {
+                            split_at_point = exit;
+                        }
+                        _ => {}
+                    }
+                }
+
                 self.split_and_requeue_bundle(
                     bundle,
                     split_at_point,
@@ -1699,5 +1797,21 @@ fn trim_outside_loops_enabled() -> bool {
 
 #[cfg(not(feature = "std"))]
 fn trim_outside_loops_enabled() -> bool {
+    true
+}
+
+/// greent patch: whether a variable of a short loop without calls keeps its
+/// register through the whole loop when its bundle is split.
+#[cfg(feature = "std")]
+fn keep_loop_variables_enabled() -> bool {
+    extern crate std;
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("GREENT_CRANELIFT_LOOP_VARS").map_or(true, |v| v != "0")
+    })
+}
+
+#[cfg(not(feature = "std"))]
+fn keep_loop_variables_enabled() -> bool {
     true
 }
