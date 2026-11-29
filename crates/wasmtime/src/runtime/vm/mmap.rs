@@ -189,6 +189,42 @@ impl Mmap<AlignedLength> {
 
         unsafe { self.sys.make_accessible(start, len) }
     }
+
+    /// greent patch: ask the kernel for huge pages, where it supports that.
+    /// Only advice, so failing is fine.
+    pub fn prefer_huge_pages(&self) {
+        #[cfg(all(target_os = "linux", not(miri)))]
+        // SAFETY: the mapping is ours, and the advice keeps what it holds.
+        unsafe {
+            let _ = rustix::mm::madvise(
+                self.as_non_null().as_ptr().cast(),
+                self.sys.len(),
+                rustix::mm::Advice::LinuxHugepage,
+            );
+        }
+    }
+
+    /// greent patch: have the kernel provide the pages of `len` bytes from
+    /// `start` in one call. Kernels before Linux 5.14 refuse, and the pages then
+    /// come one by one as they are touched.
+    ///
+    /// # Safety
+    ///
+    /// The range, whose `start` must be a multiple of the page size, must lie
+    /// in this mapping and be accessible.
+    pub unsafe fn populate(&self, start: usize, len: usize) {
+        #[cfg(all(target_os = "linux", not(miri)))]
+        // SAFETY: guaranteed by the caller; the pages keep what they hold.
+        unsafe {
+            let _ = rustix::mm::madvise(
+                self.as_non_null().as_ptr().add(start).cast(),
+                len,
+                rustix::mm::Advice::LinuxPopulateWrite,
+            );
+        }
+        #[cfg(not(all(target_os = "linux", not(miri))))]
+        let _ = (start, len);
+    }
 }
 
 #[cfg(feature = "std")]
