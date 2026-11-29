@@ -21,6 +21,18 @@
       (remat x))
 (rule (simplify x @ (bxor _ _ (iconst _ _)))
       (remat x))
+;; greent patch (on unless `GREENT_CRANELIFT_REMAT_CMP=0`): a compare with a
+;; constant. Next to the branch that uses it, it sets the flags the branch
+;; reads. Computed in another block, its result takes a register, or a spill
+;; slot, and has to be tested.
+(rule (simplify x @ (icmp _ _ _ (iconst _ _)))
+      (if-let true (remat_cmp))
+      (remat x))
+(rule (simplify x @ (uextend _ (icmp _ _ _ (iconst _ _))))
+      (if-let true (remat_cmp))
+      (remat x))
+(decl pure remat_cmp () bool)
+(extern constructor remat_cmp remat_cmp)
 (rule (simplify x @ (bnot _ _))
       (remat x))
 (rule (simplify x @ (iconst _ _))

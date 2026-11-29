@@ -1,0 +1,52 @@
+test interpret
+test run
+set opt_level=speed
+target aarch64
+target x86_64
+
+;; greent patch: compares with constants, computed again where they are used.
+
+;; The compares do not depend on the loop, so they are computed in front of it
+;; first, and again where they are used.
+function %in_loop(i32, i32) -> i32 {
+block0(v0: i32, v1: i32):
+    v3 = iconst.i32 0
+    jump block1(v3, v1)
+
+block1(v4: i32, v5: i32):
+    v6 = iconst.i32 3
+    v7 = icmp eq v0, v6
+    brif v7, block2, block3
+
+block2:
+    v8 = iconst.i32 5
+    v9 = iadd v4, v8
+    jump block4(v9)
+
+block3:
+    v10 = iconst.i32 1
+    v11 = icmp ugt v0, v10
+    v12 = uextend.i32 v11
+    v2 = band v5, v10
+    v13 = select v2, v12, v10
+    v14 = iadd v4, v13
+    jump block4(v14)
+
+block4(v15: i32):
+    v16 = iconst.i32 1
+    v17 = isub v5, v16
+    brif v17, block1(v15, v17), block5
+
+block5:
+    return v15
+}
+; run: %in_loop(0, 1) == 0
+; run: %in_loop(0, 4) == 2
+; run: %in_loop(1, 1) == 0
+; run: %in_loop(1, 4) == 2
+; run: %in_loop(2, 1) == 1
+; run: %in_loop(2, 4) == 4
+; run: %in_loop(3, 1) == 5
+; run: %in_loop(3, 4) == 20
+; run: %in_loop(-1, 1) == 1
+; run: %in_loop(-1, 4) == 4
