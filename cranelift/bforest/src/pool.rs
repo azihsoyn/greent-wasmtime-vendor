@@ -52,7 +52,12 @@ impl<F: Forest> NodePool<F> {
             }
             None => {
                 // The free list is empty. Allocate a new node.
-                self.nodes.try_reserve(1)?;
+                // Exact for the first node: many maps only ever hold one.
+                if self.nodes.is_empty() {
+                    self.nodes.try_reserve_exact(1)?;
+                } else {
+                    self.nodes.try_reserve(1)?;
+                }
                 Ok(self.nodes.push(data))
             }
         }
