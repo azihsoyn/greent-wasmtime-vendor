@@ -1,0 +1,65 @@
+test compile precise-output
+set opt_level=speed
+target x86_64 has_bmi1
+
+;; `(y & ~x) ^ z` keeps its and-not.
+function %chi(i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64):
+    v3 = bnot v0
+    v4 = band v1, v3
+    v5 = bxor v4, v2
+    return v5
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   andnq %rsi, %rdi, %rax
+;   xorq %rdx, %rax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   andnq %rsi, %rdi, %rax
+;   xorq %rdx, %rax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %chi_swapped(i32, i32, i32) -> i32 {
+block0(v0: i32, v1: i32, v2: i32):
+    v3 = bnot v0
+    v4 = band v3, v1
+    v5 = bxor v2, v4
+    return v5
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   andnl %esi, %edi, %esi
+;   movq %rdx, %rax
+;   xorl %esi, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   andnl %esi, %edi, %esi
+;   movq %rdx, %rax
+;   xorl %esi, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+

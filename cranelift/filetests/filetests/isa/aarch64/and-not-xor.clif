@@ -1,0 +1,45 @@
+test compile precise-output
+set opt_level=speed
+target aarch64
+
+;; `(y & ~x) ^ z` keeps its and-not.
+function %chi(i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64):
+    v3 = bnot v0
+    v4 = band v1, v3
+    v5 = bxor v4, v2
+    return v5
+}
+
+; VCode:
+; block0:
+;   bic x5, x1, x0
+;   eor x0, x5, x2
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   bic x5, x1, x0
+;   eor x0, x5, x2
+;   ret
+
+function %chi_swapped(i32, i32, i32) -> i32 {
+block0(v0: i32, v1: i32, v2: i32):
+    v3 = bnot v0
+    v4 = band v3, v1
+    v5 = bxor v2, v4
+    return v5
+}
+
+; VCode:
+; block0:
+;   bic w5, w1, w0
+;   eor w0, w2, w5
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   bic w5, w1, w0
+;   eor w0, w2, w5
+;   ret
+

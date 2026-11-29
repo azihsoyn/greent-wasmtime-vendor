@@ -702,10 +702,14 @@
 (rule (simplify (band ty (bxor ty x (bxor ty z y)) (bxor ty y x))) (band ty (bxor ty x y) (bnot ty z)))
 
 ;; (~x & y) ^ z --> (x & y) ^ (z ^ y)
-(rule (simplify (bxor ty (band ty (bnot ty x) y) z)) (bxor ty (band ty x y) (bxor ty z y)))
-(rule (simplify (bxor ty z (band ty (bnot ty x) y))) (bxor ty (band ty x y) (bxor ty z y)))
-(rule (simplify (bxor ty (band ty y (bnot ty x)) z)) (bxor ty (band ty x y) (bxor ty z y)))
-(rule (simplify (bxor ty z (band ty y (bnot ty x)))) (bxor ty (band ty x y) (bxor ty z y)))
+;; greent patch: not done unless `GREENT_CRANELIFT_AND_NOT=0`. It takes as many
+;; operations, but `band(y, bnot(x))` is one instruction on many targets.
+(decl pure split_and_not () bool)
+(extern constructor split_and_not split_and_not)
+(rule (simplify (bxor ty (band ty (bnot ty x) y) z)) (if-let true (split_and_not)) (bxor ty (band ty x y) (bxor ty z y)))
+(rule (simplify (bxor ty z (band ty (bnot ty x) y))) (if-let true (split_and_not)) (bxor ty (band ty x y) (bxor ty z y)))
+(rule (simplify (bxor ty (band ty y (bnot ty x)) z)) (if-let true (split_and_not)) (bxor ty (band ty x y) (bxor ty z y)))
+(rule (simplify (bxor ty z (band ty y (bnot ty x)))) (if-let true (split_and_not)) (bxor ty (band ty x y) (bxor ty z y)))
 
 ;; ~x - ~y --> y - x
 (rule (simplify (isub ty (bnot ty x) (bnot ty y))) (isub ty y x))
