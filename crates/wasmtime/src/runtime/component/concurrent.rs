@@ -1193,8 +1193,7 @@ impl<T> StoreContextMut<'_, T> {
     pub fn assert_concurrent_state_empty(self) {
         let store = self.0;
         store
-            .store_data_mut()
-            .components
+            .component_data_mut()
             .assert_instance_states_empty();
         let state = store.concurrent_state_mut().unwrap();
         assert!(
