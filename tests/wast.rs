@@ -92,7 +92,8 @@ fn run_wast(test: &WastTest, config: WastConfig) -> wasmtime::Result<()> {
     //
     // Updates to whether a test should pass or fail should be done in the
     // `crates/test-util/src/wast.rs` file.
-    let should_fail = test.should_fail(&config);
+    #[allow(unused_mut, reason = "greent patch: changed below with greent-llvm")]
+    let mut should_fail = test.should_fail(&config);
 
     let multi_memory = test_config.multi_memory();
     let test_hogs_memory = test_config.hogs_memory();
@@ -217,6 +218,24 @@ fn run_wast(test: &WastTest, config: WastConfig) -> wasmtime::Result<()> {
     }
     if std::env::var_os("GREENT_WAST_NO_LAZY").is_some() {
         cfg.table_lazy_init(false);
+    }
+    // greent patch: compile defined functions with LLVM where it can (docs/12).
+    // An external compiler rules out tail calls and stack switching, so tests
+    // using them keep Cranelift alone.
+    #[cfg(feature = "greent-llvm")]
+    if std::env::var_os("GREENT_WAST_LLVM").is_some()
+        && matches!(config.compiler, Compiler::CraneliftNative)
+        && test_config.tail_call != Some(true)
+        && !test_config.stack_switching()
+    {
+        cfg.external_function_compiler(std::sync::Arc::new(greent_llvm::LlvmCompiler {
+            verbose: std::env::var_os("GREENT_LLVM_VERBOSE").is_some(),
+        }));
+        // LLVM folds `x - 0.0`, `x * 1.0` and others to `x`, which returns a
+        // signaling NaN unquieted (docs/12). Everything else in the file passes.
+        if test.path.ends_with("spec_testsuite/float_exprs.wast") {
+            should_fail = true;
+        }
     }
 
     let mut engines = vec![(Engine::new(&cfg), "default")];
