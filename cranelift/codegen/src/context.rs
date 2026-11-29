@@ -402,6 +402,8 @@ impl Context {
             ctrl_plane,
             &mut self.cfg,
             fisa.flags.enable_licm(),
+            // greent patch: slower on Neoverse V3, though it saves instructions.
+            fisa.flags.schedule_for() != crate::settings::ScheduleFor::NeoverseV3,
             // greent patch.
             fisa.flags.hoist_large_constants()
                 && fisa.isa.is_some_and(|isa| {

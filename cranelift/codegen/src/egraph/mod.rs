@@ -132,6 +132,9 @@ pub struct EgraphPass<'a> {
     /// Whether to hoist loop-invariant computations out of loops during
     /// elaboration.
     enable_licm: bool,
+    /// greent patch: whether a compare in a loop takes a value from outside of
+    /// it from a register, instead of computing it again.
+    keep_loop_bound: bool,
     /// greent patch: the `hoist_large_constants` setting, on aarch64.
     hoist_large_constants: bool,
 }
@@ -835,6 +838,7 @@ impl<'a> EgraphPass<'a> {
         ctrl_plane: &'a mut ControlPlane,
         cfg: &'a mut ControlFlowGraph,
         enable_licm: bool,
+        keep_loop_bound: bool,
         hoist_large_constants: bool,
     ) -> Self {
         Self {
@@ -845,6 +849,7 @@ impl<'a> EgraphPass<'a> {
             ctrl_plane,
             cfg,
             enable_licm,
+            keep_loop_bound,
             hoist_large_constants,
             branch_to_trap_analysis: BranchToTrapAnalysis::default(),
             stats: Stats::default(),
@@ -1338,6 +1343,7 @@ impl<'a> EgraphPass<'a> {
             &mut self.stats,
             self.ctrl_plane,
             self.enable_licm,
+            self.keep_loop_bound,
         );
         elaborator.elaborate();
 
