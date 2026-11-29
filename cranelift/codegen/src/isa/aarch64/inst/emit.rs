@@ -4271,7 +4271,10 @@ fn emit_return_call_common_sequence<T>(
     }
 
     let setup_area_size = state.frame_layout().setup_area_size;
-    if setup_area_size > 0 {
+    // With `merged_frame`, the clobber restore has popped the frame record.
+    if setup_area_size > 0
+        && !crate::isa::aarch64::abi::merged_frame(info.call_conv, state.frame_layout())
+    {
         // N.B.: sp is already adjusted to the appropriate place by the
         // clobber-restore code (which also frees the fixed frame). Hence, there
         // is no need for the usual `mov sp, fp` here.
