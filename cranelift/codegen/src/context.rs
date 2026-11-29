@@ -190,6 +190,14 @@ impl Context {
         self.eliminate_unreachable_code(isa)?;
         self.remove_constant_phis(isa)?;
 
+        // greent patch: jump threading (`jump_thread.rs`).
+        if opt_level != OptLevel::None && crate::jump_thread::do_jump_threading(&mut self.func) {
+            self.compute_cfg();
+            self.compute_domtree();
+            self.eliminate_unreachable_code(isa)?;
+            self.verify_if(isa)?;
+        }
+
         self.func.dfg.resolve_all_aliases();
 
         if opt_level != OptLevel::None {
