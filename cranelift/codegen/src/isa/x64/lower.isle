@@ -3983,6 +3983,11 @@
 (rule 1 (x64_mem_shift (MemShiftOp.Ror) $I64 addr 1) (x64_ror_m1_64_mem addr))
 (rule 0 (x64_mem_shift (MemShiftOp.Ror) $I64 addr amt) (x64_ror_mi64_mem addr amt))
 
+;; Rules for `prefetch` ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(rule (lower (prefetch (mem_flags_data flags) address offset))
+      (side_effect (x64_prefetcht0_m (to_amode flags address offset))))
+
 ;; Rules for `fence` ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (rule (lower (fence))

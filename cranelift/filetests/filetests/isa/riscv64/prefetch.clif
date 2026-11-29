@@ -1,0 +1,51 @@
+test compile precise-output
+set unwind_info=false
+target riscv64
+
+function %prefetch_reg(i64) {
+block0(v0: i64):
+  prefetch notrap v0
+  return
+}
+
+; VCode:
+; block0:
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   ret
+
+function %prefetch_offsets(i64) {
+block0(v0: i64):
+  prefetch notrap v0+8
+  prefetch notrap v0-8
+  prefetch notrap v0+3
+  prefetch notrap v0+65536
+  return
+}
+
+; VCode:
+; block0:
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   ret
+
+function %prefetch_uextend(i64, i32) {
+block0(v0: i64, v1: i32):
+  v2 = uextend.i64 v1
+  v3 = iadd v0, v2
+  prefetch notrap v3
+  return
+}
+
+; VCode:
+; block0:
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   ret
+
