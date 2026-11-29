@@ -570,6 +570,12 @@ impl Instance {
         unsafe { self.vmctx_plus_offset_raw(self.offsets().globals().at(index)) }
     }
 
+    /// greent patch: whether `index` is a thread global, kept in the store
+    /// context instead of this instance's vmctx.
+    pub(crate) fn is_thread_global(&self, index: DefinedGlobalIndex) -> bool {
+        self.runtime_info.thread_global_slot(index).is_some()
+    }
+
     fn thread_global_slot(&self, index: DefinedGlobalIndex) -> Option<u32> {
         let slot = self.runtime_info.thread_global_slot(index)?;
         let module = self.runtime_info.env_module();
