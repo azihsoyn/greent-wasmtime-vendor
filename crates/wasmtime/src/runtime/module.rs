@@ -675,6 +675,27 @@ impl Module {
         ranges
     }
 
+    /// greent patch: whether this module's code has GC safepoint sites
+    /// (`Config::gc_safepoint_sites`).
+    pub fn has_gc_safepoints(&self) -> bool {
+        self.engine_code().original_code_memory().has_gc_safepoints()
+    }
+
+    /// greent patch: make this module's GC safepoint sites call the epoch
+    /// callback (`enable`), or be NOPs again (`Config::gc_safepoint_sites`).
+    /// Other threads may be running the code meanwhile; one that runs it while
+    /// it is being patched waits in Wasmtime's trap handler, so the embedder
+    /// must not handle `SIGSEGV`/`SIGBUS` for it first.
+    #[cfg(all(feature = "std", has_virtual_memory))]
+    pub fn set_gc_safepoints(&self, enable: bool) -> Result<()> {
+        // SAFETY: the module keeps its published code alive.
+        unsafe {
+            self.engine_code()
+                .original_code_memory()
+                .set_gc_safepoints(enable)
+        }
+    }
+
     /// greent patch: whether an instance of this module can be shared by
     /// several stores (`Store::adopt_shared_module`) without changing what
     /// any thread observes. It needs a memory and every memory shared, which
@@ -688,7 +709,7 @@ impl Module {
         );
         let env = self.env_module();
         ensure!(
-            !env.memories.is_empty() && env.memories.values().all(|m| m.shared),
+            env.component_core || (!env.memories.is_empty() && env.memories.values().all(|m| m.shared)),
             "a shared instance needs a memory, and every memory must be shared"
         );
         // A spawned thread's store starts its per-thread globals from these

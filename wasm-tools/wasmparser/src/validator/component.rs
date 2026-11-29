@@ -1247,15 +1247,17 @@ impl ComponentState {
             CanonicalFunction::ResourceRep { resource } => {
                 self.resource_rep(resource, types, offset)
             }
-            CanonicalFunction::ThreadSpawnRef { func_ty_index } => {
-                self.thread_spawn_ref(func_ty_index, types, offset)
-            }
+            CanonicalFunction::ThreadSpawnRef {
+                shared,
+                func_ty_index,
+            } => self.thread_spawn_ref(shared, func_ty_index, types, offset),
             CanonicalFunction::ThreadSpawnIndirect {
+                shared,
                 func_ty_index,
                 table_index,
-            } => self.thread_spawn_indirect(func_ty_index, table_index, types, offset),
-            CanonicalFunction::ThreadAvailableParallelism => {
-                self.thread_available_parallelism(types, offset)
+            } => self.thread_spawn_indirect(shared, func_ty_index, table_index, types, offset),
+            CanonicalFunction::ThreadAvailableParallelism { shared } => {
+                self.thread_available_parallelism(shared, types, offset)
             }
             CanonicalFunction::BackpressureInc => self.backpressure_inc(types, offset),
             CanonicalFunction::BackpressureDec => self.backpressure_dec(types, offset),
@@ -2404,6 +2406,7 @@ impl ComponentState {
 
     fn thread_spawn_ref(
         &mut self,
+        shared: bool,
         func_ty_index: u32,
         types: &mut TypeAlloc,
         offset: u64,
@@ -2413,7 +2416,7 @@ impl ComponentState {
             "`thread.spawn-ref` requires the shared-everything-threads proposal",
             offset,
         )?;
-        let core_type_id = self.validate_spawn_type(func_ty_index, types, offset)?;
+        let core_type_id = self.validate_spawn_type(shared, func_ty_index, types, offset)?;
 
         // Insert the core function.
         let packed_index = PackedIndex::from_id(core_type_id).ok_or_else(|| {
@@ -2421,7 +2424,7 @@ impl ComponentState {
         })?;
         let start_func_ref = RefType::concrete(true, packed_index);
         let func_ty = FuncType::new([ValType::Ref(start_func_ref), ValType::I32], [ValType::I32]);
-        let core_ty = SubType::func(func_ty, true);
+        let core_ty = SubType::func(func_ty, shared);
         let id = types.intern_sub_type(core_ty, offset)?;
         self.core_funcs.push(id);
 
@@ -2430,6 +2433,7 @@ impl ComponentState {
 
     fn thread_spawn_indirect(
         &mut self,
+        shared: bool,
         func_ty_index: u32,
         table_index: u32,
         types: &mut TypeAlloc,
@@ -2440,36 +2444,48 @@ impl ComponentState {
             "`thread.spawn-indirect` requires the shared-everything-threads proposal",
             offset,
         )?;
-        let _ = self.validate_spawn_type(func_ty_index, types, offset)?;
+        let _ = self.validate_spawn_type(shared, func_ty_index, types, offset)?;
 
         // Check this much like `call_indirect` (see
         // `OperatorValidatorTemp::check_call_indirect_ty`), but loosen the
         // table type restrictions to just a `funcref`. See the component model
         // for more details:
         // https://github.com/WebAssembly/component-model/blob/main/design/mvp/CanonicalABI.md#-canon-threadspawn-indirect.
+        //
+        // The table's sharedness follows the `shared` immediate: a shared
+        // table cannot hold the non-shared functions a cooperative spawn takes.
         let table = self.table_at(table_index, offset)?;
 
+        let element_type = if shared {
+            RefType::FUNCREF
+                .shared()
+                .expect("a funcref can always be shared")
+        } else {
+            RefType::FUNCREF
+        };
         SubtypeCx::table_type(
             table,
             &TableType {
                 initial: 0,
                 maximum: None,
                 table64: false,
-                shared: true,
-                element_type: RefType::FUNCREF
-                    .shared()
-                    .expect("a funcref can always be shared"),
+                shared,
+                element_type,
             },
             offset,
         )
         .map_err(|mut e| {
-            e.add_context("table is not a 32-bit shared table of (ref null (shared func))".into());
+            e.add_context(if shared {
+                "table is not a 32-bit shared table of (ref null (shared func))".into()
+            } else {
+                "table is not a 32-bit table of (ref null func)".into()
+            });
             e
         })?;
 
         // Insert the core function.
         let func_ty = FuncType::new([ValType::I32, ValType::I32], [ValType::I32]);
-        let core_ty = SubType::func(func_ty, true);
+        let core_ty = SubType::func(func_ty, shared);
         let id = types.intern_sub_type(core_ty, offset)?;
         self.core_funcs.push(id);
 
@@ -2478,12 +2494,14 @@ impl ComponentState {
 
     /// Validates the type of a `thread.spawn*` instruction.
     ///
-    /// This is currently limited to shared functions with the signature `[i32]
-    /// -> []`. See component model [explanation] for more details.
+    /// This is currently limited to functions with the signature `[i32] -> []`,
+    /// shared exactly when the spawn is. See component model [explanation]
+    /// for more details.
     ///
     /// [explanation]: https://github.com/WebAssembly/component-model/blob/main/design/mvp/CanonicalABI.md#-canon-threadspawn-ref
     fn validate_spawn_type(
         &self,
+        shared: bool,
         func_ty_index: u32,
         types: &TypeAlloc,
         offset: u64,
@@ -2493,8 +2511,11 @@ impl ComponentState {
             ComponentCoreTypeId::Module(_) => bail!(offset, "expected a core function type"),
         };
         let sub_ty = &types[core_type_id];
-        if !sub_ty.composite_type.shared {
-            bail!(offset, "spawn type must be shared");
+        if sub_ty.composite_type.shared != shared {
+            if shared {
+                bail!(offset, "spawn type must be shared");
+            }
+            bail!(offset, "spawn type must not be shared without `shared`");
         }
         match &sub_ty.composite_type.inner {
             CompositeInnerType::Func(func_ty) => {
@@ -2513,7 +2534,12 @@ impl ComponentState {
         Ok(core_type_id)
     }
 
-    fn thread_available_parallelism(&mut self, types: &mut TypeAlloc, offset: u64) -> Result<()> {
+    fn thread_available_parallelism(
+        &mut self,
+        shared: bool,
+        types: &mut TypeAlloc,
+        offset: u64,
+    ) -> Result<()> {
         require_feature::shared_everything_threads(
             self.features,
             "`thread.available_parallelism` requires the shared-everything-threads proposal",
@@ -2521,7 +2547,7 @@ impl ComponentState {
         )?;
 
         let func_ty = FuncType::new([], [ValType::I32]);
-        let core_ty = SubType::func(func_ty, true);
+        let core_ty = SubType::func(func_ty, shared);
         let id = types.intern_sub_type(core_ty, offset)?;
         self.core_funcs.push(id);
 

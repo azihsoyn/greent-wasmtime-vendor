@@ -36,7 +36,9 @@ use std::path;
 use std::sync::{Arc, Mutex};
 use wasmparser::{FuncValidatorAllocations, FunctionBody};
 use wasmtime_environ::error::{Context as _, Result};
-use wasmtime_environ::obj::{ELF_WASMTIME_EXCEPTIONS, ELF_WASMTIME_FRAMES};
+use wasmtime_environ::obj::{
+    ELF_WASMTIME_EXCEPTIONS, ELF_WASMTIME_FRAMES, ELF_WASMTIME_GC_SAFEPOINTS,
+};
 use wasmtime_environ::{
     Abi, AddressMapSection, BuiltinFunctionIndex, CacheStore, CallSite, CompileError,
     CompiledFunctionBody, DefinedFuncIndex, FlagValue, FrameInstPos, FrameStackShape,
@@ -1159,6 +1161,8 @@ impl wasmtime_environ::Compiler for Compiler {
 
         let mut breakpoint_table: Vec<(StaticModuleIndex, ModulePC, Range<u32>)> = Vec::new();
         let mut nop_units = None;
+        // greent patch: text ranges of the GC safepoint sites.
+        let mut gc_safepoint_table: Vec<Range<u32>> = Vec::new();
 
         let mut ret = Vec::with_capacity(funcs.len());
         for (i, (sym, _key, func)) in funcs.iter().enumerate() {
@@ -1207,6 +1211,14 @@ impl wasmtime_environ::Compiler for Compiler {
                 )?;
                 nop_units.get_or_insert_with(|| func.buffer.nop_units.clone());
             }
+            if !func.gc_safepoint_sites.is_empty() {
+                let start = u32::try_from(range.start).unwrap();
+                gc_safepoint_table.extend(
+                    func.gc_safepoint_sites()
+                        .map(|site| site.start + start..site.end + start),
+                );
+                nop_units.get_or_insert_with(|| func.buffer.nop_units.clone());
+            }
             builder.append_padding(self.linkopts.padding_between_functions);
 
             let info = FunctionLoc {
@@ -1223,8 +1235,9 @@ impl wasmtime_environ::Compiler for Compiler {
         // for breakpoint metadata indexed by that module and PC.
         breakpoint_table.sort_by_key(|(module, wasm_pc, _text_range)| (*module, *wasm_pc));
 
+        let mut gc_safepoint_data = Vec::new();
         builder.finish(|text| {
-            if !breakpoint_table.is_empty() {
+            if !breakpoint_table.is_empty() || !gc_safepoint_table.is_empty() {
                 let nop_units = nop_units.as_ref().unwrap();
                 let fill_with_nops = |mut slice: &mut [u8]| {
                     while !slice.is_empty() {
@@ -1246,6 +1259,18 @@ impl wasmtime_environ::Compiler for Compiler {
                     frame_tables.add_breakpoint_patch(*module, *wasm_pc, text_range.start, text);
                     fill_with_nops(text);
                 }
+
+                // greent patch: keep each site's linked call and its NOPs.
+                for text_range in &gc_safepoint_table {
+                    let start = usize::try_from(text_range.start).unwrap();
+                    let end = usize::try_from(text_range.end).unwrap();
+                    let text = &mut text[start..end];
+                    gc_safepoint_data.extend_from_slice(&text_range.start.to_le_bytes());
+                    gc_safepoint_data.push(u8::try_from(text.len()).unwrap());
+                    gc_safepoint_data.extend_from_slice(text);
+                    fill_with_nops(text);
+                    gc_safepoint_data.extend_from_slice(text);
+                }
             }
         });
 
@@ -1263,6 +1288,15 @@ impl wasmtime_environ::Compiler for Compiler {
         exception_tables.serialize(|bytes| {
             obj.append_section_data(exception_section, bytes, 1);
         });
+
+        if !gc_safepoint_data.is_empty() {
+            let section = obj.add_section(
+                obj.segment_name(StandardSegment::Data).to_vec(),
+                ELF_WASMTIME_GC_SAFEPOINTS.as_bytes().to_vec(),
+                SectionKind::ReadOnlyData,
+            );
+            obj.append_section_data(section, &gc_safepoint_data, 1);
+        }
 
         if self.tunables.debug_guest {
             let frame_table_section = obj.add_section(

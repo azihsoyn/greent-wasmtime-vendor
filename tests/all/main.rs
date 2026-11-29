@@ -84,6 +84,8 @@ mod traps;
 mod types;
 mod unrooted;
 mod wait_notify;
+mod waitqueue;
+mod gc_safepoints;
 mod winch_engine_features;
 mod winch_tail_calls;
 

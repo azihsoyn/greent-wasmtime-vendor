@@ -45,6 +45,30 @@ pub(crate) struct StoreGcData {
     pending_exception: Option<VMGcRef>,
 }
 
+/// greent patch: the embedder's stop-the-world for a [`SharedGcHeap`]. A store
+/// whose allocation finds the heap full awaits [`stop`](Self::stop); if it is
+/// to collect, it does, then awaits [`resume`](Self::resume).
+///
+/// Every store the collection stops must be at a safepoint: outside wasm, or
+/// in a call out of wasm (a host function or libcall, including an epoch
+/// callback), never stopped by a signal in a wasm function body, which has no
+/// stack map. The awaiting store is at one too: a store whose fiber suspends
+/// in these futures may count as stopped.
+///
+/// `blocking`: the store cannot suspend (it is not running on a fiber), so the
+/// future must be ready when first polled, blocking the thread as needed.
+#[cfg(feature = "gc-copying")]
+pub trait StopTheWorld: Send + Sync {
+    /// Resolves to true once no other store attached to the heap runs wasm
+    /// and this one is to collect, or to false once another store's
+    /// collection has ended (the allocation is then tried again).
+    fn stop(&self, blocking: bool) -> core::pin::Pin<alloc::boxed::Box<dyn Future<Output = bool> + Send + '_>>;
+
+    /// After this store's collection: lets the other stores run again, and
+    /// resolves once this one may run wasm again.
+    fn resume(&self, blocking: bool) -> core::pin::Pin<alloc::boxed::Box<dyn Future<Output = ()> + Send + '_>>;
+}
+
 /// greent patch: a GC heap that several stores of one engine share, so that GC
 /// objects (shared structs and arrays) can pass between the threads running
 /// them. It needs the copying collector, never moves or grows, and is not
@@ -76,13 +100,11 @@ impl SharedGcHeap {
         self.inner.len()
     }
 
-    /// Collect the heap, when an allocation finds its active half full, by
-    /// calling `f` with the collection: `f` must run it while no other store
-    /// attached to the heap runs wasm, each stopped at a safepoint (outside
-    /// wasm, or in a host call or libcall such as an epoch callback; never
-    /// stopped by a signal inside a wasm function). Without it, allocation
-    /// fails once half the heap is used.
-    pub fn set_stop_the_world(&self, f: alloc::sync::Arc<vm::StopTheWorld>) {
+    /// Collect the heap, when an allocation finds its active half full, once
+    /// `f` has stopped every other store attached to it (see
+    /// [`StopTheWorld`]). Without it, allocation fails once half the heap is
+    /// used.
+    pub fn set_stop_the_world(&self, f: alloc::sync::Arc<dyn StopTheWorld>) {
         self.inner.set_stop_the_world(f);
     }
 
@@ -754,6 +776,13 @@ impl StoreOpaque {
         Ok(())
     }
 
+    /// greent patch: whether this store's GC heap is shared with other stores
+    /// (`Store::set_shared_gc_heap`).
+    #[cfg(feature = "gc-copying")]
+    pub(crate) fn has_shared_gc_heap(&self) -> bool {
+        self.gc_store.as_deref().is_some_and(|gc| gc.gc_heap.get().is_shared())
+    }
+
     /// greent patch: stop being a store whose roots a collection of the shared
     /// GC heap traces, before the store is torn down.
     #[cfg(feature = "gc-copying")]
@@ -770,7 +799,7 @@ impl StoreOpaque {
     /// greent patch: collect the shared GC heap through the embedder's
     /// stop-the-world, if it set one; else leave it to fill up.
     #[cfg(feature = "gc-copying")]
-    fn collect_shared_gc_heap(&mut self) -> Result<()> {
+    async fn collect_shared_gc_heap(&mut self, asyncness: Asyncness) -> Result<()> {
         let Some(shared) = self
             .gc_store
             .as_deref()
@@ -782,13 +811,15 @@ impl StoreOpaque {
             log::trace!("not collecting a shared GC heap without a stop-the-world");
             return Ok(());
         };
+        let blocking = asyncness == Asyncness::No;
+        if !stop_the_world.stop(blocking).await {
+            return Ok(());
+        }
         let requester = SendSyncPtr::new(NonNull::from(&mut *self));
-        let mut result = Ok(());
-        stop_the_world(&mut || {
-            // SAFETY: the stop-the-world keeps every other store of the heap
-            // at a safepoint, and this one is in this call.
-            result = unsafe { Self::collect_shared(&shared, requester) };
-        });
+        // SAFETY: the stop-the-world keeps every other store of the heap at a
+        // safepoint, and this one is in this call.
+        let result = unsafe { Self::collect_shared(&shared, requester) };
+        stop_the_world.resume(blocking).await;
         result
     }
 
@@ -866,7 +897,7 @@ impl StoreOpaque {
         // greent patch: other stores' roots point into a shared heap too.
         if self.gc_store.as_deref().unwrap().gc_heap.get().is_shared() {
             #[cfg(feature = "gc-copying")]
-            return self.collect_shared_gc_heap();
+            return self.collect_shared_gc_heap(asyncness).await;
             #[cfg(not(feature = "gc-copying"))]
             return Ok(());
         }

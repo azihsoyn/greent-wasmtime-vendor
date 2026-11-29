@@ -245,6 +245,16 @@ impl MmapVec {
         unsafe { mmap.make_readwrite(range.start..range.end) }
     }
 
+    /// greent patch: the start of this memory, for writes once `range` was
+    /// made read-write with `make_readwrite`, if Wasmtime maps it itself.
+    #[cfg(has_virtual_memory)]
+    pub fn mapped_ptr(&self) -> Option<*mut u8> {
+        match self {
+            MmapVec::Mmap { mmap, .. } => Some(mmap.as_mut_ptr()),
+            MmapVec::ExternallyOwned { .. } => None,
+        }
+    }
+
     /// Returns the underlying file that this mmap is mapping, if present.
     #[cfg(feature = "std")]
     pub fn original_file(&self) -> Option<&Arc<File>> {
