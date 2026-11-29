@@ -860,6 +860,14 @@ impl std::hash::Hash for HashedEngineCompileEnv<'_> {
         self.0.features().hash(hasher);
         config.wmemcheck.hash(hasher);
         config.external_cache_key().hash(hasher);
+        // greent patch: Cranelift's `GREENT_CRANELIFT_*` switches change the
+        // code it generates, so a cached module compiled under others is not
+        // reused.
+        let mut switches: Vec<_> = std::env::vars_os()
+            .filter(|(k, _)| k.as_encoded_bytes().starts_with(b"GREENT_CRANELIFT_"))
+            .collect();
+        switches.sort();
+        switches.hash(hasher);
 
         // Catch accidental bugs of reusing across crate versions.
         config.module_version.hash(hasher);

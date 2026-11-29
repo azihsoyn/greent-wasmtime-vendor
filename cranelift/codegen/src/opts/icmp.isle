@@ -715,3 +715,31 @@
       (simplify (ne (fits_in_64 (ty_int ty)) (band ty x (iconst_u ty mask)) (all_zero ty)))
       (if-let true (u64_eq mask (ty_smin ty)))
       (slt ty x (all_zero ty)))
+
+;; greent patch (on unless `GREENT_CRANELIFT_MASK_CMP=0`): compare high bits by shifting
+;; them down instead of masking the low ones away, e.g.
+;; `x & 0xffffffff00000000 == 0x600000000` as `x >> 32 == 6` (a small
+;; immediate instead of two 64-bit constants). Holds for equality and the
+;; unsigned orders when the constant has no bits below the mask.
+(decl pure partial high_mask_shift (Type u64 u64) u64)
+(extern constructor high_mask_shift high_mask_shift)
+(decl pure u64_shr_greent (Type u64 u64) u64)
+(extern constructor u64_shr_greent u64_shr_greent)
+(rule (simplify (eq ty (band bty x (iconst_u bty mask)) (iconst_u bty k)))
+      (if-let s (high_mask_shift bty mask k))
+      (eq ty (ushr bty x (iconst_u bty s)) (iconst_u bty (u64_shr_greent bty k s))))
+(rule (simplify (ne ty (band bty x (iconst_u bty mask)) (iconst_u bty k)))
+      (if-let s (high_mask_shift bty mask k))
+      (ne ty (ushr bty x (iconst_u bty s)) (iconst_u bty (u64_shr_greent bty k s))))
+(rule (simplify (ult ty (band bty x (iconst_u bty mask)) (iconst_u bty k)))
+      (if-let s (high_mask_shift bty mask k))
+      (ult ty (ushr bty x (iconst_u bty s)) (iconst_u bty (u64_shr_greent bty k s))))
+(rule (simplify (ule ty (band bty x (iconst_u bty mask)) (iconst_u bty k)))
+      (if-let s (high_mask_shift bty mask k))
+      (ule ty (ushr bty x (iconst_u bty s)) (iconst_u bty (u64_shr_greent bty k s))))
+(rule (simplify (ugt ty (band bty x (iconst_u bty mask)) (iconst_u bty k)))
+      (if-let s (high_mask_shift bty mask k))
+      (ugt ty (ushr bty x (iconst_u bty s)) (iconst_u bty (u64_shr_greent bty k s))))
+(rule (simplify (uge ty (band bty x (iconst_u bty mask)) (iconst_u bty k)))
+      (if-let s (high_mask_shift bty mask k))
+      (uge ty (ushr bty x (iconst_u bty s)) (iconst_u bty (u64_shr_greent bty k s))))
