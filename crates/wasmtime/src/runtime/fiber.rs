@@ -97,6 +97,15 @@ pub(crate) struct AsyncState {
     pub(crate) live_fibers: u32,
     pub(crate) max_fibers: u32,
 
+    /// greent patch: this store's fiber while it is suspended and can be
+    /// resumed by `BlockingContext::handoff` from another store's fiber.
+    /// Points into the pinned `FiberFuture` that owns the fiber.
+    pub(crate) parked_fiber: Option<NonNull<StoreFiber<'static>>>,
+
+    /// greent patch: while this store's fiber is installed, the slot of the
+    /// `resume_fiber` call it (transitively) returns to; see `Installed`.
+    pub(crate) installed_slot: Option<NonNull<core::cell::Cell<Installed>>>,
+
     /// Whether or not this store has async host functions defined somewhere
     /// within it or some other store-related configuration (e.g. epochs
     /// yielding) which requires that wasm is executed on a fiber, thus async
@@ -122,6 +131,8 @@ impl Default for AsyncState {
             last_fiber_stack: None,
             live_fibers: 0,
             max_fibers: 64,
+            parked_fiber: None,
+            installed_slot: None,
             async_required: false,
         }
     }
@@ -315,6 +326,80 @@ impl<'a, 'b> BlockingContext<'a, 'b> {
         }
     }
 
+    /// greent patch: like `block_on` over a poll function, but when the poll is
+    /// pending `pick` may name another store whose fiber is parked; this fiber
+    /// then switches straight to it instead of returning to its resumer.
+    pub(crate) fn block_on_handoff<R>(
+        &mut self,
+        store: &mut StoreOpaque,
+        mut poll: impl FnMut(&mut Context<'_>) -> Poll<R> + Send,
+        mut pick: impl FnMut() -> Option<(HandoffTarget, NonNull<Context<'static>>)> + Send,
+    ) -> Result<R> {
+        loop {
+            match poll(self.future_cx.as_mut().unwrap()) {
+                Poll::Ready(v) => break Ok(v),
+                Poll::Pending => match pick() {
+                    Some((to, cx)) => self.handoff(store, to, cx)?,
+                    None => self.suspend(StoreFiberYield::KeepStore)?,
+                },
+            }
+        }
+    }
+
+    /// greent patch: park the running fiber (of `store`) exactly as its
+    /// resumer would after a normal suspension, install the parked fiber of
+    /// `to` exactly as `resume_fiber` would, and switch to it directly. `to`
+    /// inherits this fiber's resumer. Returns once this fiber is resumed again,
+    /// by `resume_fiber` or by another handoff.
+    #[cfg(all(unix, any(target_arch = "aarch64", target_arch = "x86_64")))]
+    fn handoff(
+        &mut self,
+        store: &mut StoreOpaque,
+        to: HandoffTarget,
+        cx: NonNull<Context<'static>>,
+    ) -> Result<()> {
+        let slot = store
+            .fiber_async_state_mut()
+            .installed_slot
+            .expect("handoff from a fiber that is not installed");
+        // SAFETY: the slot lives on the frame of the `resume_fiber` call this
+        // fiber returns to, which stays suspended below us while we run.
+        let me = unsafe { slot.as_ref().get() };
+        debug_assert!(ptr::eq(me.store.as_ptr(), store));
+        // SAFETY: `to` is a live store whose fiber is parked and owned by the
+        // caller (nobody else polls it), see `HandoffTarget`.
+        let to_store = unsafe { &mut *to.0.as_ptr() };
+        assert!(!ptr::eq(to_store, store), "handoff to the running store");
+        let to_fiber_ptr = to_store
+            .fiber_async_state_mut()
+            .parked_fiber
+            .take()
+            .expect("handoff target has no parked fiber");
+        unsafe {
+            let me_fiber = &mut *me.fiber.as_ptr();
+            let to_fiber = &mut *to_fiber_ptr.as_ptr();
+            handoff_swap(store, me_fiber, to_store, to_fiber, slot);
+            store.fiber_async_state_mut().parked_fiber = Some(me.fiber);
+            slot.as_ref().set(Installed { store: to.0, fiber: to_fiber_ptr });
+
+            self.future_cx.take();
+            let raw_to: *const WasmtimeFiber<'static> = to_fiber.fiber().unwrap();
+            let mut resumed = self.suspend.handoff(&*raw_to, Ok(cx))?;
+            self.future_cx = Some(change_context_lifetime(resumed.as_mut()));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(all(unix, any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    fn handoff(
+        &mut self,
+        _store: &mut StoreOpaque,
+        _to: HandoffTarget,
+        _cx: NonNull<Context<'static>>,
+    ) -> Result<()> {
+        unreachable!("greent handoff is only implemented on aarch64 and x86_64 unix")
+    }
+
     /// Suspend this fiber with `yield_` as the reason.
     ///
     /// This function will suspend the current fiber and only return after the
@@ -442,6 +527,123 @@ pub(crate) struct StoreFiber<'a> {
     /// Any attempt to resume a fiber with a different store than the one with
     /// which it was created will panic.
     id: StoreId,
+    /// greent patch: the resumer-side values saved by `install`, kept here
+    /// rather than on `resume_fiber`'s frame so a handoff can restore them on
+    /// the fiber's own stack. `Some` exactly while the fiber is installed.
+    prior: Option<SendPrior>,
+    /// greent patch: the result of a fiber that finished while running as a
+    /// handoff target; the next `resume_fiber` returns it without resuming.
+    completed: Option<WasmtimeComplete>,
+}
+
+/// greent patch: `PriorFiberResumeState` holds raw pointers; it is only
+/// present while the fiber is installed on the current thread, during which
+/// the `StoreFiber` cannot move to another thread.
+struct SendPrior(PriorFiberResumeState);
+unsafe impl Send for SendPrior {}
+unsafe impl Sync for SendPrior {}
+
+/// greent patch: a store whose parked fiber another fiber may hand off to.
+///
+/// # Safety (for users)
+///
+/// The store must outlive every use, and while a handoff to it is possible
+/// the caller must own it exclusively: nothing may poll or resume its fiber
+/// except through the handoff.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct HandoffTarget(NonNull<StoreOpaque>);
+unsafe impl Send for HandoffTarget {}
+unsafe impl Sync for HandoffTarget {}
+
+impl HandoffTarget {
+    /// Whether the store has a fiber parked and ready for a handoff.
+    ///
+    /// # Safety
+    ///
+    /// See [`HandoffTarget`].
+    pub unsafe fn is_parked(self) -> bool {
+        unsafe { (*self.0.as_ptr()).fiber_async_state_mut().parked_fiber.is_some() }
+    }
+}
+
+impl<T> crate::Store<T> {
+    /// greent patch: a handle other fibers can hand off to; see [`HandoffTarget`].
+    pub fn handoff_target(&mut self) -> HandoffTarget {
+        let opaque: &mut StoreOpaque = crate::AsContextMut::as_context_mut(self).0;
+        HandoffTarget(NonNull::from(opaque))
+    }
+}
+
+/// greent patch: which fiber is installed (its state swapped into its store
+/// and TLS) under a given `resume_fiber` call. The slot lives on that call's
+/// stack; the installed store points at it (`AsyncState::installed_slot`) so a
+/// handoff can update it. Whichever fiber returns to the resumer is the one in
+/// the slot, which after handoffs may not be the one it resumed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Installed {
+    store: NonNull<StoreOpaque>,
+    fiber: NonNull<StoreFiber<'static>>,
+}
+
+type InstalledSlot = NonNull<core::cell::Cell<Installed>>;
+
+/// greent patch: swap a parked fiber's state into its store and TLS.
+unsafe fn install(store: &mut StoreOpaque, fiber: &mut StoreFiber<'_>, slot: InstalledSlot) {
+    let state = store.fiber_async_state_mut();
+    state.parked_fiber = None;
+    state.installed_slot = Some(slot);
+    let prior = unsafe { fiber.state.take().unwrap().into_inner().replace(store, fiber) };
+    fiber.prior = Some(SendPrior(prior));
+}
+
+/// greent patch: park `me` and install `to` exactly as `uninstall` + `install`
+/// would, but swapping the TLS activation chains in one pass (one TLS write).
+unsafe fn handoff_swap(
+    me_store: &mut StoreOpaque,
+    me_fiber: &mut StoreFiber<'_>,
+    to_store: &mut StoreOpaque,
+    to_fiber: &mut StoreFiber<'_>,
+    slot: InstalledSlot,
+) {
+    unsafe {
+        let (me_prev_tls, me_rest) =
+            me_fiber.prior.take().expect("running fiber saved its prior state").0.split();
+        let FiberResumeState { tls: to_tls, mpk, stack_limit, executor } =
+            to_fiber.state.take().unwrap().into_inner();
+        let (me_tls, to_prev_tls) = AsyncWasmCallState::handoff(me_prev_tls, to_tls);
+
+        me_fiber.state = Some(me_rest.restore(me_store, me_tls).into());
+        me_store.fiber_async_state_mut().installed_slot = None;
+
+        let to_state = to_store.fiber_async_state_mut();
+        to_state.parked_fiber = None;
+        to_state.installed_slot = Some(slot);
+        let prior = install_rest(to_store, to_fiber, to_prev_tls, mpk, stack_limit, executor);
+        to_fiber.prior = Some(SendPrior(prior));
+    }
+}
+
+/// greent patch: undo `install` for the fiber that just returned to a
+/// resumer, and park it (or release its stack if it finished).
+unsafe fn uninstall(back: Installed, finished: bool) {
+    unsafe {
+        let store = &mut *back.store.as_ptr();
+        let fiber = &mut *back.fiber.as_ptr();
+        store.fiber_async_state_mut().installed_slot = None;
+        let prior = fiber.prior.take().expect("installed fiber saved its prior state").0;
+        fiber.state = Some(prior.replace(store).into());
+        fiber.fiber().unwrap().clear_resume_slot();
+        if finished {
+            fiber.fiber().unwrap().set_done(true);
+            let stack = fiber.take_fiber_stack().unwrap();
+            store.deallocate_fiber_stack(stack);
+        } else {
+            if let Some(range) = fiber.fiber().unwrap().stack().range() {
+                AsyncWasmCallState::assert_current_state_not_in_range(range);
+            }
+            store.fiber_async_state_mut().parked_fiber = Some(back.fiber);
+        }
+    }
 }
 
 struct RawFiber<'a>(WasmtimeFiber<'a>);
@@ -621,33 +823,46 @@ impl FiberResumeState {
         store: &mut StoreOpaque,
         fiber: &mut StoreFiber<'_>,
     ) -> PriorFiberResumeState {
-        let tls = unsafe { self.tls.push() };
-        let mpk = swap_mpk_states(self.mpk);
-        let async_guard_range = fiber
-            .fiber()
-            .unwrap()
-            .stack()
-            .guard_range()
-            .unwrap_or(ptr::null_mut()..ptr::null_mut());
-        let mut executor = self.executor;
-        store.swap_executor(&mut executor);
-        PriorFiberResumeState {
-            tls,
-            mpk,
-            executor,
-            stack_limit: store.replace_stack_limit(self.stack_limit),
-            async_guard_range: store.replace_async_guard_range(async_guard_range),
-
-            // The current suspend/future_cx are always null upon resumption, so
-            // insert null. Save the old values through to get preserved across
-            // this resume/suspend.
-            current_suspend: store.replace_current_suspend(None),
-            current_future_cx: store.replace_current_future_cx(None),
-        }
+        let FiberResumeState { tls, mpk, stack_limit, executor } = self;
+        let tls = unsafe { tls.push() };
+        unsafe { install_rest(store, fiber, tls, mpk, stack_limit, executor) }
     }
 
     fn dispose(self) {
         self.tls.assert_null();
+    }
+}
+
+/// greent patch: `FiberResumeState::replace` other than pushing the TLS chain.
+unsafe fn install_rest(
+    store: &mut StoreOpaque,
+    fiber: &mut StoreFiber<'_>,
+    tls: crate::runtime::vm::PreviousAsyncWasmCallState,
+    mpk: Option<ProtectionMask>,
+    stack_limit: usize,
+    executor: Executor,
+) -> PriorFiberResumeState {
+    let mpk = swap_mpk_states(mpk);
+    let async_guard_range = fiber
+        .fiber()
+        .unwrap()
+        .stack()
+        .guard_range()
+        .unwrap_or(ptr::null_mut()..ptr::null_mut());
+    let mut executor = executor;
+    store.swap_executor(&mut executor);
+    PriorFiberResumeState {
+        tls,
+        mpk,
+        executor,
+        stack_limit: store.replace_stack_limit(stack_limit),
+        async_guard_range: store.replace_async_guard_range(async_guard_range),
+
+        // The current suspend/future_cx are always null upon resumption, so
+        // insert null. Save the old values through to get preserved across
+        // this resume/suspend.
+        current_suspend: store.replace_current_suspend(None),
+        current_future_cx: store.replace_current_future_cx(None),
     }
 }
 
@@ -694,7 +909,43 @@ struct PriorFiberResumeState {
 
 impl PriorFiberResumeState {
     unsafe fn replace(self, store: &mut StoreOpaque) -> FiberResumeState {
-        let tls = unsafe { self.tls.restore() };
+        let (tls, rest) = self.split();
+        let tls = unsafe { tls.restore() };
+        unsafe { rest.restore(store, tls) }
+    }
+
+    /// greent patch: separate the TLS part (see `handoff_swap`).
+    fn split(self) -> (crate::runtime::vm::PreviousAsyncWasmCallState, PriorRest) {
+        let PriorFiberResumeState {
+            tls,
+            mpk,
+            stack_limit,
+            async_guard_range,
+            current_suspend,
+            current_future_cx,
+            executor,
+        } = self;
+        let rest = PriorRest { mpk, stack_limit, async_guard_range, current_suspend, current_future_cx, executor };
+        (tls, rest)
+    }
+}
+
+/// greent patch: `PriorFiberResumeState` without its TLS part.
+struct PriorRest {
+    mpk: Option<ProtectionMask>,
+    stack_limit: usize,
+    async_guard_range: Range<*mut u8>,
+    current_suspend: Option<NonNull<WasmtimeSuspend>>,
+    current_future_cx: Option<NonNull<Context<'static>>>,
+    executor: Executor,
+}
+
+impl PriorRest {
+    unsafe fn restore(
+        self,
+        store: &mut StoreOpaque,
+        tls: crate::runtime::vm::AsyncWasmCallState,
+    ) -> FiberResumeState {
         let mpk = swap_mpk_states(self.mpk);
         // No need to save `_my_guard` since we can re-infer it from the fiber
         // that this state is attached to.
@@ -742,65 +993,33 @@ fn resume_fiber<'a>(
 ) -> Result<WasmtimeComplete, StoreFiberYield> {
     assert_eq!(store.id(), fiber.id);
 
-    struct Restore<'a, 'b> {
-        store: &'b mut StoreOpaque,
-        fiber: &'b mut StoreFiber<'a>,
-        state: Option<PriorFiberResumeState>,
+    // greent patch: a fiber that finished while running as a handoff target.
+    if let Some(done) = fiber.completed.take() {
+        return Ok(done);
     }
 
-    impl Drop for Restore<'_, '_> {
-        fn drop(&mut self) {
-            self.fiber.state =
-                Some(unsafe { self.state.take().unwrap().replace(self.store).into() });
-
-            // Return a fiber's stack back to the store once it has completed.
-            if self.fiber.fiber().unwrap().done() {
-                let stack = self.fiber.take_fiber_stack().unwrap();
-                self.store.deallocate_fiber_stack(stack);
-            }
-        }
-    }
-    let result = unsafe {
-        let prev = fiber
-            .state
-            .take()
-            .unwrap()
-            .into_inner()
-            .replace(store, fiber);
-        let restore = Restore {
-            store,
-            fiber,
-            state: Some(prev),
-        };
-        restore.fiber.fiber().unwrap().resume(result)
+    // greent patch: the prior state lives in the fiber (see `install`), and
+    // whichever fiber comes back is the installed one, which after handoffs
+    // may belong to another store. A panic out of the fiber leaves its state
+    // installed (Wasmtime restored it in a `Drop`); greent aborts on that.
+    let me = Installed {
+        store: NonNull::from(&mut *store),
+        fiber: NonNull::from(&mut *fiber).cast(),
     };
-
-    match &result {
-        // The fiber has finished, nothing more to do.
-        Ok(_) => {}
-
-        // The fiber has not yet finished, so it stays as-is.
-        Err(_) => {
-            // If `Err` is returned that means the fiber suspended, so we
-            // propagate that here.
-            //
-            // An additional safety check is performed when leaving this
-            // function to help bolster the guarantees of `unsafe impl Send`
-            // above. Notably this future may get re-polled on a different
-            // thread. Wasmtime's thread-local state points to the stack,
-            // however, meaning that it would be incorrect to leave a pointer in
-            // TLS when this function returns. This function performs a runtime
-            // assert to verify that this is the case, notably that the one TLS
-            // pointer Wasmtime uses is not pointing anywhere within the
-            // stack. If it is then that's a bug indicating that TLS management
-            // in Wasmtime is incorrect.
-            if let Some(range) = fiber.fiber().unwrap().stack().range() {
-                AsyncWasmCallState::assert_current_state_not_in_range(range);
-            }
-        }
+    let raw: *const WasmtimeFiber<'a> = fiber.fiber().unwrap();
+    let slot = core::cell::Cell::new(me);
+    unsafe { install(store, fiber, NonNull::from(&slot)) };
+    let result = unsafe { (*raw).resume_any(result) };
+    let back = slot.get();
+    unsafe { uninstall(back, result.is_ok()) };
+    if back == me {
+        return result;
     }
-
-    result
+    // `fiber` handed off and is parked; `back` belongs to another store.
+    if let Ok(done) = result {
+        unsafe { (*back.fiber.as_ptr()).completed = Some(done) };
+    }
+    Err(StoreFiberYield::KeepStore)
 }
 
 /// Create a new `StoreFiber` which runs the specified closure.
@@ -899,6 +1118,8 @@ where
         engine,
         id,
         fiber: Some(RawFiber(fiber).into()),
+        prior: None,
+        completed: None,
     })
 }
 

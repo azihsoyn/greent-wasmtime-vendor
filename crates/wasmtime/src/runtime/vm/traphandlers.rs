@@ -1429,6 +1429,15 @@ pub(crate) mod tls {
         pub fn get() -> Ptr {
             tls_get().0
         }
+
+        /// greent patch: read the head once, compute the new head, write it
+        /// once. The thread must already be initialized (it is running wasm).
+        #[cfg_attr(feature = "async", inline(never))] // see module docs
+        pub fn update(f: impl FnOnce(Ptr) -> Ptr) {
+            let (head, initialized) = tls_get();
+            debug_assert!(initialized);
+            tls_set(f(head), true);
+        }
     }
 
     pub use raw::initialize as tls_eager_initialize;
@@ -1527,6 +1536,49 @@ pub(crate) mod tls {
         /// Performs a runtime check that this state is indeed null.
         pub fn assert_null(&self) {
             assert!(self.state.is_null());
+        }
+
+        /// greent patch: `prev.restore()` immediately followed by `next.push()`,
+        /// for a fiber handoff where nothing observes the state in between.
+        /// Both activation chains are relinked locally and the TLS head is
+        /// written once instead of once per activation. Returns what those
+        /// two calls return: the chain to save for the fiber being parked,
+        /// and the head to restore when `next` is parked later.
+        pub unsafe fn handoff(
+            prev: PreviousAsyncWasmCallState,
+            next: AsyncWasmCallState,
+        ) -> (AsyncWasmCallState, PreviousAsyncWasmCallState) {
+            let thread_head = prev.state;
+            core::mem::forget(prev);
+            let mut saved = AsyncWasmCallState::new();
+            raw::update(|mut cur| unsafe {
+                // `restore`: pop activations (youngest first) down to `thread_head`,
+                // relinking them oldest-to-youngest through `prev`.
+                while cur != thread_head {
+                    let below = (*cur).prev.replace(core::ptr::null());
+                    if let Some(younger) = saved.state.as_ref() {
+                        (*cur).prev.set(younger);
+                    }
+                    saved.state = cur;
+                    cur = below;
+                }
+                if let Some(oldest) = saved.state.as_ref() {
+                    oldest.swap();
+                }
+                // `push`: put `next`'s activations (oldest first) on `thread_head`.
+                if let Some(oldest) = next.state.as_ref() {
+                    oldest.swap();
+                }
+                let mut head = thread_head;
+                let mut ptr = next.state;
+                while let Some(state) = ptr.as_ref() {
+                    ptr = state.prev.replace(core::ptr::null());
+                    state.prev.set(head);
+                    head = state;
+                }
+                head
+            });
+            (saved, PreviousAsyncWasmCallState { state: thread_head })
         }
 
         /// Asserts that the current CallThreadState pointer, if present, is not

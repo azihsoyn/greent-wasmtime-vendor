@@ -2060,6 +2060,28 @@ impl<T> Caller<'_, T> {
             .with_blocking(|_store, cx| cx.block_on(core::future::poll_fn(poll)))
     }
 
+    /// greent patch: like [`Caller::block_on_poll`], but while `poll` is
+    /// pending `pick` may return another store whose fiber is parked (with
+    /// the `Context` to resume it with); the calling fiber then switches
+    /// straight to that fiber instead of returning to its resumer.
+    ///
+    /// # Safety
+    ///
+    /// Every target returned by `pick` must satisfy [`crate::HandoffTarget`]'s
+    /// contract, be parked (`is_parked`), and its `Context` must stay valid
+    /// until that fiber suspends again.
+    #[cfg(feature = "async")]
+    pub unsafe fn block_on_poll_handoff<R>(
+        &mut self,
+        poll: impl FnMut(&mut core::task::Context<'_>) -> core::task::Poll<R> + Send,
+        pick: impl FnMut() -> Option<(crate::HandoffTarget, NonNull<core::task::Context<'static>>)> + Send,
+    ) -> Result<R> {
+        self.store.as_context_mut().with_blocking(|store, cx| {
+            let opaque: &mut StoreOpaque = store.0;
+            cx.block_on_handoff(opaque, poll, pick)
+        })
+    }
+
     fn sub_caller(&mut self) -> Caller<'_, T> {
         Caller {
             store: self.store.as_context_mut(),
