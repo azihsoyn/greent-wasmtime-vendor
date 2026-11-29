@@ -443,6 +443,19 @@ unsafe fn table_grow(
     delta: u64,
 ) -> Result<TableGrowResult> {
     let defined_table_index = DefinedTableIndex::from_u32(defined_table_index);
+    // greent patch: threads of other stores may be reading a shared table
+    // while it grows, and growing moves its elements. With the pinned store
+    // context its growth fails instead, which `table.grow` may.
+    if store.engine().tunables().pinned_store_context
+        && let Some(vmctx) = store.pinned_host_vmctx
+    {
+        // SAFETY: the vmctx is of the instance that called this libcall.
+        let caller = unsafe { vm::Instance::from_vmctx(vmctx.as_non_null()).as_ref() };
+        let module = caller.env_module();
+        if module.tables[module.table_index(defined_table_index)].shared {
+            return Ok(TableGrowResult(None));
+        }
+    }
     let object = Growable::Table(instance, defined_table_index);
     let growth = match store.rr_growth_begin(object, delta)? {
         // Replay fails the growth without attempting it, as it failed when
@@ -901,10 +914,31 @@ fn memory_atomic_notify(
     count: u32,
 ) -> Result<u32, Trap> {
     let memory = DefinedMemoryIndex::from_u32(memory_index);
+    if let Some(shared) = callers_shared_memory(store, memory) {
+        return shared.atomic_notify(addr_index, count);
+    }
     store
         .instance_mut(instance)
         .get_defined_memory_mut(memory)
         .atomic_notify(addr_index, count)
+}
+
+/// greent patch: the calling instance's memory `memory` if it is shared, with
+/// `pinned_store_context`. The instance may be another store's, so it is only
+/// reached through `&`, which is enough for a shared memory (as in
+/// `memory_grow`); an unshared memory's instance is never another store's.
+fn callers_shared_memory<'a>(
+    store: &mut dyn VMStore,
+    memory: DefinedMemoryIndex,
+) -> Option<&'a crate::runtime::vm::SharedMemory> {
+    if !store.engine().tunables().pinned_store_context {
+        return None;
+    }
+    let vmctx = store.pinned_host_vmctx?;
+    // SAFETY: the vmctx is of the instance that called this libcall, which
+    // outlives the call.
+    let instance = unsafe { vm::Instance::from_vmctx(vmctx.as_non_null()).as_ref() };
+    instance.defined_shared_memory(memory)
 }
 
 // Implementation of `memory.atomic.wait32` for locally defined memories.
@@ -919,6 +953,11 @@ fn memory_atomic_wait32(
 ) -> Result<u32, Trap> {
     let timeout = (timeout as i64 >= 0).then(|| Duration::from_nanos(timeout));
     let memory = DefinedMemoryIndex::from_u32(memory_index);
+    let hook = store.blocking_hook.clone();
+    let _blocking = hook.as_deref().map(Blocking::new);
+    if let Some(shared) = callers_shared_memory(store, memory) {
+        return Ok(shared.atomic_wait32(addr_index, expected, timeout)? as u32);
+    }
     Ok(store
         .instance_mut(instance)
         .get_defined_memory_mut(memory)
@@ -937,10 +976,35 @@ fn memory_atomic_wait64(
 ) -> Result<u32, Trap> {
     let timeout = (timeout as i64 >= 0).then(|| Duration::from_nanos(timeout));
     let memory = DefinedMemoryIndex::from_u32(memory_index);
+    let hook = store.blocking_hook.clone();
+    let _blocking = hook.as_deref().map(Blocking::new);
+    if let Some(shared) = callers_shared_memory(store, memory) {
+        return Ok(shared.atomic_wait64(addr_index, expected, timeout)? as u32);
+    }
     Ok(store
         .instance_mut(instance)
         .get_defined_memory_mut(memory)
         .atomic_wait64(addr_index, expected, timeout)? as u32)
+}
+
+/// greent patch: tells a `BlockingHook` that a wait blocks, and on drop
+/// (also when the wait traps) that it is over.
+#[cfg(feature = "threads")]
+struct Blocking<'a>(&'a dyn crate::BlockingHook);
+
+#[cfg(feature = "threads")]
+impl<'a> Blocking<'a> {
+    fn new(hook: &'a dyn crate::BlockingHook) -> Self {
+        hook.blocking();
+        Blocking(hook)
+    }
+}
+
+#[cfg(feature = "threads")]
+impl Drop for Blocking<'_> {
+    fn drop(&mut self) {
+        self.0.unblocked();
+    }
 }
 
 // `waitqueue.new` (shared-everything-threads).
@@ -1006,6 +1070,8 @@ fn waitqueue_wait(
     let key = waitqueue::key(queue)?;
     let timeout = (timeout as i64 >= 0).then(|| Duration::from_nanos(timeout));
     let Some(parker) = store.waitqueue_parker.clone() else {
+        let hook = store.blocking_hook.clone();
+        let _blocking = hook.as_deref().map(Blocking::new);
         return Ok(waitqueue::wait_blocking(key, still_expected, timeout));
     };
     block_on!(store, async move |_store, _asyncness| {

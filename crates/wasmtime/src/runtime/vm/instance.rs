@@ -144,6 +144,12 @@ pub struct Instance {
     /// cross-thread stuff used in `InstancePre`)
     store: Option<VMStoreRawPtr>,
 
+    /// greent patch: what other stores need to run this instance's shared
+    /// functions in parallel (`component::SharedThread`), set once after a
+    /// component instantiated it.
+    #[cfg(feature = "component-model-async")]
+    shared_thread_start: crate::sync::OnceLock<Arc<crate::component::SharedInstanceStart>>,
+
     /// Additional context used by compiled wasm code. This field is last, and
     /// represents a dynamically-sized array that extends beyond the nominal
     /// end of the struct (similar to a flexible array member).
@@ -151,6 +157,18 @@ pub struct Instance {
 }
 
 impl Instance {
+    /// greent patch: see the `shared_thread_start` field.
+    #[cfg(feature = "component-model-async")]
+    pub(crate) fn shared_thread_start(&self) -> Option<&Arc<crate::component::SharedInstanceStart>> {
+        self.shared_thread_start.get()
+    }
+
+    /// greent patch: see the `shared_thread_start` field.
+    #[cfg(feature = "component-model-async")]
+    pub(crate) fn set_shared_thread_start(&self, start: Arc<crate::component::SharedInstanceStart>) {
+        self.shared_thread_start.get_or_init(|| start);
+    }
+
     /// Creates a new owned instance handle from `req`.
     ///
     /// The runtime memory/table data structures must have been previously
@@ -209,6 +227,8 @@ impl Instance {
             #[cfg(feature = "wmemcheck")]
             wmemcheck_state,
             store: None,
+            #[cfg(feature = "component-model-async")]
+            shared_thread_start: crate::sync::OnceLock::new(),
             vmctx: OwnedVMContext::new(),
         })?;
 

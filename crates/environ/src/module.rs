@@ -341,6 +341,13 @@ pub struct Module {
     /// are per store: the `VMStoreContext`'s `thread_tables` points at their
     /// `VMTableDefinition`s.
     pub per_thread_tables: bool,
+
+    /// greent patch: a core module of a component. Only shared functions run
+    /// on other threads (shared-everything-threads' `shared` spawns), and
+    /// validation keeps them off unshared state, so only `thread_local`
+    /// globals are per thread, tables never are, and an instance can be
+    /// shared whatever its memories.
+    pub component_core: bool,
 }
 
 /// Initialization routines for creating an instance, encompassing imports,
@@ -421,6 +428,7 @@ impl Module {
             tags: Default::default(),
             thread_globals: Default::default(),
             per_thread_tables: false,
+            component_core: false,
         }
     }
 
@@ -795,6 +803,7 @@ impl TypeTrace for Module {
             tags,
             thread_globals: _,
             per_thread_tables: _,
+            component_core: _,
         } = self;
 
         for t in types.values().copied() {
@@ -852,6 +861,7 @@ impl TypeTrace for Module {
             tags,
             thread_globals: _,
             per_thread_tables: _,
+            component_core: _,
         } = self;
 
         for t in types.values_mut() {

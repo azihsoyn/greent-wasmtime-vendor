@@ -4487,7 +4487,7 @@ impl Instance {
     /// Implements the `thread.new-indirect` intrinsic.
     pub(crate) fn thread_new_indirect<T: 'static>(
         self,
-        mut store: StoreContextMut<T>,
+        store: StoreContextMut<T>,
         runtime_instance: RuntimeComponentInstanceIndex,
         start_func_ty: ModuleInternedTypeIndex,
         start_func_table_idx: RuntimeTableIndex,
@@ -4507,7 +4507,30 @@ impl Instance {
         if callee.type_index(store.0) != start_func_ty {
             bail!(Trap::ThreadNewIndirectInvalidType);
         }
+        self.thread_new(store, runtime_instance, callee, context)
+    }
 
+    /// greent patch: creates a suspended thread running `func_ref`, as
+    /// `thread.new-indirect` does with a table entry; `thread.spawn-ref` uses it.
+    pub(crate) fn thread_new_ref<T: 'static>(
+        self,
+        store: StoreContextMut<T>,
+        runtime_instance: RuntimeComponentInstanceIndex,
+        func_ref: NonNull<crate::vm::VMFuncRef>,
+        context: i32,
+    ) -> Result<u32> {
+        // SAFETY: the reference came from wasm running in this store.
+        let callee = unsafe { crate::Func::from_vm_func_ref(store.0.id(), func_ref) };
+        self.thread_new(store, runtime_instance, callee, context)
+    }
+
+    fn thread_new<T: 'static>(
+        self,
+        mut store: StoreContextMut<T>,
+        runtime_instance: RuntimeComponentInstanceIndex,
+        callee: crate::Func,
+        context: i32,
+    ) -> Result<u32> {
         let token = StoreToken::new(store.as_context_mut());
         let start_func = Box::new(
             move |store: &mut dyn VMStore, guest_thread: QualifiedThreadId| -> Result<()> {
@@ -5253,6 +5276,15 @@ pub trait VMComponentAsyncStore {
         start_func_idx: u32,
         context: i32,
     ) -> Result<u32>;
+
+    /// greent patch: the thread creation of `thread.spawn-ref`.
+    fn thread_new_ref(
+        &mut self,
+        instance: Instance,
+        caller: RuntimeComponentInstanceIndex,
+        func_ref: NonNull<crate::vm::VMFuncRef>,
+        context: i32,
+    ) -> Result<u32>;
 }
 
 /// SAFETY: See trait docs.
@@ -5539,6 +5571,16 @@ impl<T: 'static> VMComponentAsyncStore for StoreInner<T> {
             start_func_idx,
             context,
         )
+    }
+
+    fn thread_new_ref(
+        &mut self,
+        instance: Instance,
+        caller: RuntimeComponentInstanceIndex,
+        func_ref: NonNull<crate::vm::VMFuncRef>,
+        context: i32,
+    ) -> Result<u32> {
+        instance.thread_new_ref(StoreContextMut(self), caller, func_ref, context)
     }
 }
 

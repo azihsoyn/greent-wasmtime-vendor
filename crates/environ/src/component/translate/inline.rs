@@ -1133,6 +1133,8 @@ impl<'a> Inliner<'a> {
                 func,
                 start_func_table_index,
                 start_func_ty,
+                spawn,
+                shared,
             } => {
                 let table_export = frame.tables[*start_func_table_index]
                     .clone()
@@ -1148,6 +1150,28 @@ impl<'a> Inliner<'a> {
                         instance: frame.instance,
                         start_func_ty_idx: *start_func_ty,
                         start_func_table_id: table_id,
+                        spawn: *spawn,
+                        shared: *shared,
+                    },
+                ));
+                frame.funcs.push((*func, dfg::CoreDef::Trampoline(index)));
+            }
+            ThreadSpawnRef { func, shared } => {
+                let index = self.result.trampolines.push((
+                    *func,
+                    dfg::Trampoline::ThreadSpawnRef {
+                        instance: frame.instance,
+                        shared: *shared,
+                    },
+                ));
+                frame.funcs.push((*func, dfg::CoreDef::Trampoline(index)));
+            }
+            ThreadAvailableParallelism { func, shared } => {
+                let index = self.result.trampolines.push((
+                    *func,
+                    dfg::Trampoline::ThreadAvailableParallelism {
+                        instance: frame.instance,
+                        shared: *shared,
                     },
                 ));
                 frame.funcs.push((*func, dfg::CoreDef::Trampoline(index)));

@@ -507,6 +507,9 @@ pub struct StoreOpaque {
     /// greent patch: the vmctx of the libcall or host call in progress, for
     /// libcalls on instances shared with other stores.
     pub(crate) pinned_host_vmctx: Option<SendSyncPtr<VMContext>>,
+    /// greent patch: see `Store::set_shared_thread_spawner`.
+    #[cfg(feature = "component-model-async")]
+    pub(crate) shared_thread_spawner: Option<Arc<dyn crate::component::SharedThreadSpawner>>,
 
     /// A stand-in for all state that Wasm execution can mutate in this
     /// store (e.g. its stack frames); see `WasmState`.
@@ -582,6 +585,9 @@ pub struct StoreOpaque {
     /// Parks waits on waiter queues instead of blocking the OS thread.
     #[cfg(feature = "threads")]
     pub(crate) waitqueue_parker: Option<Arc<dyn crate::WaitqueueParker>>,
+    /// greent patch: see `Store::set_blocking_hook`.
+    #[cfg(feature = "threads")]
+    pub(crate) blocking_hook: Option<Arc<dyn crate::BlockingHook>>,
     /// Indexed data within this `Store`, used to store information about
     /// globals, functions, memories, etc.
     store_data: StoreData,
@@ -968,6 +974,8 @@ impl<T> Store<T> {
             thread_table_defs: Box::new([]),
             thread_passive: Vec::new(),
             pinned_host_vmctx: None,
+            #[cfg(feature = "component-model-async")]
+            shared_thread_spawner: None,
             wasm_state,
             rr: Default::default(),
             #[cfg(feature = "stack-switching")]
@@ -993,6 +1001,8 @@ impl<T> Store<T> {
             fuel_yield_interval: None,
             #[cfg(feature = "threads")]
             waitqueue_parker: None,
+            #[cfg(feature = "threads")]
+            blocking_hook: None,
             store_data,
             traitobj: StorePtr(None),
             default_caller_vmctx: SendSyncPtr::new(NonNull::dangling()),
@@ -1396,6 +1406,31 @@ impl<T> Store<T> {
     #[cfg(feature = "threads")]
     pub fn set_waitqueue_parker(&mut self, parker: Arc<dyn crate::WaitqueueParker>) {
         self.inner.waitqueue_parker = Some(parker);
+    }
+
+    /// greent patch: tells `hook` when wasm running in this store blocks its
+    /// OS thread in a wait (`memory.atomic.wait*`, or a waitqueue wait without
+    /// a `WaitqueueParker`), and when it goes on. Meanwhile the store does not
+    /// run wasm and its wasm frames do not change, so a collection of a
+    /// shared GC heap may trace them.
+    #[cfg(feature = "threads")]
+    pub fn set_blocking_hook(&mut self, hook: Arc<dyn crate::BlockingHook>) {
+        self.inner.blocking_hook = Some(hook);
+    }
+
+    /// greent patch: runs the threads of shared-everything-threads' `shared`
+    /// spawns (`thread.spawn-ref shared`, `thread.spawn-indirect shared`)
+    /// that wasm running in this store makes, in parallel, through `spawner`
+    /// (`component::SharedThreadSpawner`). Needs
+    /// `Config::pinned_store_context`; without it, or without a spawner, such
+    /// a spawn makes a cooperative thread of the component's store. Give the
+    /// spawned threads' stores the spawner too, for the threads they spawn.
+    #[cfg(feature = "component-model-async")]
+    pub fn set_shared_thread_spawner(
+        &mut self,
+        spawner: Arc<dyn crate::component::SharedThreadSpawner>,
+    ) {
+        self.inner.shared_thread_spawner = Some(spawner);
     }
 
     /// Configures epoch-deadline expiration to invoke a custom callback
