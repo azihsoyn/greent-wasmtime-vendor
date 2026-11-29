@@ -17,8 +17,10 @@ wasmtime_environ::entity_impl!(InstanceId);
 
 pub struct StoreData {
     id: StoreId,
+    /// `None` when the engine has the component model turned off (greent):
+    /// a Store that never holds a component saves the memory.
     #[cfg(feature = "component-model")]
-    pub(crate) components: crate::component::ComponentStoreData,
+    pub(crate) components: Option<Box<crate::component::ComponentStoreData>>,
 }
 
 impl StoreData {
@@ -28,7 +30,11 @@ impl StoreData {
         Ok(StoreData {
             id: StoreId::allocate(),
             #[cfg(feature = "component-model")]
-            components: crate::component::ComponentStoreData::new(engine)?,
+            components: if engine.features().contains(wasmparser::WasmFeatures::COMPONENT_MODEL) {
+                Some(try_new::<Box<_>>(crate::component::ComponentStoreData::new(engine)?)?)
+            } else {
+                None
+            },
         })
     }
 
@@ -45,7 +51,9 @@ impl StoreData {
 
     pub fn decrement_allocator_resources(&mut self, allocator: &dyn vm::InstanceAllocator) {
         #[cfg(feature = "component-model")]
-        self.components.decrement_allocator_resources(allocator);
+        if let Some(c) = &mut self.components {
+            c.decrement_allocator_resources(allocator);
+        }
         #[cfg(not(feature = "component-model"))]
         let _ = allocator;
     }
@@ -63,8 +71,10 @@ impl StoreData {
     ) {
         // SAFETY: forwarded from this function's own contract.
         #[cfg(feature = "component-model")]
-        unsafe {
-            self.components.publish_lazy_lenders(vm_store_context);
+        if let Some(c) = &mut self.components {
+            unsafe {
+                c.publish_lazy_lenders(vm_store_context);
+            }
         }
         #[cfg(not(feature = "component-model"))]
         let _ = vm_store_context;
