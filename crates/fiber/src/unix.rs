@@ -284,6 +284,14 @@ impl Fiber {
     }
 
     pub(crate) unsafe fn drop<A, B, C>(&mut self) {}
+
+    /// greent patch: forget the resumer's result-cell pointer left behind when
+    /// this fiber returned to a resumer it was handed by `Suspend::handoff`.
+    pub(crate) fn clear_resume_slot(&self, stack: &FiberStack) {
+        unsafe {
+            stack.top().unwrap().cast::<usize>().offset(-1).write(0);
+        }
+    }
 }
 
 impl Suspend {
@@ -294,6 +302,26 @@ impl Suspend {
 
             asan::fiber_switch(self.top_of_stack, &mut self.previous);
 
+            self.take_resume::<A, B, C>()
+        }
+    }
+
+    /// greent patch: suspend this fiber and switch straight to the suspended
+    /// fiber whose stack top is `to_top`, resuming it with `val`. `to` takes
+    /// over this fiber's resumer (its saved SP and its result cell), so when
+    /// `to` later suspends or returns it lands where this fiber would have.
+    /// Returns this fiber's own resume value once something resumes it.
+    #[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(asan)))]
+    pub(crate) unsafe fn handoff<A, B, C>(&mut self, to_top: *mut u8, val: A) -> A {
+        unsafe {
+            let my_slot = self.top_of_stack.cast::<usize>().offset(-1);
+            let to_slot = to_top.cast::<usize>().offset(-1);
+            let cell = my_slot.read();
+            assert!(cell != 0, "handoff outside of a resumed fiber");
+            (*(cell as *const Cell<RunResult<A, B, C>>)).set(RunResult::Resuming(val));
+            to_slot.write(cell);
+            my_slot.write(0);
+            wasmtime_fiber_handoff(self.top_of_stack, to_top);
             self.take_resume::<A, B, C>()
         }
     }

@@ -53,6 +53,44 @@ pub(crate) unsafe extern "C" fn wasmtime_fiber_switch_(top_of_stack: *mut u8 /* 
     );
 }
 
+// greent patch: switch from one suspended-to-be fiber directly to another,
+// handing over the resumer (the SP saved in `from`'s slot) to `to`. Saves and
+// restores the same registers in the same order as `wasmtime_fiber_switch_`.
+#[inline(never)]
+pub(crate) unsafe extern "C" fn wasmtime_fiber_handoff(from_top: *mut u8, to_top: *mut u8) {
+    unsafe { wasmtime_fiber_handoff_(from_top, to_top) }
+}
+
+#[unsafe(naked)]
+unsafe extern "C" fn wasmtime_fiber_handoff_(from_top: *mut u8 /* rdi */, to_top: *mut u8 /* rsi */) {
+    naked_asm!(
+        "
+        push rbp
+        push rbx
+        push r12
+        push r13
+        push r14
+        push r15
+
+        // rax = resumer SP parked in from's slot; from's slot = from's SP.
+        mov rax, -0x10[rdi]
+        mov -0x10[rdi], rsp
+        // rcx = to's saved SP; to's slot = resumer SP.
+        mov rcx, -0x10[rsi]
+        mov -0x10[rsi], rax
+
+        mov rsp, rcx
+        pop r15
+        pop r14
+        pop r13
+        pop r12
+        pop rbx
+        pop rbp
+        ret
+    ",
+    );
+}
+
 pub(crate) unsafe fn wasmtime_fiber_init(
     top_of_stack: *mut u8,
     entry_point: extern "C" fn(*mut u8, *mut u8) -> *mut u8,
