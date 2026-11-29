@@ -96,6 +96,7 @@ mod schedule;
 mod share_addend;
 mod isle_prelude;
 mod nan_canonicalization;
+mod next_value;
 mod opts;
 mod ranges;
 mod remove_constant_phis;

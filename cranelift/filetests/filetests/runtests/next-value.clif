@@ -1,0 +1,45 @@
+test interpret
+test run
+set opt_level=speed
+target aarch64
+target x86_64
+target s390x
+target riscv64
+
+;; greent patch: the order in which a loop computes its next values.
+function %swap(f64, f64, i32) -> f64 {
+block0(v0: f64, v1: f64, v2: i32):
+    jump block1(v0, v1, v2)
+
+block1(v3: f64, v4: f64, v5: i32):
+    v6 = fadd v3, v4
+    v7 = fsub v3, v4
+    v90 = iconst.i32 -1
+    v8 = iadd v5, v90
+    brif v8, block1(v6, v7, v8), block2
+
+block2:
+    return v6
+}
+; run: %swap(0x1.0p1, 0x1.0p0, 1) == 0x1.8p1
+; run: %swap(0x1.0p1, 0x1.0p0, 2) == 0x1.0p2
+; run: %swap(0x1.0p1, 0x1.0p0, 3) == 0x1.8p2
+
+;; v6 takes over from v3 after v7, which still uses v3.
+function %after(f64, f64, i32) -> f64 {
+block0(v0: f64, v1: f64, v2: i32):
+    jump block1(v0, v1, v2)
+
+block1(v3: f64, v4: f64, v5: i32):
+    v6 = fmul v3, v0
+    v7 = fadd v4, v3
+    v90 = iconst.i32 -1
+    v8 = iadd v5, v90
+    brif v8, block1(v6, v7, v8), block2
+
+block2:
+    return v7
+}
+; run: %after(0x1.0p1, 0x1.0p0, 1) == 0x1.8p1
+; run: %after(0x1.0p1, 0x1.0p0, 2) == 0x1.cp2
+; run: %after(0x1.0p1, 0x1.0p0, 3) == 0x1.ep3
