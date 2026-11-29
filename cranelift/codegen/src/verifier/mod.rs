@@ -371,6 +371,13 @@ impl<'a> Verifier<'a> {
                         errors.report((gv, format!("undeclared vmctx reference {gv}")));
                     }
                 }
+                ir::GlobalValueData::PinnedReg => {
+                    if let Some(isa) = self.isa
+                        && !isa.flags().enable_pinned_reg()
+                    {
+                        errors.report((gv, format!("{gv} needs enable_pinned_reg")));
+                    }
+                }
                 ir::GlobalValueData::IAddImm {
                     base, global_type, ..
                 } => {

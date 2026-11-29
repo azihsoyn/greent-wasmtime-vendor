@@ -1540,7 +1540,9 @@ fn create_global_values(
 
             // These kinds of global values do not reference other entities,
             // so we can just clone them.
-            ir::GlobalValueData::VMContext | ir::GlobalValueData::DynScaleTargetConst { .. } => {
+            ir::GlobalValueData::VMContext
+            | ir::GlobalValueData::PinnedReg
+            | ir::GlobalValueData::DynScaleTargetConst { .. } => {
                 gv.clone()
             }
         });

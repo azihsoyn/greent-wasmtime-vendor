@@ -486,6 +486,21 @@ pub struct StoreOpaque {
 
     engine: Engine,
     vm_store_context: VMStoreContext,
+    /// greent patch: an instance keeps its mutable globals in
+    /// `vm_store_context.thread_globals`.
+    thread_globals_taken: bool,
+    /// greent patch: thread globals past the inline ones; the store context's
+    /// `thread_globals_overflow` points here.
+    thread_globals_overflow: Option<Box<[crate::runtime::vm::ThreadGlobalSlot]>>,
+    /// greent patch: this store's copies of an adopted `per_thread_tables`
+    /// module's tables, their definitions (the store context's
+    /// `thread_tables` points at them) and its passive element segments.
+    thread_tables: Vec<crate::runtime::vm::Table>,
+    thread_table_defs: Box<[crate::runtime::vm::VMTableDefinition]>,
+    thread_passive: Vec<crate::runtime::vm::PassiveElementSegment>,
+    /// greent patch: the vmctx of the libcall or host call in progress, for
+    /// libcalls on instances shared with other stores.
+    pub(crate) pinned_host_vmctx: Option<SendSyncPtr<VMContext>>,
 
     /// A stand-in for all state that Wasm execution can mutate in this
     /// store (e.g. its stack frames); see `WasmState`.
@@ -511,7 +526,9 @@ pub struct StoreOpaque {
     func_refs: FuncRefs,
     host_globals: TryPrimaryMap<DefinedGlobalIndex, StoreBox<VMHostGlobalContext>>,
     // GC-related fields.
-    gc_store: Option<GcStore>,
+    /// greent patch: boxed, since most stores never have a GC heap and the
+    /// inline `GcStore` made every store 160 bytes bigger.
+    gc_store: Option<Box<GcStore>>,
     #[cfg(feature = "gc")]
     gc_data: gc::StoreGcData,
 
@@ -684,7 +701,7 @@ impl<'a> AutoAssertNoGc<'a> {
     pub fn new(store: &'a mut StoreOpaque) -> Self {
         let entered = if !cfg!(feature = "gc") {
             false
-        } else if let Some(gc_store) = store.gc_store.as_mut() {
+        } else if let Some(gc_store) = store.gc_store.as_deref_mut() {
             gc_store.gc_heap.get_mut().enter_no_gc_scope();
             true
         } else {
@@ -774,6 +791,113 @@ enum StoreInstanceKind {
 }
 
 impl<T> Store<T> {
+    /// greent patch: lets this store call functions of an instance of
+    /// `module` that another store of the same engine owns (see
+    /// `Config::pinned_store_context`), by taking their raw `funcref` with
+    /// `Func::from_raw`. Registers the module for traps and backtraces and
+    /// gives this store's thread globals the module's initial values.
+    /// Refuses modules that `Module::check_shareable_instance` refuses.
+    ///
+    /// The owning store must outlive every call this store makes into it.
+    /// A `per_thread_tables` module needs the owning instance's `template`
+    /// (`Instance::thread_template`) to start this store's tables from.
+    pub fn adopt_shared_module(
+        &mut self,
+        module: &crate::Module,
+        template: Option<&crate::ThreadTemplate>,
+    ) -> crate::Result<()> {
+        ensure!(
+            self.inner.engine().tunables().pinned_store_context,
+            "adopt_shared_module needs Config::pinned_store_context"
+        );
+        ensure!(
+            crate::Engine::same(self.inner.engine(), module.engine()),
+            "the module belongs to another engine"
+        );
+        ensure!(
+            !self.inner.thread_globals_taken,
+            "this store already holds an instance's thread globals"
+        );
+        module.check_shareable_instance()?;
+        let (modules, engine, breakpoints) = self.inner.modules_and_engine_and_breakpoints_mut();
+        modules.register_module(module, engine, breakpoints)?;
+        self.init_thread_state(module, template)?;
+        self.inner.thread_globals_taken = true;
+        Ok(())
+    }
+
+    /// greent patch: puts this store's thread globals, tables and passive
+    /// element segments back to how a new thread starts, for reusing a store
+    /// that already adopted `module`.
+    pub fn reset_shared_module(
+        &mut self,
+        module: &crate::Module,
+        template: Option<&crate::ThreadTemplate>,
+    ) -> crate::Result<()> {
+        ensure!(self.inner.thread_globals_taken, "this store has not adopted a module");
+        self.init_thread_state(module, template)
+    }
+
+    fn init_thread_state(
+        &mut self,
+        module: &crate::Module,
+        template: Option<&crate::ThreadTemplate>,
+    ) -> crate::Result<()> {
+        use crate::runtime::vm::VMGlobalDefinition;
+        use wasmtime_environ::GlobalConstValue;
+        let env = module.env_module();
+        self.inner.reserve_thread_globals(env.thread_globals.len());
+        let mut initialized = 0;
+        for (index, val) in env.global_initializers.iter() {
+            let Some(slot) = env.thread_global_slot(*index) else { continue };
+            let mut def = VMGlobalDefinition::new();
+            // SAFETY: the setter matches the global's type, as in instance
+            // initialisation.
+            unsafe {
+                match val {
+                    GlobalConstValue::I32(i) => def.set_i32(*i),
+                    GlobalConstValue::I64(i) => def.set_i64(*i),
+                    GlobalConstValue::F32(i) => def.set_f32_bits(*i),
+                    GlobalConstValue::F64(i) => def.set_f64_bits(*i),
+                    GlobalConstValue::V128(i) => def.set_u128(*i),
+                }
+            }
+            // SAFETY: `reserve_thread_globals` made room for every slot.
+            unsafe { self.thread_global_definition(slot).write(def) };
+            initialized += 1;
+        }
+        ensure!(
+            initialized == env.thread_globals.len(),
+            "a mutable global's initializer is not a constant"
+        );
+        if env.per_thread_tables {
+            let template = template.ok_or_else(|| {
+                format_err!("this module keeps its tables per thread and needs a ThreadTemplate")
+            })?;
+            self.inner.adopt_thread_tables(template)?;
+        }
+        Ok(())
+    }
+
+    /// greent patch: where this store keeps the value of thread global
+    /// `slot` (`Module::thread_global_slot`) of the module it adopted.
+    pub fn thread_global_ptr(&mut self, slot: u32) -> NonNull<u8> {
+        let slots = self.inner.thread_globals_overflow.as_ref().map_or(0, |o| o.len())
+            + wasmtime_environ::NUM_THREAD_GLOBALS;
+        assert!(usize::try_from(slot).unwrap() < slots, "no thread global slot {slot}");
+        // SAFETY: checked against the slots this store has room for.
+        unsafe { self.thread_global_definition(slot).cast() }
+    }
+
+    /// # Safety
+    ///
+    /// The store must have room for `slot` (`reserve_thread_globals`).
+    unsafe fn thread_global_definition(&mut self, slot: u32) -> NonNull<crate::runtime::vm::VMGlobalDefinition> {
+        let ctx = NonNull::from(&mut self.inner.vm_store_context);
+        // SAFETY: per this function's contract.
+        unsafe { VMStoreContext::thread_global_ptr(ctx, slot) }
+    }
+
     /// Creates a new [`Store`] to be associated with the given [`Engine`] and
     /// `data` provided.
     ///
@@ -807,6 +931,12 @@ impl<T> Store<T> {
             _marker: marker::PhantomPinned,
             engine: engine.clone(),
             vm_store_context: Default::default(),
+            thread_globals_taken: false,
+            thread_globals_overflow: None,
+            thread_tables: Vec::new(),
+            thread_table_defs: Box::new([]),
+            thread_passive: Vec::new(),
+            pinned_host_vmctx: None,
             wasm_state,
             rr: Default::default(),
             #[cfg(feature = "stack-switching")]
@@ -1858,7 +1988,7 @@ impl StoreOpaque {
             .get_disjoint_mut(ids)
             .unwrap()
             .map(|h| h.handle.get_mut());
-        (self.gc_store.as_mut(), instances)
+        (self.gc_store.as_deref_mut(), instances)
     }
 
     /// Pair of `Self::optional_gc_store_mut` and `Self::instance_mut`
@@ -1866,7 +1996,7 @@ impl StoreOpaque {
         &mut self,
         id: InstanceId,
     ) -> (Option<&mut GcStore>, Pin<&mut vm::Instance>) {
-        (self.gc_store.as_mut(), self.instances[id].handle.get_mut())
+        (self.gc_store.as_deref_mut(), self.instances[id].handle.get_mut())
     }
 
     /// Tuple of `Self::optional_gc_store_mut`, `Self::modules`, and
@@ -1880,7 +2010,7 @@ impl StoreOpaque {
         Pin<&mut vm::Instance>,
     ) {
         (
-            self.gc_store.as_mut(),
+            self.gc_store.as_deref_mut(),
             &self.modules,
             self.instances[id].handle.get_mut(),
         )
@@ -2020,7 +2150,7 @@ impl StoreOpaque {
     #[inline]
     #[cfg(feature = "gc")]
     pub(crate) fn optional_gc_store(&self) -> Option<&GcStore> {
-        self.gc_store.as_ref()
+        self.gc_store.as_deref()
     }
 
     /// Attempts to access the GC store that has been previously allocated.
@@ -2036,7 +2166,7 @@ impl StoreOpaque {
             debug_assert!(self.gc_store.is_none());
             None
         } else {
-            self.gc_store.as_mut()
+            self.gc_store.as_deref_mut()
         }
     }
 
@@ -2069,7 +2199,7 @@ impl StoreOpaque {
     #[inline]
     #[cfg(any(feature = "gc-drc", feature = "gc-copying"))]
     pub(crate) fn try_gc_store_mut(&mut self) -> Option<&mut GcStore> {
-        self.gc_store.as_mut()
+        self.gc_store.as_deref_mut()
     }
 
     /// Helper function execute a `init_gc_ref` when placing `gc_ref` in `dest`.
@@ -2180,6 +2310,107 @@ impl StoreOpaque {
     }
 
     #[inline]
+    /// greent patch: builds this store's per-thread tables and passive
+    /// element segments from `template`.
+    fn adopt_thread_tables(&mut self, template: &crate::ThreadTemplate) -> crate::Result<()> {
+        use crate::runtime::vm::{self, PassiveElementSegment, VMFuncRef};
+        let tunables = self.engine().tunables().clone();
+        let mut tables = Vec::with_capacity(template.tables.len());
+        for (ty, elems) in &template.tables {
+            let mut table = vm::assert_ready(vm::Table::new_dynamic(ty, &tunables, None))?;
+            let len = elems.len();
+            if len > table.size() {
+                let delta = u64::try_from(len - table.size()).unwrap();
+                let grown = match vm::assert_ready(table.grow_check(None, delta))? {
+                    // SAFETY: every new element is set below.
+                    Some(new_size) => unsafe { table.grow_unchecked(None, new_size)? },
+                    None => None,
+                };
+                ensure!(grown.is_some(), "cannot grow a per-thread table to {len} elements");
+            }
+            for (i, elem) in elems.iter().enumerate() {
+                let elem = NonNull::new(*elem as *mut VMFuncRef);
+                table.set_func(u64::try_from(i).unwrap(), elem)?;
+            }
+            tables.push(table);
+        }
+        self.thread_table_defs = tables.iter_mut().map(|t| t.vmtable()).collect();
+        self.thread_tables = tables;
+        self.thread_passive = template
+            .passive
+            .iter()
+            .map(|values| {
+                let values = values.iter().copied().collect::<Vec<_>>();
+                Ok(PassiveElementSegment::from_funcref_values(TryVec::try_from(values)?))
+            })
+            .collect::<crate::Result<_>>()?;
+        self.set_thread_tables(self.thread_table_defs.as_ptr() as usize);
+        Ok(())
+    }
+
+    /// greent patch: where wasm finds this store's per-thread tables.
+    pub(crate) fn set_thread_tables(&mut self, defs: usize) {
+        self.vm_store_context.thread_tables = defs;
+    }
+
+    /// greent patch: one of this store's per-thread tables, for builtins
+    /// called from a shared instance; its definition must be refreshed
+    /// (`refresh_thread_table`) after the table changes size.
+    pub(crate) fn thread_table_mut(
+        &mut self,
+        index: wasmtime_environ::DefinedTableIndex,
+    ) -> &mut crate::runtime::vm::Table {
+        &mut self.thread_tables[index.index()]
+    }
+
+    /// greent patch: rewrites the definition wasm reads for a per-thread table.
+    pub(crate) fn refresh_thread_table(&mut self, index: wasmtime_environ::DefinedTableIndex) {
+        let def = self.thread_tables[index.index()].vmtable();
+        self.thread_table_defs[index.index()] = def;
+    }
+
+    /// greent patch: one of this store's per-thread passive element segments.
+    pub(crate) fn thread_passive_mut(
+        &mut self,
+        index: wasmtime_environ::PassiveElemIndex,
+    ) -> &mut crate::runtime::vm::PassiveElementSegment {
+        &mut self.thread_passive[index.index()]
+    }
+
+    /// greent patch: zeroes the thread globals and makes room for `count` of
+    /// them, the ones past `NUM_THREAD_GLOBALS` in `thread_globals_overflow`.
+    fn reserve_thread_globals(&mut self, count: usize) {
+        use crate::runtime::vm::ThreadGlobalSlot;
+        self.vm_store_context.thread_globals.get_mut().fill(0);
+        let extra = count.saturating_sub(wasmtime_environ::NUM_THREAD_GLOBALS);
+        let overflow = (extra > 0).then(|| vec![ThreadGlobalSlot::default(); extra].into_boxed_slice());
+        self.vm_store_context.thread_globals_overflow =
+            overflow.as_ref().map_or(0, |o| o.as_ptr() as usize);
+        self.thread_globals_overflow = overflow;
+    }
+
+    /// greent patch: with `pinned_store_context`, the store whose context
+    /// this thread's innermost wasm activation entered with.
+    ///
+    /// # Safety
+    ///
+    /// Only for code called from wasm, which runs on that store's behalf.
+    pub(crate) unsafe fn running_pinned_store() -> Option<NonNull<dyn VMStore>> {
+        let ctx = crate::runtime::vm::tls::with(|state| state.map(|s| s.vm_store_context.get()))?;
+        // SAFETY: every `VMStoreContext` lives in a `StoreOpaque`, and the
+        // activation's store outlives it.
+        unsafe {
+            let opaque = ctx
+                .byte_sub(core::mem::offset_of!(StoreOpaque, vm_store_context))
+                .cast::<StoreOpaque>();
+            let opaque = opaque.as_ref();
+            if !opaque.engine().tunables().pinned_store_context {
+                return None;
+            }
+            Some(opaque.traitobj())
+        }
+    }
+
     pub fn traitobj(&self) -> NonNull<dyn VMStore> {
         self.traitobj.0.unwrap()
     }
@@ -2429,6 +2660,22 @@ at https://bytecodealliance.org/security.
     ) -> Result<InstanceId> {
         self.instances.reserve(1)?;
 
+        // greent patch: thread globals have one home per store context.
+        let takes_thread_globals = runtime_info
+            .env_module()
+            .thread_globals
+            .first()
+            .is_some_and(|g| runtime_info.thread_global_slot(*g).is_some())
+            || (self.engine().tunables().pinned_store_context
+                && runtime_info.env_module().per_thread_tables);
+        if takes_thread_globals && self.thread_globals_taken {
+            bail!("pinned_store_context: only one instance per store may have mutable globals");
+        }
+        if takes_thread_globals {
+            // Instantiation initialises the globals, so room must exist first.
+            self.reserve_thread_globals(runtime_info.env_module().thread_globals.len());
+        }
+
         let id = self.instances.next_key();
 
         let allocator = match kind {
@@ -2448,6 +2695,8 @@ at https://bytecodealliance.org/security.
                 })
                 .await?
         };
+
+        self.thread_globals_taken |= takes_thread_globals;
 
         let actual = match kind {
             AllocateInstanceKind::Module(module_id) => {

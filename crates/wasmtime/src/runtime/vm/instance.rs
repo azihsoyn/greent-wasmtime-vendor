@@ -336,8 +336,25 @@ impl Instance {
         let (store, instance) = unsafe {
             let instance = Instance::from_vmctx(vmctx);
             let instance = instance.as_ref();
-            let store = &mut *instance.store.unwrap().0.as_ptr();
-            (store, instance.id)
+            match if (*instance.store.unwrap().0.as_ptr()).engine().tunables().pinned_store_context { StoreOpaque::running_pinned_store() } else { None } {
+                // greent patch: with `pinned_store_context` (checked on the instance's own store first, so other engines skip the TLS lookup on every libcall)
+                // an instance may be shared by several stores, and the one running this wasm is
+                // the one this thread's innermost activation entered with.
+                // Another store's `InstanceId` means nothing here, so it is
+                // replaced by one that panics if a libcall looks it up.
+                Some(running) => {
+                    let store = &mut *running.as_ptr();
+                    let owner = instance.store.unwrap().0;
+                    let id = if core::ptr::addr_eq(owner.as_ptr(), running.as_ptr()) {
+                        instance.id
+                    } else {
+                        InstanceId::from_u32(u32::MAX - 1)
+                    };
+                    store.pinned_host_vmctx = Some(SendSyncPtr::new(vmctx));
+                    (store, id)
+                }
+                None => (&mut *instance.store.unwrap().0.as_ptr(), instance.id),
+            }
         };
 
         // Thread the `store` and `instance` through panic/trap infrastructure
@@ -509,9 +526,32 @@ impl Instance {
         }
     }
 
+    /// greent patch: a defined memory that is shared, through `&self`.
+    pub(crate) fn defined_shared_memory(
+        &self,
+        index: DefinedMemoryIndex,
+    ) -> Option<&crate::runtime::vm::SharedMemory> {
+        self.memories[index].1.as_shared_memory()
+    }
+
     /// Return the indexed `VMGlobalDefinition`.
     pub fn global_ptr(&self, index: DefinedGlobalIndex) -> NonNull<VMGlobalDefinition> {
+        // greent patch: thread globals live in the store context, which
+        // `set_store` installed before anything reads a global.
+        if let Some(slot) = self.thread_global_slot(index) {
+            // SAFETY: the store context outlives the instance, and the store
+            // allocated room for every slot of this module before
+            // instantiating it.
+            unsafe {
+                let ctx = self.vm_store_context().read().unwrap().as_non_null();
+                return VMStoreContext::thread_global_ptr(ctx, slot);
+            }
+        }
         unsafe { self.vmctx_plus_offset_raw(self.offsets().globals().at(index)) }
+    }
+
+    fn thread_global_slot(&self, index: DefinedGlobalIndex) -> Option<u32> {
+        self.runtime_info.thread_global_slot(index)
     }
 
     /// Get all globals within this instance.
@@ -874,6 +914,20 @@ impl Instance {
         }
     }
 
+    /// greent patch: initializes every escaping defined function's `VMFuncRef`,
+    /// so that compiled code never writes them (`pinned_store_context`).
+    pub(crate) fn initialize_all_funcrefs(mut self: Pin<&mut Self>, registry: &ModuleRegistry) {
+        let module = self.env_module().clone();
+        for (index, func) in module.functions.iter() {
+            if !func.is_escaping() {
+                continue;
+            }
+            if let Some(def_index) = module.defined_func_index(index) {
+                self.as_mut().initialize_defined_funcref(registry, def_index);
+            }
+        }
+    }
+
     /// Initializes a defined function's `VMFuncRef` in-place and then returns a
     /// pointer to that location.
     fn initialize_defined_funcref(
@@ -1032,6 +1086,43 @@ impl Instance {
     ) -> Result<(), OutOfMemory> {
         self.passive_elements_mut()[passive_index.index()].clear(gc_store);
         Ok(())
+    }
+
+    /// greent patch: this instance's tables and passive element segments as
+    /// they are now, to start other stores' per-thread copies from
+    /// (`per_thread_tables`). Only funcref tables and segments are supported.
+    pub(crate) fn thread_template(&self) -> crate::Result<ThreadTemplate> {
+        let module = self.env_module();
+        let mut tables = Vec::new();
+        for (def, (_, table)) in self.tables.iter() {
+            ensure!(
+                table.element_type() == TableElementType::Func,
+                "per-thread tables hold funcrefs only"
+            );
+            let ty = module.tables[module.table_index(def)].clone();
+            let elems = (0..u64::try_from(table.size()).unwrap())
+                .map(|i| {
+                    table
+                        .get_func(i)
+                        .ok()
+                        .map(|e| e.expect("function index should have been initialized"))
+                        .flatten()
+                        .map_or(0, |f| f.as_ptr() as usize)
+                })
+                .collect();
+            tables.push((ty, elems));
+        }
+        let mut passive = Vec::new();
+        for seg in self.passive_elements.iter() {
+            ensure!(!seg.needs_gc_rooting, "per-thread element segments hold funcrefs only");
+            passive.push(seg.elements.iter().copied().collect());
+        }
+        Ok(ThreadTemplate { tables, passive })
+    }
+
+    /// greent patch: where this instance's `VMTableDefinition`s start.
+    pub(crate) fn defined_table_definitions(&self) -> NonNull<VMTableDefinition> {
+        unsafe { self.vmctx_plus_offset_raw(self.offsets().tables().begin()) }
     }
 
     /// Get a locally-defined memory.
@@ -1917,12 +2008,33 @@ impl<T: InstanceLayout> Drop for OwnedInstance<T> {
 }
 
 #[derive(Debug)]
+/// greent patch: an instance's tables (type and funcref addresses) and passive
+/// element segments right after instantiation, from which other stores build
+/// their per-thread copies (`Store::adopt_shared_module`). The funcrefs point
+/// into the instance, which must outlive every store using the template.
+pub struct ThreadTemplate {
+    pub(crate) tables: Vec<(wasmtime_environ::Table, Vec<usize>)>,
+    pub(crate) passive: Vec<Vec<ValRaw>>,
+}
+
+// SAFETY: plain addresses and raw values, only read; see the type's docs.
+unsafe impl Send for ThreadTemplate {}
+unsafe impl Sync for ThreadTemplate {}
+
 pub(crate) struct PassiveElementSegment {
     needs_gc_rooting: bool,
     elements: TryVec<ValRaw>,
 }
 
 impl PassiveElementSegment {
+    /// greent patch: a funcref segment holding `values`.
+    pub(crate) fn from_funcref_values(values: TryVec<ValRaw>) -> Self {
+        Self {
+            needs_gc_rooting: false,
+            elements: values,
+        }
+    }
+
     /// Create a new passive element segment with the given capacity.
     pub(crate) fn new(ty: WasmRefType, capacity: usize) -> Result<Self, OutOfMemory> {
         let mut elements = TryVec::with_capacity(capacity)?;
