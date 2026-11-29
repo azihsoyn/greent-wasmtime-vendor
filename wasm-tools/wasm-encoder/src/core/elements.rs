@@ -105,9 +105,18 @@ impl ElementSection {
 
     /// Define an element segment.
     pub fn segment<'a>(&mut self, segment: ElementSegment<'a>) -> &mut Self {
+        self.segment_with_flags(segment, 0)
+    }
+
+    /// Define a shared element segment (shared-everything-threads).
+    pub fn shared_segment<'a>(&mut self, segment: ElementSegment<'a>) -> &mut Self {
+        self.segment_with_flags(segment, 0b1000)
+    }
+
+    fn segment_with_flags<'a>(&mut self, segment: ElementSegment<'a>, shared: u32) -> &mut Self {
         let expr_bit = match segment.elements {
-            Elements::Expressions(..) => 0b100u32,
-            Elements::Functions(_) => 0b000u32,
+            Elements::Expressions(..) => 0b100u32 | shared,
+            Elements::Functions(_) => 0b000u32 | shared,
         };
         let mut encode_type = false;
         match &segment.mode {

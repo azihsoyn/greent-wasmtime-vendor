@@ -19,6 +19,8 @@ use core::ops::Range;
 /// Represents a data segment in a core WebAssembly module.
 #[derive(Debug, Clone)]
 pub struct Data<'a> {
+    /// Whether the segment is shared (shared-everything-threads, flag bit 3).
+    pub shared: bool,
     /// The kind of data segment.
     pub kind: DataKind<'a>,
     /// The data of the data segment.
@@ -62,6 +64,8 @@ impl<'a> FromReader<'a> for Data<'a> {
         //
         // See also https://github.com/WebAssembly/spec/issues/1439
         let flags = reader.read_var_u32()?;
+        let shared = flags & 0b1000 != 0;
+        let flags = flags & !0b1000;
         let kind = match flags {
             1 => DataKind::Passive,
             0 | 2 => {
@@ -86,6 +90,7 @@ impl<'a> FromReader<'a> for Data<'a> {
 
         let data = reader.read_reader()?;
         Ok(Data {
+            shared,
             kind,
             data: data.remaining_buffer(),
             range: segment_start..data.range().end,
