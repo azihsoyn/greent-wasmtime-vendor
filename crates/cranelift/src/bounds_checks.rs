@@ -160,6 +160,26 @@ pub fn bounds_check_and_compute_addr(
     }
 }
 
+/// greent patch: whether an access of `access_size` bytes at any 32-bit index
+/// plus `offset` stays within `heap`'s reservation and guard, so that
+/// `bounds_check_field_access` emits no check for it.
+pub fn can_elide_gc_bounds_check(
+    env: &FuncEnvironment<'_>,
+    heap: &HeapData,
+    offset: u32,
+    access_size: u8,
+) -> bool {
+    let tunables = heap.memory_tunables(env.tunables());
+    heap.index_type() == ir::types::I32
+        && env.clif_memory_traps_enabled()
+        && heap
+            .memory
+            .can_elide_bounds_check(&tunables, env.target_config().page_size_align_log2)
+        && (tunables.reservation() + tunables.guard_size())
+            .checked_sub(offset_plus_size(offset, access_size))
+            .is_some_and(|last| u64::from(u32::MAX) <= last)
+}
+
 fn bounds_check_field_access(
     builder: &mut FunctionBuilder,
     env: &mut FuncEnvironment<'_>,

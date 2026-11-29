@@ -1297,6 +1297,11 @@ fn emit_array_size_info(
     })
 }
 
+fn array_addr_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_ARRAY_ADDR").is_none_or(|v| v != "0"))
+}
+
 /// Get the bounds-checked address of an element in an array.
 ///
 /// The emitted code will trap if `index >= array.length`.
@@ -1326,6 +1331,33 @@ fn array_elem_addr(
 
     let in_bounds = builder.ins().icmp(IntCC::UnsignedLessThan, index, len);
     func_env.trapz(builder, in_bounds, TRAP_ARRAY_OUT_OF_BOUNDS);
+
+    // greent patch (on unless `GREENT_CRANELIFT_ARRAY_ADDR=0`): when the GC
+    // heap's reservation and guard cover every 32-bit index plus the offset, no
+    // address computed from a 32-bit index can leave them. The element's index
+    // is then computed with wrapping arithmetic. In an intact heap nothing
+    // wraps, since the whole array is in the heap and `index < len`. A corrupt
+    // length is no longer detected here, but still can't reach outside.
+    if array_addr_enabled() {
+        let layout = func_env.array_layout(array_type_index)?;
+        let (elem_size, base_size) = (layout.elem_size, layout.base_size);
+        let access_size = u8::try_from(elem_size).unwrap();
+        let heap = func_env.get_gc_heap(&mut builder.func);
+        let heap = func_env.heaps[heap].clone();
+        if crate::bounds_checks::can_elide_gc_bounds_check(func_env, &heap, base_size, access_size)
+        {
+            let offset = builder.ins().imul_imm_u(index, i64::from(elem_size));
+            let elem_index = builder.ins().iadd(array_ref, offset);
+            return Ok(func_env.prepare_gc_ref_access(
+                builder,
+                elem_index,
+                BoundsCheck::StaticOffset {
+                    offset: base_size,
+                    access_size,
+                },
+            ));
+        }
+    }
 
     // Compute the size (in bytes) of the whole array object.
     let ArraySizeInfo {
