@@ -1,0 +1,192 @@
+test compile precise-output
+target aarch64
+
+;; greent patch: 32-bit instructions clear the upper half, so their results are
+;; added without extending them.
+function %iadd(i64, i32, i32) -> i64 {
+block0(v0: i64, v1: i32, v2: i32):
+  v3 = iadd v1, v2
+  v4 = uextend.i64 v3
+  v5 = iadd v0, v4
+  return v5
+}
+
+; VCode:
+; block0:
+;   add w5, w1, w2
+;   add x0, x0, x5
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   add w5, w1, w2
+;   add x0, x0, x5
+;   ret
+
+function %isub(i64, i32, i32) -> i64 {
+block0(v0: i64, v1: i32, v2: i32):
+  v3 = isub v1, v2
+  v4 = uextend.i64 v3
+  v5 = iadd v0, v4
+  return v5
+}
+
+; VCode:
+; block0:
+;   sub w5, w1, w2
+;   add x0, x0, x5
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   sub w5, w1, w2
+;   add x0, x0, x5
+;   ret
+
+function %imul(i64, i32, i32) -> i64 {
+block0(v0: i64, v1: i32, v2: i32):
+  v3 = imul v1, v2
+  v4 = uextend.i64 v3
+  v5 = iadd v0, v4
+  return v5
+}
+
+; VCode:
+; block0:
+;   madd w5, w1, w2, wzr
+;   add x0, x0, x5
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mul w5, w1, w2
+;   add x0, x0, x5
+;   ret
+
+function %band(i64, i32, i32) -> i64 {
+block0(v0: i64, v1: i32, v2: i32):
+  v3 = band v1, v2
+  v4 = uextend.i64 v3
+  v5 = iadd v0, v4
+  return v5
+}
+
+; VCode:
+; block0:
+;   and w5, w1, w2
+;   add x0, x0, x5
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   and w5, w1, w2
+;   add x0, x0, x5
+;   ret
+
+function %bor(i64, i32, i32) -> i64 {
+block0(v0: i64, v1: i32, v2: i32):
+  v3 = bor v1, v2
+  v4 = uextend.i64 v3
+  v5 = iadd v0, v4
+  return v5
+}
+
+; VCode:
+; block0:
+;   orr w5, w1, w2
+;   add x0, x0, x5
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   orr w5, w1, w2
+;   add x0, x0, x5
+;   ret
+
+function %bxor(i64, i32, i32) -> i64 {
+block0(v0: i64, v1: i32, v2: i32):
+  v3 = bxor v1, v2
+  v4 = uextend.i64 v3
+  v5 = iadd v0, v4
+  return v5
+}
+
+; VCode:
+; block0:
+;   eor w5, w1, w2
+;   add x0, x0, x5
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   eor w5, w1, w2
+;   add x0, x0, x5
+;   ret
+
+function %ishl(i64, i32, i32) -> i64 {
+block0(v0: i64, v1: i32, v2: i32):
+  v3 = ishl v1, v2
+  v4 = uextend.i64 v3
+  v5 = iadd v0, v4
+  return v5
+}
+
+; VCode:
+; block0:
+;   lsl w5, w1, w2
+;   add x0, x0, x5
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   lsl w5, w1, w2
+;   add x0, x0, x5
+;   ret
+
+function %ushr(i64, i32, i32) -> i64 {
+block0(v0: i64, v1: i32, v2: i32):
+  v3 = ushr v1, v2
+  v4 = uextend.i64 v3
+  v5 = iadd v0, v4
+  return v5
+}
+
+; VCode:
+; block0:
+;   lsr w5, w1, w2
+;   add x0, x0, x5
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   lsr w5, w1, w2
+;   add x0, x0, x5
+;   ret
+
+;; Arguments, and signed values, are still extended.
+function %other(i64, i32) -> i64, i64 {
+block0(v0: i64, v1: i32):
+  v2 = uextend.i64 v1
+  v3 = iadd v0, v2
+  v4 = iadd v1, v1
+  v5 = sextend.i64 v4
+  v6 = iadd v0, v5
+  return v3, v6
+}
+
+; VCode:
+; block0:
+;   add x5, x0, x1, UXTW
+;   add w6, w1, w1
+;   add x1, x0, x6, SXTW
+;   mov x0, x5
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   add x5, x0, w1, uxtw
+;   add w6, w1, w1
+;   add x1, x0, w6, sxtw
+;   mov x0, x5
+;   ret
+

@@ -1,0 +1,110 @@
+test interpret
+test run
+target aarch64
+target x86_64
+
+;; greent patch: a 32-bit result is added without extending it. The arguments
+;; are the low halves of 64-bit values whose high halves are not zero.
+function %iadd(i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64):
+  v3 = ireduce.i32 v0
+  v4 = ireduce.i32 v1
+  v5 = iadd v3, v4
+  v6 = uextend.i64 v5
+  v7 = iadd v2, v6
+  return v7
+}
+; run: %iadd(0xdead_beef_ffff_ffff, 0x1234_5678_0000_0001, 0x5) == 0x5
+; run: %iadd(0xffff_ffff_8000_0003, 0xffff_ffff_ffff_fffe, 0x1_0000_0000) == 0x1_8000_0001
+; run: %iadd(0x1_0000_0000, 0x7_0000_0001, 0x0) == 0x1
+
+function %isub(i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64):
+  v3 = ireduce.i32 v0
+  v4 = ireduce.i32 v1
+  v5 = isub v3, v4
+  v6 = uextend.i64 v5
+  v7 = iadd v2, v6
+  return v7
+}
+; run: %isub(0xdead_beef_ffff_ffff, 0x1234_5678_0000_0001, 0x5) == 0x1_0000_0003
+; run: %isub(0xffff_ffff_8000_0003, 0xffff_ffff_ffff_fffe, 0x1_0000_0000) == 0x1_8000_0005
+; run: %isub(0x1_0000_0000, 0x7_0000_0001, 0x0) == 0xffff_ffff
+
+function %imul(i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64):
+  v3 = ireduce.i32 v0
+  v4 = ireduce.i32 v1
+  v5 = imul v3, v4
+  v6 = uextend.i64 v5
+  v7 = iadd v2, v6
+  return v7
+}
+; run: %imul(0xdead_beef_ffff_ffff, 0x1234_5678_0000_0001, 0x5) == 0x1_0000_0004
+; run: %imul(0xffff_ffff_8000_0003, 0xffff_ffff_ffff_fffe, 0x1_0000_0000) == 0x1_ffff_fffa
+; run: %imul(0x1_0000_0000, 0x7_0000_0001, 0x0) == 0x0
+
+function %band(i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64):
+  v3 = ireduce.i32 v0
+  v4 = ireduce.i32 v1
+  v5 = band v3, v4
+  v6 = uextend.i64 v5
+  v7 = iadd v2, v6
+  return v7
+}
+; run: %band(0xdead_beef_ffff_ffff, 0x1234_5678_0000_0001, 0x5) == 0x6
+; run: %band(0xffff_ffff_8000_0003, 0xffff_ffff_ffff_fffe, 0x1_0000_0000) == 0x1_8000_0002
+; run: %band(0x1_0000_0000, 0x7_0000_0001, 0x0) == 0x0
+
+function %bor(i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64):
+  v3 = ireduce.i32 v0
+  v4 = ireduce.i32 v1
+  v5 = bor v3, v4
+  v6 = uextend.i64 v5
+  v7 = iadd v2, v6
+  return v7
+}
+; run: %bor(0xdead_beef_ffff_ffff, 0x1234_5678_0000_0001, 0x5) == 0x1_0000_0004
+; run: %bor(0xffff_ffff_8000_0003, 0xffff_ffff_ffff_fffe, 0x1_0000_0000) == 0x1_ffff_ffff
+; run: %bor(0x1_0000_0000, 0x7_0000_0001, 0x0) == 0x1
+
+function %bxor(i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64):
+  v3 = ireduce.i32 v0
+  v4 = ireduce.i32 v1
+  v5 = bxor v3, v4
+  v6 = uextend.i64 v5
+  v7 = iadd v2, v6
+  return v7
+}
+; run: %bxor(0xdead_beef_ffff_ffff, 0x1234_5678_0000_0001, 0x5) == 0x1_0000_0003
+; run: %bxor(0xffff_ffff_8000_0003, 0xffff_ffff_ffff_fffe, 0x1_0000_0000) == 0x1_7fff_fffd
+; run: %bxor(0x1_0000_0000, 0x7_0000_0001, 0x0) == 0x1
+
+function %ishl(i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64):
+  v3 = ireduce.i32 v0
+  v4 = ireduce.i32 v1
+  v5 = ishl v3, v4
+  v6 = uextend.i64 v5
+  v7 = iadd v2, v6
+  return v7
+}
+; run: %ishl(0xdead_beef_ffff_ffff, 0x1234_5678_0000_0001, 0x5) == 0x1_0000_0003
+; run: %ishl(0xffff_ffff_8000_0003, 0xffff_ffff_ffff_fffe, 0x1_0000_0000) == 0x1_c000_0000
+; run: %ishl(0x1_0000_0000, 0x7_0000_0001, 0x0) == 0x0
+
+function %ushr(i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64):
+  v3 = ireduce.i32 v0
+  v4 = ireduce.i32 v1
+  v5 = ushr v3, v4
+  v6 = uextend.i64 v5
+  v7 = iadd v2, v6
+  return v7
+}
+; run: %ushr(0xdead_beef_ffff_ffff, 0x1234_5678_0000_0001, 0x5) == 0x8000_0004
+; run: %ushr(0xffff_ffff_8000_0003, 0xffff_ffff_ffff_fffe, 0x1_0000_0000) == 0x1_0000_0002
+; run: %ushr(0x1_0000_0000, 0x7_0000_0001, 0x0) == 0x0
