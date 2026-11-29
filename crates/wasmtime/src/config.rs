@@ -827,6 +827,17 @@ impl Config {
         self
     }
 
+    /// greent patch: with `async_preemption`, put a patchable call where each
+    /// epoch check would be (function entries and loop headers). They are NOPs
+    /// until [`Module::set_gc_safepoints`](crate::Module::set_gc_safepoints)
+    /// makes them call the epoch callback, which is where a collection of a
+    /// shared GC heap can stop a thread: a signal stops wasm where its frames
+    /// have no stack maps.
+    pub fn gc_safepoint_sites(&mut self, enable: bool) -> &mut Self {
+        self.tunables.gc_safepoint_sites = Some(enable);
+        self
+    }
+
     /// greent patch: keep the `VMStoreContext` pointer in the pinned register
     /// (x21 / r15) and the module's first mutable globals in the
     /// `VMStoreContext`. Only one instance per store may use them.
@@ -3023,6 +3034,9 @@ impl Config {
         if tunables.async_preemption {
             ensure!(tunables.epoch_interruption, "async_preemption needs epoch_interruption");
             ensure!(!tunables.debug_guest, "async_preemption runs the engine's code, not copies");
+        }
+        if tunables.gc_safepoint_sites {
+            ensure!(tunables.async_preemption, "gc_safepoint_sites needs async_preemption");
         }
 
         // Debuggers set watchpoints through linear memories' shadows.
@@ -5581,6 +5595,25 @@ impl Engine {
 
         Vec::new().into_iter()
     }
+}
+
+/// greent patch: told when a store's wasm blocks its OS thread in a wait; see
+/// [`Store::set_blocking_hook`](crate::Store::set_blocking_hook).
+#[cfg(all(feature = "runtime", feature = "threads"))]
+pub trait BlockingHook: Send + Sync + 'static {
+    /// The wasm is about to block.
+    fn blocking(&self);
+    /// The wait is over, and the wasm is about to go on.
+    fn unblocked(&self);
+}
+
+/// greent patch: the number of waitqueue keys in use in the process: handed
+/// out by `waitqueue.new` and not yet given back by the GC heap that holds the
+/// queue. For tests.
+#[cfg(all(feature = "runtime", feature = "threads"))]
+#[doc(hidden)]
+pub fn waitqueue_keys_in_use() -> u32 {
+    crate::runtime::vm::waitqueue::keys_in_use()
 }
 
 /// Waits and notifies on waiter queues (shared-everything-threads) on behalf

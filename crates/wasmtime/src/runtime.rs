@@ -114,7 +114,7 @@ pub use store::{
     UpdateDeadline,
 };
 #[cfg(feature = "gc-copying")]
-pub use store::SharedGcHeap;
+pub use store::{SharedGcHeap, StopTheWorld};
 pub use vm::{PreemptTrap, ThreadTemplate, preempt_running_wasm};
 pub use trap::*;
 pub use types::*;

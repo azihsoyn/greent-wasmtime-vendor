@@ -140,6 +140,15 @@ unsafe extern "C" fn trap_handler(
         libc::SIGILL => &raw const PREV_SIGILL,
         _ => panic!("unknown signal: {signum}"),
     };
+    // greent patch: an instruction fetch from code whose GC safepoint sites
+    // are being patched; returning retries it once the code is executable.
+    if matches!(signum, libc::SIGSEGV | libc::SIGBUS)
+        && crate::runtime::code_memory::wait_for_code_patch(unsafe {
+            (*siginfo).si_addr() as usize
+        })
+    {
+        return;
+    }
     let handled = tls::with(|info| {
         // If no wasm code is executing, we don't handle this as a wasm
         // trap.
