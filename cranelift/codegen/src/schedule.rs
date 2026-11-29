@@ -1,0 +1,216 @@
+//! greent patch (on unless `GREENT_CRANELIFT_SCHEDULE=0`): in a loop that does
+//! little but compute, puts the instructions that the longest computations wait
+//! for first.
+//!
+//! The egraph pass leaves a computation next to its first use, one after the
+//! other, and the machine code keeps that order. An out-of-order CPU finds the
+//! instructions that are ready on its own, but some, such as Neoverse N2, give
+//! an instruction a place to run as it comes in, and lose time when each
+//! instruction waits for the one before it.
+
+use crate::inst_predicates::is_pure_for_egraph;
+use crate::ir::{Block, Function, Inst, InstructionData, Opcode, Value, ValueDef};
+use alloc::vec::Vec;
+use cranelift_entity::SecondaryMap;
+
+/// Values that a block may keep at once in the new order. With more of them
+/// (xchacha20), which order is faster depends on the CPU, and the old one stays.
+const MAX_LIVE: usize = 10;
+
+/// A block with fewer instructions has little to reorder.
+const MIN_INSTS: u32 = 8;
+
+/// Instructions whose heights fall in the same `STEP` cycles keep the old
+/// order. With 1, siphash gets faster on Neoverse N2 but slower on V3.
+const STEP: u32 = 2;
+
+/// Cycles from an instruction to the ones that use its result, roughly.
+fn latency(func: &Function, inst: Inst, uses: &SecondaryMap<Value, u32>) -> u32 {
+    use Opcode::*;
+    let data = &func.dfg.insts[inst];
+    let op = data.opcode();
+    match op {
+        // Often a part of the instruction that uses it.
+        Iconst | Uextend | Ireduce => 0,
+        Rotl | Rotr | Ishl | Ushr | Sshr => {
+            let by_constant = func.dfg.inst_args(inst).get(1).is_some_and(|&v| constant(func, v));
+            u32::from(!by_constant || uses[func.dfg.first_result(inst)] != 1)
+        }
+        Imul | Umulhi | Smulhi => 3,
+        Udiv | Sdiv | Urem | Srem => 10,
+        _ if op.can_load() => 4,
+        _ => 1,
+    }
+}
+
+fn constant(func: &Function, v: Value) -> bool {
+    func.dfg.value_def(v).inst().is_some_and(|i| {
+        matches!(
+            func.dfg.insts[i],
+            InstructionData::UnaryImm {
+                opcode: Opcode::Iconst,
+                ..
+            }
+        )
+    })
+}
+
+/// Whether a block is a whole loop that does little but compute: it jumps back
+/// to itself, calls nothing, works on integers only, and at most one in 16 of
+/// its instructions uses memory. SIMD table lookups need given registers, and
+/// another order can add moves to them.
+fn compute_loop(func: &Function, block: Block) -> bool {
+    let Some(end) = func.layout.last_inst(block) else {
+        return false;
+    };
+    let dfg = &func.dfg;
+    if !dfg.insts[end]
+        .branch_destination(&dfg.jump_tables, &dfg.exception_tables)
+        .iter()
+        .any(|to| to.block(&dfg.value_lists) == block)
+    {
+        return false;
+    }
+    let (mut all, mut memory) = (0, 0);
+    for inst in func.layout.block_insts(block) {
+        let op = dfg.insts[inst].opcode();
+        let integers = dfg
+            .inst_results(inst)
+            .iter()
+            .all(|&v| dfg.value_type(v).is_int());
+        if op.is_call() || !integers {
+            return false;
+        }
+        all += u32::from(op != Opcode::Iconst);
+        memory += u32::from(op.can_load() || op.can_store());
+    }
+    all >= MIN_INSTS && memory * 16 <= all
+}
+
+/// Runs after the egraph pass, which makes the order.
+pub(crate) fn do_schedule(func: &mut Function) {
+    if !enabled() {
+        return;
+    }
+    let blocks: Vec<Block> = func
+        .layout
+        .blocks()
+        .filter(|&b| compute_loop(func, b))
+        .collect();
+    if blocks.is_empty() {
+        return;
+    }
+    let mut uses: SecondaryMap<Value, u32> = SecondaryMap::new();
+    // Whether a block other than the one that makes the value uses it.
+    let mut outside: SecondaryMap<Value, bool> = SecondaryMap::new();
+    for block in func.layout.blocks() {
+        for inst in func.layout.block_insts(block) {
+            for v in func.dfg.inst_values(inst) {
+                uses[v] += 1;
+                outside[v] |= home(func, v) != Some(block);
+            }
+        }
+    }
+    // How long the longest computation is that starts with an instruction.
+    let mut height: SecondaryMap<Inst, u32> = SecondaryMap::new();
+    let mut counted: SecondaryMap<Value, bool> = SecondaryMap::new();
+    let mut old: Vec<Inst> = Vec::new();
+    let mut new: Vec<Inst> = Vec::new();
+    for b in blocks {
+        old.clear();
+        old.extend(func.layout.block_insts(b));
+        let Some((&end, body)) = old.split_last() else {
+            continue;
+        };
+        // Instructions with effects keep their order among themselves: none
+        // counts for less than the ones after it.
+        let mut effects = 0;
+        for &inst in body.iter().rev() {
+            let mut h = height[inst] + latency(func, inst, &uses);
+            if !is_pure_for_egraph(func, inst) {
+                h = h.max(effects);
+                effects = h;
+            }
+            height[inst] = h;
+            for v in func.dfg.inst_values(inst) {
+                if let Some(def) = func.dfg.value_def(v).inst()
+                    && func.layout.inst_block(def) == Some(b)
+                {
+                    height[def] = height[def].max(h);
+                }
+            }
+        }
+        // What an instruction uses is never less high than itself, and the
+        // sort is stable, so it stays before the instruction.
+        new.clear();
+        new.extend_from_slice(body);
+        new.sort_by_key(|&i| core::cmp::Reverse(height[i] / STEP));
+        new.push(end);
+        if new == old {
+            continue;
+        }
+        if live(func, b, &new, &outside, &mut counted) > MAX_LIVE {
+            continue;
+        }
+        for &inst in &new[..new.len() - 1] {
+            func.layout.remove_inst(inst);
+            func.layout.insert_inst(inst, end);
+        }
+    }
+}
+
+/// The block that makes a value.
+fn home(func: &Function, v: Value) -> Option<Block> {
+    match func.dfg.value_def(v) {
+        ValueDef::Result(i, _) => func.layout.inst_block(i),
+        ValueDef::Param(b, _) => Some(b),
+        ValueDef::Union(..) => None,
+    }
+}
+
+/// The most values that a block's instructions, in this order, keep at once.
+fn live(
+    func: &Function,
+    b: Block,
+    order: &[Inst],
+    outside: &SecondaryMap<Value, bool>,
+    counted: &mut SecondaryMap<Value, bool>,
+) -> usize {
+    let (mut now, mut most) = (0, 0);
+    for &inst in order {
+        for &v in func.dfg.inst_results(inst) {
+            counted[v] = outside[v];
+            now += usize::from(outside[v]);
+        }
+        for v in func.dfg.inst_values(inst) {
+            if home(func, v) != Some(b) {
+                counted[v] = false;
+            }
+        }
+    }
+    // Backwards: a value starts to count at its last use.
+    for &inst in order.iter().rev() {
+        for &v in func.dfg.inst_results(inst) {
+            now -= usize::from(counted[v]);
+        }
+        for v in func.dfg.inst_values(inst) {
+            if !counted[v] && !constant(func, v) {
+                counted[v] = true;
+                now += 1;
+            }
+        }
+        most = most.max(now);
+    }
+    most
+}
+
+#[cfg(feature = "std")]
+fn enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_SCHEDULE").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn enabled() -> bool {
+    true
+}

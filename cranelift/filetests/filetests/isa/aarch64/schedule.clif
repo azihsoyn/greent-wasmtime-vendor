@@ -1,0 +1,92 @@
+; greent patch: the instructions that the longest computations wait for come first.
+test compile precise-output
+set opt_level=speed
+target aarch64
+
+function %sip(i64, i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64, v3: i64):
+    v4 = iconst.i64 0
+    jump block1(v0, v1, v2, v3, v4)
+
+block1(v10: i64, v11: i64, v12: i64, v13: i64, v14: i64):
+    v20 = iconst.i64 13
+    v21 = iconst.i64 32
+    v22 = iconst.i64 16
+    v23 = iconst.i64 21
+    v24 = iconst.i64 17
+    v30 = iadd v10, v11
+    v31 = rotl v11, v20
+    v32 = bxor v31, v30
+    v33 = rotl v30, v21
+    v34 = iadd v12, v13
+    v35 = rotl v13, v22
+    v36 = bxor v35, v34
+    v37 = iadd v33, v36
+    v38 = rotl v36, v23
+    v39 = bxor v38, v37
+    v40 = iadd v34, v32
+    v41 = rotl v32, v24
+    v42 = bxor v41, v40
+    v43 = rotl v40, v21
+    v44 = iconst.i64 1
+    v45 = iadd v14, v44
+    v46 = iconst.i64 4
+    v47 = icmp ult v45, v46
+    brif v47, block1(v37, v42, v43, v39, v45), block2
+
+block2:
+    v50 = bxor v37, v42
+    v51 = bxor v43, v39
+    v52 = bxor v50, v51
+    return v52
+}
+
+; VCode:
+; block0:
+;   movz x9, #0
+;   b label1
+; block1:
+;   add x4, x0, x1
+;   add x2, x2, x3
+;   add x9, x9, #1
+;   extr x0, x4, #32
+;   eor x3, x2, x3, ROR 48
+;   add x0, x0, x3
+;   eor x1, x4, x1, ROR 51
+;   add x2, x2, x1
+;   eor x1, x2, x1, ROR 47
+;   extr x2, x2, #32
+;   eor x3, x0, x3, ROR 43
+;   subs xzr, x9, #4
+;   b.lo label2 ; b label3
+; block2:
+;   b label1
+; block3:
+;   eor x0, x0, x1
+;   eor x1, x2, x3
+;   eor x0, x0, x1
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mov x9, #0
+; block1: ; offset 0x4
+;   add x4, x0, x1
+;   add x2, x2, x3
+;   add x9, x9, #1
+;   ror x0, x4, #0x20
+;   eor x3, x2, x3, ror #48
+;   add x0, x0, x3
+;   eor x1, x4, x1, ror #51
+;   add x2, x2, x1
+;   eor x1, x2, x1, ror #47
+;   ror x2, x2, #0x20
+;   eor x3, x0, x3, ror #43
+;   cmp x9, #4
+;   b.lo #4
+; block2: ; offset 0x38
+;   eor x0, x0, x1
+;   eor x1, x2, x3
+;   eor x0, x0, x1
+;   ret
+

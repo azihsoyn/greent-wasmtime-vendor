@@ -208,6 +208,8 @@ impl Context {
                 target_lexicon::Architecture::Aarch64(_)
             ) {
                 crate::share_addend::do_share_addends(&mut self.func);
+                // greent patch: the order within blocks (`schedule.rs`).
+                crate::schedule::do_schedule(&mut self.func);
                 self.verify_if(isa)?;
             }
         }
