@@ -1104,6 +1104,11 @@ unsafe impl WasmTy for Rooted<ArrayRef> {
     ) -> Result<()> {
         match &ty.unshared() {
             HeapType::Shared(_) => unreachable!("unshared() is never Shared"),
+            HeapType::Waitqueue | HeapType::NoWaitqueue => bail!(
+                "type mismatch: expected {}, found an {}ref",
+                ty,
+                if true { "array" } else { "struct" }
+            ),
             HeapType::Any | HeapType::Eq | HeapType::Array => Ok(()),
             HeapType::ConcreteArray(ty) => self.ensure_matches_ty(store, ty),
 
@@ -1204,6 +1209,11 @@ unsafe impl WasmTy for OwnedRooted<ArrayRef> {
     ) -> Result<()> {
         match &ty.unshared() {
             HeapType::Shared(_) => unreachable!("unshared() is never Shared"),
+            HeapType::Waitqueue | HeapType::NoWaitqueue => bail!(
+                "type mismatch: expected {}, found an {}ref",
+                ty,
+                if true { "array" } else { "struct" }
+            ),
             HeapType::Any | HeapType::Eq | HeapType::Array => Ok(()),
             HeapType::ConcreteArray(ty) => self.ensure_matches_ty(store, ty),
 

@@ -5582,3 +5582,23 @@ impl Engine {
         Vec::new().into_iter()
     }
 }
+
+/// Waits and notifies on waiter queues (shared-everything-threads) on behalf
+/// of a store; see [`Store::set_waitqueue_parker`](crate::Store::set_waitqueue_parker).
+#[cfg(all(feature = "runtime", feature = "threads"))]
+pub trait WaitqueueParker: Send + Sync + 'static {
+    /// Waits on the queue `key`. `still_expected` must run under the lock
+    /// that [`notify`](Self::notify) takes, before the waiter is enqueued; if
+    /// it returns false this resolves to 1 at once. Otherwise it resolves to 0
+    /// when notified, or to 2 once `timeout` (if any) has passed. An error
+    /// (such as the embedder stopping the program) traps the waiting wasm.
+    fn wait<'a>(
+        &'a self,
+        key: u64,
+        still_expected: Box<dyn FnOnce() -> bool + Send + 'a>,
+        timeout: Option<core::time::Duration>,
+    ) -> core::pin::Pin<Box<dyn core::future::Future<Output = Result<u32>> + Send + 'a>>;
+
+    /// Wakes up to `count` waiters of the queue `key`, returning how many.
+    fn notify(&self, key: u64, count: u32) -> u32;
+}
