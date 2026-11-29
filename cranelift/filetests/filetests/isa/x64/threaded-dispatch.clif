@@ -1,0 +1,189 @@
+;; greent patch: each block that jumps to a small block ending in a jump table
+;; gets a copy of it, and the copies share one table.
+test compile precise-output
+set unwind_info=false
+target x86_64
+
+function %interpreter(i64, i32) -> i32 {
+block0(v0: i64, v1: i32):
+    jump block1(v1, v0)
+
+block1(v2: i32, v3: i64):
+    v4 = load.i32 v3
+    v105 = iconst.i64 4
+    v5 = iadd v3, v105
+    br_table v4, block2, [block3, block4, block5, block6]
+
+block2:
+    return v2
+
+block3:
+    v120 = iconst.i32 10
+    v20 = iadd v2, v120
+    jump block1(v20, v5)
+
+block4:
+    v122 = iconst.i32 11
+    v22 = iadd v2, v122
+    jump block1(v22, v5)
+
+block5:
+    v124 = iconst.i32 12
+    v24 = iadd v2, v124
+    jump block1(v24, v5)
+
+block6:
+    v126 = iconst.i32 13
+    v26 = iadd v2, v126
+    jump block1(v26, v5)
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   movq %rsi, %rax
+;   movl (%rdi), %edx
+;   leaq 4(%rdi), %rdi
+;   movl $0x4, %ecx
+;   movl %edx, %edx
+;   cmpl %ecx, %edx
+;   cmovbl %edx, %ecx
+;   br_table %rcx, %rdx, %rcx
+; block1:
+;   movl (%rdi), %edx
+;   leaq 4(%rdi), %rdi
+;   movl $0x4, %ecx
+;   movl %edx, %edx
+;   cmpl %ecx, %edx
+;   cmovbl %edx, %ecx
+;   br_table %rcx, %rdx, %rcx
+; block2:
+;   leal 0xd(%rax), %eax
+;   movl (%rdi), %edx
+;   leaq 4(%rdi), %rdi
+;   movl $0x4, %ecx
+;   movl %edx, %edx
+;   cmpl %ecx, %edx
+;   cmovbl %edx, %ecx
+;   br_table %rcx, %rdx, %rcx
+; block3:
+;   leal 0xc(%rax), %eax
+;   movl (%rdi), %edx
+;   leaq 4(%rdi), %rdi
+;   movl $0x4, %ecx
+;   movl %edx, %edx
+;   cmpl %ecx, %edx
+;   cmovbl %edx, %ecx
+;   br_table %rcx, %rdx, %rcx
+; block4:
+;   leal 0xb(%rax), %eax
+;   movl (%rdi), %edx
+;   leaq 4(%rdi), %rdi
+;   movl $0x4, %ecx
+;   movl %edx, %edx
+;   cmpl %ecx, %edx
+;   cmovbl %edx, %ecx
+;   br_table %rcx, %rdx, %rcx
+; block5:
+;   leal 0xa(%rax), %eax
+;   movl (%rdi), %edx
+;   leaq 4(%rdi), %rdi
+;   movl $0x4, %ecx
+;   movl %edx, %edx
+;   cmpl %ecx, %edx
+;   cmovbl %edx, %ecx
+;   br_table %rcx, %rdx, %rcx
+; block6:
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movq %rsi, %rax
+;   movl (%rdi), %edx ; trap: heap_oob
+;   addq $4, %rdi
+;   movl $4, %ecx
+;   movl %edx, %edx
+;   cmpl %ecx, %edx
+;   cmovbl %edx, %ecx
+;   leaq 9(%rip), %rdx
+;   movslq (%rdx, %rcx, 4), %rcx
+;   addq %rcx, %rdx
+;   jmpq *%rdx
+;   movl $0x8f000000, %edx
+;   addb %al, (%rax)
+;   addb %ah, (%rax, %rax)
+;   addb %bh, (%rcx)
+;   addb %al, (%rax)
+;   addb %ah, %ch
+;   addb %al, (%rax)
+;   .byte 0x00
+; block2: ; offset 0x40
+;   movl (%rdi), %edx ; trap: heap_oob
+;   addq $4, %rdi
+;   movl $4, %ecx
+;   movl %edx, %edx
+;   cmpl %ecx, %edx
+;   cmovbl %edx, %ecx
+;   leaq -0x30(%rip), %rdx
+;   movslq (%rdx, %rcx, 4), %rcx
+;   addq %rcx, %rdx
+;   jmpq *%rdx
+; block3: ; offset 0x65
+;   addl $0xd, %eax
+;   movl (%rdi), %edx ; trap: heap_oob
+;   addq $4, %rdi
+;   movl $4, %ecx
+;   movl %edx, %edx
+;   cmpl %ecx, %edx
+;   cmovbl %edx, %ecx
+;   leaq -0x5b(%rip), %rdx
+;   movslq (%rdx, %rcx, 4), %rcx
+;   addq %rcx, %rdx
+;   jmpq *%rdx
+; block4: ; offset 0x90
+;   addl $0xc, %eax
+;   movl (%rdi), %edx ; trap: heap_oob
+;   addq $4, %rdi
+;   movl $4, %ecx
+;   movl %edx, %edx
+;   cmpl %ecx, %edx
+;   cmovbl %edx, %ecx
+;   leaq -0x86(%rip), %rdx
+;   movslq (%rdx, %rcx, 4), %rcx
+;   addq %rcx, %rdx
+;   jmpq *%rdx
+; block5: ; offset 0xbb
+;   addl $0xb, %eax
+;   movl (%rdi), %edx ; trap: heap_oob
+;   addq $4, %rdi
+;   movl $4, %ecx
+;   movl %edx, %edx
+;   cmpl %ecx, %edx
+;   cmovbl %edx, %ecx
+;   leaq -0xb1(%rip), %rdx
+;   movslq (%rdx, %rcx, 4), %rcx
+;   addq %rcx, %rdx
+;   jmpq *%rdx
+; block6: ; offset 0xe6
+;   addl $0xa, %eax
+;   movl (%rdi), %edx ; trap: heap_oob
+;   addq $4, %rdi
+;   movl $4, %ecx
+;   movl %edx, %edx
+;   cmpl %ecx, %edx
+;   cmovbl %edx, %ecx
+;   leaq -0xdc(%rip), %rdx
+;   movslq (%rdx, %rcx, 4), %rcx
+;   addq %rcx, %rdx
+;   jmpq *%rdx
+; block7: ; offset 0x111
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
