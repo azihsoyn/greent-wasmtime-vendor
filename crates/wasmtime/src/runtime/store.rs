@@ -132,6 +132,8 @@ pub use self::async_::CallHookHandler;
 
 #[cfg(feature = "gc")]
 mod gc;
+#[cfg(feature = "gc-copying")]
+pub use gc::SharedGcHeap;
 #[cfg(not(feature = "gc"))]
 mod gc_disabled;
 
@@ -493,6 +495,9 @@ pub struct StoreOpaque {
     /// greent patch: thread globals past the inline ones; the store context's
     /// `thread_globals_overflow` points here.
     thread_globals_overflow: Option<Box<[crate::runtime::vm::ThreadGlobalSlot]>>,
+    /// greent patch: the thread global slots holding GC references, which
+    /// are roots.
+    pub(crate) thread_gc_ref_slots: Vec<u32>,
     /// greent patch: this store's copies of an adopted `per_thread_tables`
     /// module's tables, their definitions (the store context's
     /// `thread_tables` points at them) and its passive element segments.
@@ -894,6 +899,7 @@ impl<T> Store<T> {
             initialized == env.thread_globals.len(),
             "a mutable global's initializer is not a constant"
         );
+        self.inner.thread_gc_ref_slots = thread_gc_ref_slots(env);
         if env.per_thread_tables {
             let template = template.ok_or_else(|| {
                 format_err!("this module keeps its tables per thread and needs a ThreadTemplate")
@@ -957,6 +963,7 @@ impl<T> Store<T> {
             vm_store_context: Default::default(),
             thread_globals_taken: false,
             thread_globals_overflow: None,
+            thread_gc_ref_slots: Vec::new(),
             thread_tables: Vec::new(),
             thread_table_defs: Box::new([]),
             thread_passive: Vec::new(),
@@ -2781,6 +2788,9 @@ at https://bytecodealliance.org/security.
         };
 
         self.thread_globals_taken |= takes_thread_globals;
+        if takes_thread_globals {
+            self.thread_gc_ref_slots = thread_gc_ref_slots(runtime_info.env_module());
+        }
 
         let actual = match kind {
             AllocateInstanceKind::Module(module_id) => {
@@ -3022,8 +3032,26 @@ impl<T: fmt::Debug> fmt::Debug for Store<T> {
     }
 }
 
+/// greent patch: the thread global slots of `module` that hold GC references.
+fn thread_gc_ref_slots(module: &wasmtime_environ::Module) -> Vec<u32> {
+    module
+        .thread_globals
+        .iter()
+        .enumerate()
+        .filter(|(_, def)| {
+            let ty = module.globals[module.global_index(**def)].wasm_ty;
+            matches!(ty, wasmtime_environ::WasmValType::Ref(r) if r.is_vmgcref_type_and_not_i31())
+        })
+        .map(|(slot, _)| u32::try_from(slot).unwrap())
+        .collect()
+}
+
 impl<T> Drop for Store<T> {
     fn drop(&mut self) {
+        // greent patch: before anything a collection of the heap would trace
+        // goes away.
+        #[cfg(feature = "gc-copying")]
+        self.inner.leave_shared_gc_heap();
         self.run_manual_drop_routines();
 
         // For documentation on this `unsafe`, see `into_data`.
@@ -3049,10 +3077,14 @@ impl Drop for StoreOpaque {
                 let gc_alloc_index = gc_store.allocation_index;
                 log::trace!("store {store_id:?} is deallocating GC heap {gc_alloc_index:?}");
                 debug_assert!(self.engine.features().gc_types());
+                // greent patch: a shared heap's storage is not the allocator's.
+                let shared = gc_store.gc_heap.get().is_shared();
                 let mem = gc_store.gc_heap.get_mut().detach();
-                let mem_alloc_index =
-                    allocator.deallocate_gc_heap(gc_alloc_index, gc_store.gc_heap.into_inner());
-                allocator.deallocate_memory(None, mem_alloc_index, mem);
+                if !shared {
+                    let mem_alloc_index = allocator
+                        .deallocate_gc_heap(gc_alloc_index, gc_store.gc_heap.into_inner());
+                    allocator.deallocate_memory(None, mem_alloc_index, mem);
+                }
             }
 
             for (id, instance) in self.instances.iter_mut() {

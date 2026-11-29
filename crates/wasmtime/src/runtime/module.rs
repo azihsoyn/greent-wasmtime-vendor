@@ -695,9 +695,11 @@ impl Module {
         // values (`init_thread_state`), without running the module's start code.
         for &index in env.thread_globals.iter() {
             let global = &env.globals[env.global_index(index)];
+            // GC references are roots the store traces in its per-thread
+            // copy; function references are pointers into an instance.
             ensure!(
-                !matches!(global.wasm_ty, wasmtime_environ::WasmValType::Ref(_)),
-                "a mutable global holds references"
+                !matches!(global.wasm_ty, wasmtime_environ::WasmValType::Ref(r) if !r.is_vmgcref_type()),
+                "a mutable global holds function references"
             );
             ensure!(
                 // In definition order, so sorted by index.
@@ -706,6 +708,19 @@ impl Module {
             );
         }
         Ok(())
+    }
+
+    /// greent patch: whether this module defines or imports a shared global or
+    /// table, which every thread must see as one.
+    pub fn has_shared_state(&self) -> bool {
+        let env = self.env_module();
+        env.globals.values().any(|g| g.shared) || env.tables.values().any(|t| t.shared)
+    }
+
+    /// greent patch: whether an instance of this module needs a GC heap (it
+    /// uses GC types or exceptions).
+    pub fn needs_gc_heap(&self) -> bool {
+        self.env_module().needs_gc_heap
     }
 
     /// greent patch: the `VMStoreContext::thread_globals` slot of the

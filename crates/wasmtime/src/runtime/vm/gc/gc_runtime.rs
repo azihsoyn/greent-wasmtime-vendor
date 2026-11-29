@@ -110,6 +110,54 @@ pub unsafe trait GcHeap: 'static + Send + Sync {
     /// any virtual memory mappings.
     fn detach(&mut self) -> crate::vm::Memory;
 
+    /// greent patch: attach `memory`, the storage of the heap `shared` that
+    /// other stores attach too.
+    #[cfg(feature = "gc-copying")]
+    fn attach_shared(
+        &mut self,
+        memory: crate::vm::Memory,
+        shared: alloc::sync::Arc<crate::vm::SharedGcHeapInner>,
+    ) -> Result<()> {
+        let _ = (memory, shared);
+        bail!("only the copying collector supports shared GC heaps")
+    }
+
+    /// greent patch: whether this heap is shared with other stores, and so
+    /// cannot be collected or grown.
+    fn is_shared(&self) -> bool {
+        false
+    }
+
+    /// greent patch: the heap this one shares with other stores.
+    #[cfg(feature = "gc-copying")]
+    fn shared_heap(&self) -> Option<&alloc::sync::Arc<crate::vm::SharedGcHeapInner>> {
+        None
+    }
+
+    /// greent patch: make this shared heap collect the whole semi-space
+    /// `from` into `to`: its `gc` then copies what the roots it is given
+    /// reach, from every store's allocations.
+    #[cfg(feature = "gc-copying")]
+    fn begin_shared_collection(&mut self, from: core::ops::Range<u32>, to: core::ops::Range<u32>) {
+        let _ = (from, to);
+        unreachable!("not a shared heap")
+    }
+
+    /// greent patch: after `begin_shared_collection` and `gc`: the semi-space
+    /// the objects were copied to and where its free part starts. The heap
+    /// then has no chunk.
+    #[cfg(feature = "gc-copying")]
+    fn end_shared_collection(&mut self) -> (core::ops::Range<u32>, u32) {
+        unreachable!("not a shared heap")
+    }
+
+    /// greent patch: drop this shared heap's chunk, which a collection
+    /// emptied; the next allocation takes a new one.
+    #[cfg(feature = "gc-copying")]
+    fn drop_shared_chunk(&mut self) {
+        unreachable!("not a shared heap")
+    }
+
     ////////////////////////////////////////////////////////////////////////////
     // `Any` methods
 
@@ -667,6 +715,11 @@ impl GcRootsList {
             );
         }
         self.0.push(RawGcRoot::ValRaw(ptr_to_root))
+    }
+
+    /// greent patch: move every root of `other` into this list.
+    pub fn append(&mut self, other: &mut GcRootsList) {
+        self.0.append(&mut other.0);
     }
 
     /// Get an iterator over all roots in this list.

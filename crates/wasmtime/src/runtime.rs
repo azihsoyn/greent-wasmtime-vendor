@@ -113,6 +113,8 @@ pub use store::{
     AsContext, AsContextMut, CallHook, Store, StoreContext, StoreContextMut, StoreHookState,
     UpdateDeadline,
 };
+#[cfg(feature = "gc-copying")]
+pub use store::SharedGcHeap;
 pub use vm::{PreemptTrap, ThreadTemplate, preempt_running_wasm};
 pub use trap::*;
 pub use types::*;

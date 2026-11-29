@@ -19,6 +19,7 @@ use crate::runtime::vm::{
     VMCopyingHeapData, VMExternRef, VMGcHeader, VMGcRef, VMMemoryDefinition,
 };
 use crate::{Engine, bail_bug, prelude::*};
+use alloc::sync::Arc;
 use core::{
     alloc::Layout, any::Any, mem, num::NonZeroU32, ptr::NonNull, sync::atomic::AtomicUsize,
 };
@@ -286,6 +287,11 @@ struct CopyingHeap {
 
     /// Like `active_extern_ref_set_head` but for the idle semi-space.
     idle_extern_ref_set_head: Option<VMExternRef>,
+
+    /// greent patch: the heap this one shares with other stores. Its "active
+    /// space" is then the chunk it bump-allocates in; it collects only the
+    /// whole shared heap (`begin_shared_collection`).
+    shared: Option<Arc<super::SharedGcHeapInner>>,
 }
 
 impl CopyingHeap {
@@ -303,7 +309,20 @@ impl CopyingHeap {
             worklist_ptr: 0,
             active_extern_ref_set_head: None,
             idle_extern_ref_set_head: None,
+            shared: None,
         })
+    }
+
+    /// greent patch: take a new chunk of the shared heap to allocate `size`
+    /// bytes in, if there is room.
+    fn take_shared_chunk(&mut self, size: u32) -> bool {
+        let Some(chunk) = self.shared.as_ref().and_then(|s| s.take_chunk(size)) else {
+            return false;
+        };
+        self.active_space_start = chunk.start;
+        self.set_active_space_end(chunk.end);
+        self.set_bump_ptr(chunk.start);
+        true
     }
 
     fn bump_ptr(&self) -> u32 {
@@ -680,6 +699,52 @@ unsafe impl GcHeap for CopyingHeap {
         self.memory.is_some()
     }
 
+    fn attach_shared(
+        &mut self,
+        memory: crate::vm::Memory,
+        shared: Arc<super::SharedGcHeapInner>,
+    ) -> Result<()> {
+        assert!(!self.is_attached());
+        // Allocation takes the first chunk: the active space starts empty.
+        self.vmmemory = Some(memory.vmmemory());
+        self.memory = Some(memory);
+        self.shared = Some(shared);
+        Ok(())
+    }
+
+    fn is_shared(&self) -> bool {
+        self.shared.is_some()
+    }
+
+    fn shared_heap(&self) -> Option<&Arc<super::SharedGcHeapInner>> {
+        self.shared.as_ref()
+    }
+
+    fn begin_shared_collection(&mut self, from: core::ops::Range<u32>, to: core::ops::Range<u32>) {
+        debug_assert!(self.shared.is_some());
+        debug_assert!(self.active_extern_ref_set_head.is_none());
+        self.active_space_start = from.start;
+        self.set_active_space_end(from.end);
+        self.set_bump_ptr(from.end);
+        self.idle_space_start = to.start;
+        self.idle_space_end = to.end;
+    }
+
+    fn end_shared_collection(&mut self) -> (core::ops::Range<u32>, u32) {
+        let result = (self.active_space_start..self.active_space_end(), self.bump_ptr());
+        self.drop_shared_chunk();
+        result
+    }
+
+    fn drop_shared_chunk(&mut self) {
+        debug_assert!(self.shared.is_some());
+        self.active_space_start = 0;
+        self.set_active_space_end(0);
+        self.set_bump_ptr(0);
+        self.idle_space_start = 0;
+        self.idle_space_end = 0;
+    }
+
     fn attach(&mut self, memory: crate::vm::Memory) {
         assert!(!self.is_attached());
         assert!(!memory.is_shared_memory());
@@ -710,7 +775,9 @@ unsafe impl GcHeap for CopyingHeap {
             active_extern_ref_set_head,
             idle_extern_ref_set_head,
             trace_infos,
+            shared,
         } = self;
+        *shared = None;
 
         *no_gc_count = 0;
         *vmmemory = None;
@@ -768,6 +835,11 @@ unsafe impl GcHeap for CopyingHeap {
         &mut self,
         host_data: ExternRefHostDataId,
     ) -> Result<Result<VMExternRef, u64>> {
+        // greent patch: the host data table is the store's own, which a
+        // collection of a shared heap (by another store) cannot sweep.
+        if self.shared.is_some() {
+            bail!("a shared GC heap cannot hold `externref`s the host creates");
+        }
         let align = usize::try_from(ALIGN).unwrap();
         let size = core::mem::size_of::<VMCopyingExternRef>();
         let size = (size + align - 1) & !(align - 1);
@@ -846,7 +918,11 @@ unsafe impl GcHeap for CopyingHeap {
             .checked_next_multiple_of(ALIGN)
             .ok_or_else(|| crate::Trap::AllocationTooLarge)?;
 
-        let gc_ref = match self.allocate(size) {
+        let mut index = self.allocate(size);
+        if index.is_none() && self.take_shared_chunk(size) {
+            index = self.allocate(size);
+        }
+        let gc_ref = match index {
             None => {
                 // Multiply by two because we need capacity in both semi-spaces.
                 let bytes_needed = (u64::from(size) + u64::from(ALIGN)).saturating_mul(2);
@@ -976,6 +1052,9 @@ unsafe impl GcHeap for CopyingHeap {
     }
 
     fn needs_gc_before_next_growth(&self) -> bool {
+        if self.shared.is_some() {
+            return false;
+        }
         // We need a GC before growth when the active space is the second half
         // of the GC heap, because we cannot safely extend the active space in
         // that configuration without making it larger than the idle space.
@@ -1046,6 +1125,11 @@ impl CopyingCollection<'_, '_> {
                 continue;
             }
             let old_index = gc_ref.heap_index()?.get();
+            // greent patch: a shared heap's roots come from several stores,
+            // which may name one slot twice; it is forwarded already.
+            if self.heap.shared.is_some() && self.heap.is_in_active_space(old_index) {
+                continue;
+            }
             debug_assert!(self.heap.is_in_idle_space(old_index));
             let new_ref = self.heap.forward(&gc_ref)?;
             root.set(new_ref);
@@ -1160,7 +1244,10 @@ impl CopyingCollection<'_, '_> {
         );
 
         self.sweep_extern_refs()?;
-        self.heap.resize_semi_spaces();
+        // greent patch: a shared heap's semi-spaces are fixed.
+        if self.heap.shared.is_none() {
+            self.heap.resize_semi_spaces();
+        }
 
         debug_assert_eq!(
             self.heap.active_space_end() - self.heap.active_space_start,
