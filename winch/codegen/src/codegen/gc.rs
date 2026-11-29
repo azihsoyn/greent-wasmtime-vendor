@@ -3,7 +3,7 @@ use crate::{
     Result,
     codegen::{Callee, FnCall},
     ensure,
-    masm::{IntCmpKind, IntScratch, MacroAssembler, OperandSize, RegImm},
+    masm::{Extend, IntCmpKind, IntScratch, MacroAssembler, OperandSize, RegImm, Zero},
     reg::{Reg, writable},
     stack::{TypedReg, Val},
 };
@@ -409,10 +409,12 @@ where
     /// allocator hand it back.
     pub(crate) fn emit_gc_ref_addr(&mut self, gc_ref: Reg, heap_base: Reg) -> Result<Reg> {
         let dst = self.context.any_gpr(self.masm)?;
+        // greent patch: a GC reference returned by a builtin (`gc_alloc_raw`)
+        // is an i32 whose upper bits the native ABI leaves undefined.
         self.masm
-            .mov(writable!(dst), heap_base.into(), OperandSize::S64)?;
+            .extend(writable!(dst), gc_ref, Extend::<Zero>::I64Extend32.into())?;
         self.masm
-            .add(writable!(dst), dst, gc_ref.into(), OperandSize::S64)?;
+            .add(writable!(dst), dst, heap_base.into(), OperandSize::S64)?;
         Ok(dst)
     }
 }
