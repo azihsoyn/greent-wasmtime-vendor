@@ -86,6 +86,10 @@ define_tunables! {
         /// final `*.cwasm`.
         pub debug_symbols: bool,
 
+        /// greent patch: whether wasm keeps the `VMStoreContext` pointer in
+        /// the pinned register and the module's `thread_globals` in it.
+        pub pinned_store_context: bool,
+
         /// Whether or not to retain DWARF sections in compiled modules.
         pub parse_wasm_debuginfo: bool,
 
@@ -307,6 +311,7 @@ impl Tunables {
             metadata_for_gc_heap_corruption: true,
             branch_hinting: false,
             debug_symbols: true,
+            pinned_store_context: false,
         }
     }
 

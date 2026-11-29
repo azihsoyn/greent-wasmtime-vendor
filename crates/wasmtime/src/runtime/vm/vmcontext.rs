@@ -20,7 +20,7 @@ use core::ptr::{self, NonNull};
 use core::sync::atomic::{AtomicUsize, Ordering};
 use wasmtime_environ::{
     BuiltinFunctionIndex, DefinedGlobalIndex, DefinedMemoryIndex, DefinedTableIndex,
-    DefinedTagIndex, NUM_COMPONENT_CONTEXT_SLOTS, VMCONTEXT_MAGIC, VMSharedTypeIndex,
+    DefinedTagIndex, NUM_COMPONENT_CONTEXT_SLOTS, THREAD_GLOBAL_WORDS, VMCONTEXT_MAGIC, VMSharedTypeIndex,
 };
 
 /// A function pointer that exposes the array calling convention.
@@ -1038,6 +1038,46 @@ impl VMStoreContext {
     }
 }
 
+// greent patch: `VMGlobalDefinition` is 16-aligned, and `thread_globals` holds
+// them, so the field must start on a 16-byte boundary of the 16-aligned struct.
+const _: () = {
+    assert!(core::mem::offset_of!(VMStoreContext, thread_globals) % 16 == 0);
+    assert!(core::mem::align_of::<VMStoreContext>() % 16 == 0);
+    assert!(
+        core::mem::size_of::<VMGlobalDefinition>() == wasmtime_environ::THREAD_GLOBAL_BYTES as usize
+    );
+};
+
+/// greent patch: one `thread_globals_overflow` slot, laid out and aligned as
+/// a `VMGlobalDefinition`.
+#[derive(Clone, Copy, Default)]
+#[repr(C, align(16))]
+pub struct ThreadGlobalSlot([u64; 2]);
+
+const _: () = assert!(core::mem::size_of::<ThreadGlobalSlot>() == core::mem::size_of::<VMGlobalDefinition>());
+
+impl VMStoreContext {
+    /// greent patch: where thread global `slot` (`Module::thread_global_slot`)
+    /// lives: inline for the first `NUM_THREAD_GLOBALS`, else in the overflow.
+    ///
+    /// # Safety
+    ///
+    /// `this` is a live store context whose overflow holds `slot`.
+    pub(crate) unsafe fn thread_global_ptr(this: NonNull<Self>, slot: u32) -> NonNull<VMGlobalDefinition> {
+        let slot = usize::try_from(slot).unwrap();
+        let inline = wasmtime_environ::NUM_THREAD_GLOBALS;
+        // SAFETY: per the contract, both arrays are live and hold `slot`.
+        unsafe {
+            if slot < inline {
+                let words = UnsafeCell::raw_get(&raw const (*this.as_ptr()).thread_globals);
+                return NonNull::new_unchecked(words.cast::<ThreadGlobalSlot>().add(slot)).cast();
+            }
+            let overflow = (*this.as_ptr()).thread_globals_overflow as *mut ThreadGlobalSlot;
+            NonNull::new(overflow).expect("overflow allocated").add(slot - inline).cast()
+        }
+    }
+}
+
 // The `VMStoreContext` type is a pod-type with no destructor, and we don't
 // access any fields from other threads, so add in these trait impls which are
 // otherwise not available due to the `fuel_consumed` and `epoch_deadline`
@@ -1071,6 +1111,9 @@ impl Default for VMStoreContext {
             lazy_lenders: VmPtr::dangling(),
             lazy_lenders_len: UnsafeCell::new(0),
             recording: 0,
+            thread_globals: UnsafeCell::new([0; THREAD_GLOBAL_WORDS]),
+            thread_globals_overflow: 0,
+            thread_tables: 0,
         }
     }
 }
