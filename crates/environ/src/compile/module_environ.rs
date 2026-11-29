@@ -950,21 +950,30 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
                     && !self.result.module.memories.is_empty()
                     && self.result.module.memories.values().all(|m| m.shared)
                 {
+                    // A shared table is one for every thread, so writing
+                    // it keeps nothing per thread.
+                    let module = &self.result.module;
+                    let unshared = |table: u32| {
+                        let index = TableIndex::from_u32(table);
+                        module.defined_table_index(index).is_some() && !module.tables[index].shared
+                    };
                     let mut ops = body.get_operators_reader()?;
+                    let mut per_thread = false;
                     while !ops.eof() {
-                        if matches!(
-                            ops.read()?,
-                            wasmparser::Operator::TableSet { .. }
-                                | wasmparser::Operator::TableGrow { .. }
-                                | wasmparser::Operator::TableFill { .. }
-                                | wasmparser::Operator::TableCopy { .. }
-                                | wasmparser::Operator::TableInit { .. }
-                                | wasmparser::Operator::ElemDrop { .. }
-                        ) {
-                            self.result.module.per_thread_tables = true;
+                        per_thread = match ops.read()? {
+                            wasmparser::Operator::TableSet { table }
+                            | wasmparser::Operator::TableGrow { table }
+                            | wasmparser::Operator::TableFill { table } => unshared(table),
+                            wasmparser::Operator::TableCopy { dst_table, .. } => unshared(dst_table),
+                            wasmparser::Operator::TableInit { table, .. } => unshared(table),
+                            wasmparser::Operator::ElemDrop { .. } => true,
+                            _ => false,
+                        };
+                        if per_thread {
                             break;
                         }
                     }
+                    self.result.module.per_thread_tables = per_thread;
                 }
                 let func_index =
                     self.result.code_index + self.result.module.num_imported_funcs as u32;
