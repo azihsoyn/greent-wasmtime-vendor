@@ -10,8 +10,8 @@
 //!
 //! This collector does not require any read or write barriers.
 
-use super::WaitqueueKeys;
 use super::VMArrayRef;
+use super::WaitqueueKeys;
 use super::is_poisoned;
 use super::trace_infos::TraceInfos;
 use crate::runtime::vm::{
@@ -27,6 +27,8 @@ use core::{
 use wasmtime_environ::copying::{
     ALIGN, ARRAY_LENGTH_OFFSET, CopyingTypeLayouts, HEADER_COPIED_BIT, HEADER_SIZE, InlineTraceInfo,
 };
+#[cfg(feature = "std")]
+use wasmtime_environ::copying::{FORWARDING_REF_OFFSET, MIN_OBJECT_SIZE};
 use wasmtime_environ::{
     GcArrayLayout, GcStructLayout, GcTypeLayouts, POISON, VMGcKind, VMSharedTypeIndex, gc_assert,
 };
@@ -764,7 +766,10 @@ unsafe impl GcHeap for CopyingHeap {
     }
 
     fn end_shared_collection(&mut self) -> (core::ops::Range<u32>, u32) {
-        let result = (self.active_space_start..self.active_space_end(), self.bump_ptr());
+        let result = (
+            self.active_space_start..self.active_space_end(),
+            self.bump_ptr(),
+        );
         self.drop_shared_chunk();
         result
     }
@@ -1218,6 +1223,16 @@ impl CopyingCollection<'_, '_> {
         self.heap.initialize_worklist();
         self.heap.live_waitqueues.clear();
 
+        // greent patch: a shared heap's live objects are copied by several
+        // threads once there are many of them.
+        #[cfg(feature = "std")]
+        if self.heap.shared.is_some() {
+            let roots = self.roots.take().unwrap();
+            parallel::collect(self.heap, roots, self.trace_state)?;
+            self.phase = CopyingCollectionPhase::SweepExternRefs;
+            return Ok(GcProgress::Continue);
+        }
+
         self.process_roots()?;
 
         self.phase = CopyingCollectionPhase::ProcessWorklist;
@@ -1368,6 +1383,510 @@ impl Drop for CopyingCollection<'_, '_> {
             }
             CopyingCollectionPhase::ProcessRoots | CopyingCollectionPhase::Done => {}
         }
+    }
+}
+
+/// greent patch: copying a shared heap's live objects with several threads.
+///
+/// Each thread copies into blocks of the new semi-space it takes for itself
+/// and scans what it copied from a stack of its own, sharing part of the stack
+/// with threads that ran out of work. A thread claims an object by setting the
+/// low bit of its size (sizes are multiples of `ALIGN`), copies it, writes the
+/// forwarding reference and then sets the copied bit, which threads that lost
+/// the claim wait for. A collection starts alone and only starts helpers once
+/// it has scanned `alone()` objects without running out.
+#[cfg(feature = "std")]
+mod parallel {
+    use super::*;
+    use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::collections::HashMap;
+    use std::sync::{Condvar, Mutex, OnceLock};
+
+    /// Bytes of the new semi-space a thread takes at a time.
+    const BLOCK: u32 = 64 * 1024;
+    /// Objects scanned alone before helpers start: `GREENT_GC_ALONE` (tests
+    /// set 0 to start helpers in every collection), else 4096.
+    fn alone() -> usize {
+        static N: OnceLock<usize> = OnceLock::new();
+        *N.get_or_init(|| {
+            std::env::var("GREENT_GC_ALONE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(4096)
+        })
+    }
+    /// A thread with more objects than this to scan shares half with threads
+    /// waiting for work (a linked list keeps only one at a time).
+    const SHARE_ABOVE: usize = 1;
+    const SIZE_CLAIMED: u32 = 1;
+    const SIZE_OFFSET: u32 = wasmtime_environ::VM_GC_HEADER_SIZE;
+
+    /// How many threads copy: `GREENT_GC_THREADS`, else the CPUs, at most 8.
+    pub(super) fn threads() -> usize {
+        static N: OnceLock<usize> = OnceLock::new();
+        *N.get_or_init(|| {
+            std::env::var("GREENT_GC_THREADS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or_else(|| {
+                    std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
+                })
+                .max(1)
+        })
+    }
+
+    struct Heap {
+        base: *mut u8,
+        len: usize,
+        from: core::ops::Range<u32>,
+        to_end: u32,
+        /// Where the next block of the new semi-space starts.
+        bump: AtomicU32,
+    }
+
+    // SAFETY: threads only touch the heap as the protocol above describes:
+    // a from-space object's size and header words atomically, its forwarding
+    // slot by the thread that claimed it, and a new copy by the thread that
+    // made it or the one it handed the copy to (through `Shared::pool`).
+    unsafe impl Send for Heap {}
+    unsafe impl Sync for Heap {}
+
+    impl Heap {
+        fn check(&self, at: u32, len: u32) -> Result<usize> {
+            let start = usize::try_from(at)?;
+            match start.checked_add(usize::try_from(len)?) {
+                Some(end) if end <= self.len => Ok(start),
+                _ => bail_bug!("corrupt gc heap"),
+            }
+        }
+
+        fn word(&self, at: u32) -> Result<&AtomicU32> {
+            let at = self.check(at, 4)?;
+            if at % 4 != 0 {
+                bail_bug!("unaligned gc heap word");
+            }
+            // SAFETY: in bounds and aligned; see `Heap`'s `Sync`.
+            Ok(unsafe { AtomicU32::from_ptr(self.base.add(at).cast()) })
+        }
+
+        /// A word of an object this thread owns.
+        fn read(&self, at: u32) -> Result<u32> {
+            let at = self.check(at, 4)?;
+            // SAFETY: in bounds; nobody else writes an owned object.
+            Ok(unsafe { self.base.add(at).cast::<u32>().read_unaligned() })
+        }
+
+        fn write(&self, at: u32, val: u32) -> Result<()> {
+            let at = self.check(at, 4)?;
+            // SAFETY: as in `read`.
+            unsafe { self.base.add(at).cast::<u32>().write_unaligned(val) };
+            Ok(())
+        }
+
+        fn in_from(&self, index: u32) -> bool {
+            self.from.contains(&index)
+        }
+    }
+
+    /// Lets the threads use the collection's `TraceInfos` and trace state,
+    /// one at a time.
+    struct TraceCtx<'a, 'b> {
+        infos: &'a mut TraceInfos,
+        state: &'a GcStoreTraceState<'b>,
+    }
+    // SAFETY: only used under `Shared::trace`'s lock.
+    unsafe impl Send for TraceCtx<'_, '_> {}
+
+    struct Pool {
+        stacks: Vec<Vec<u32>>,
+        idle: usize,
+        done: bool,
+    }
+
+    struct Shared<'a, 'b> {
+        heap: Heap,
+        threads: usize,
+        pool: Mutex<Pool>,
+        more: Condvar,
+        /// Threads waiting for work, read without the lock.
+        hungry: AtomicU32,
+        /// A thread failed: threads waiting for an object it claimed give up.
+        failed: AtomicBool,
+        trace: Mutex<TraceCtx<'a, 'b>>,
+    }
+
+    #[derive(Default)]
+    struct Local {
+        stack: Vec<u32>,
+        block: core::ops::Range<u32>,
+        externrefs: Vec<u32>,
+        waitqueues: Vec<u32>,
+        out_of_line: HashMap<u32, Vec<u32>>,
+    }
+
+    impl Local {
+        fn alloc(&mut self, sh: &Shared, size: u32) -> Result<u32> {
+            if self.block.end - self.block.start >= size {
+                let at = self.block.start;
+                self.block.start += size;
+                return Ok(at);
+            }
+            // Big objects get room of their own; the block stays.
+            let want = if size > BLOCK / 4 { size } else { BLOCK };
+            let mut cur = sh.heap.bump.load(Ordering::Relaxed);
+            loop {
+                let room = sh.heap.to_end.saturating_sub(cur);
+                let take = want.min(room);
+                if take < size {
+                    bail!("the GC heap has no room left to copy the live objects into");
+                }
+                match sh.heap.bump.compare_exchange_weak(
+                    cur,
+                    cur + take,
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                ) {
+                    Ok(_) => {
+                        if take > size {
+                            self.block = cur + size..cur + take;
+                        }
+                        return Ok(cur);
+                    }
+                    Err(now) => cur = now,
+                }
+            }
+        }
+
+        /// The new location of the from-space object at `from`, copying it
+        /// unless another thread has.
+        fn forward(&mut self, sh: &Shared, from: u32) -> Result<u32> {
+            let heap = &sh.heap;
+            let header = heap.word(from)?;
+            let fwd = from + FORWARDING_REF_OFFSET;
+            if header.load(Ordering::Acquire) & HEADER_COPIED_BIT != 0 {
+                return Ok(heap.word(fwd)?.load(Ordering::Relaxed));
+            }
+            let old = heap
+                .word(from + SIZE_OFFSET)?
+                .fetch_or(SIZE_CLAIMED, Ordering::AcqRel);
+            if old & SIZE_CLAIMED != 0 {
+                while header.load(Ordering::Acquire) & HEADER_COPIED_BIT == 0 {
+                    if sh.failed.load(Ordering::Relaxed) {
+                        bail!("another GC thread failed");
+                    }
+                    core::hint::spin_loop();
+                }
+                return Ok(heap.word(fwd)?.load(Ordering::Relaxed));
+            }
+            let size = old;
+            if size < MIN_OBJECT_SIZE
+                || size % ALIGN != 0
+                || from.checked_add(size).is_none_or(|e| e > heap.from.end)
+            {
+                bail_bug!("corrupt object size in gc heap");
+            }
+            let to = self.alloc(sh, size)?;
+            let (src, dst) = (heap.check(from, size)?, heap.check(to, size)?);
+            // SAFETY: both in bounds and apart (from- and to-space). Only the
+            // size word is written meanwhile (by losing claims, atomically),
+            // so it is copied with an atomic load instead.
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    heap.base.add(src),
+                    heap.base.add(dst),
+                    SIZE_OFFSET as usize,
+                );
+                let rest = SIZE_OFFSET as usize + 4;
+                core::ptr::copy_nonoverlapping(
+                    heap.base.add(src + rest),
+                    heap.base.add(dst + rest),
+                    size as usize - rest,
+                );
+            }
+            heap.write(to + SIZE_OFFSET, size)?;
+            heap.word(fwd)?.store(to, Ordering::Relaxed);
+            header.fetch_or(HEADER_COPIED_BIT, Ordering::Release);
+
+            let word = heap.read(to)?;
+            match VMGcKind::from_high_bits_of_u32(word) {
+                Some(kind) if kind.matches(VMGcKind::ExternRef) => self.externrefs.push(to),
+                Some(VMGcKind::WaitqueueRef) => self.waitqueues.push(to),
+                _ => {}
+            }
+            match InlineTraceInfo::decode(word & VMGcKind::UNUSED_MASK) {
+                InlineTraceInfo::Struct { gc_ref_bitmap: 0 } => {}
+                InlineTraceInfo::Array {
+                    elems_are_gc_refs: false,
+                } => {}
+                _ => self.stack.push(to),
+            }
+            Ok(to)
+        }
+
+        fn field(&mut self, sh: &Shared, at: u32) -> Result<()> {
+            let raw = sh.heap.read(at)?;
+            let Some(child) = VMGcRef::from_raw_u32(raw) else {
+                return Ok(());
+            };
+            if child.is_i31() {
+                return Ok(());
+            }
+            if !sh.heap.in_from(raw) {
+                bail_bug!("gc reference outside the old semi-space");
+            }
+            let to = self.forward(sh, raw)?;
+            sh.heap.write(at, to)
+        }
+
+        fn scan(&mut self, sh: &Shared, obj: u32) -> Result<()> {
+            let word = sh.heap.read(obj)?;
+            let size = sh.heap.read(obj + SIZE_OFFSET)?;
+            match InlineTraceInfo::decode(word & VMGcKind::UNUSED_MASK) {
+                InlineTraceInfo::Struct { gc_ref_bitmap } => {
+                    let mut remaining = gc_ref_bitmap;
+                    while remaining != 0 {
+                        let slot = remaining.trailing_zeros();
+                        self.field(sh, obj + HEADER_SIZE + slot * 4)?;
+                        remaining &= remaining - 1;
+                    }
+                }
+                InlineTraceInfo::Array { elems_are_gc_refs } => {
+                    if elems_are_gc_refs {
+                        let len = sh.heap.read(obj + ARRAY_LENGTH_OFFSET)?;
+                        let end = match len
+                            .checked_mul(4)
+                            .and_then(|n| n.checked_add(GC_REF_ARRAY_ELEMS_OFFSET))
+                        {
+                            Some(end) if end <= size => end,
+                            _ => bail_bug!("corrupt array length in gc heap"),
+                        };
+                        let mut at = GC_REF_ARRAY_ELEMS_OFFSET;
+                        while at < end {
+                            self.field(sh, obj + at)?;
+                            at += 4;
+                        }
+                    }
+                }
+                InlineTraceInfo::OutOfLine => {
+                    let ty_raw = sh.heap.read(obj + 4)?;
+                    if !self.out_of_line.contains_key(&ty_raw) {
+                        // SAFETY: this thread owns `obj`.
+                        let header = unsafe {
+                            &*sh.heap
+                                .base
+                                .add(sh.heap.check(obj, HEADER_SIZE)?)
+                                .cast::<VMGcHeader>()
+                        };
+                        let Some(ty) = header.ty() else {
+                            bail_bug!("out-of-line trace info but no type index");
+                        };
+                        let mut trace = sh.trace.lock().unwrap();
+                        let TraceCtx { infos, state } = &mut *trace;
+                        let offsets = match infos.trace_info(&ty, state)? {
+                            TraceInfo::Struct { gc_ref_offsets } => gc_ref_offsets.to_vec(),
+                            TraceInfo::Array { .. } => {
+                                bail_bug!("arrays should always have inline trace info")
+                            }
+                        };
+                        self.out_of_line.insert(ty_raw, offsets);
+                    }
+                    let offsets = mem::take(self.out_of_line.get_mut(&ty_raw).unwrap());
+                    let result = offsets
+                        .iter()
+                        .try_for_each(|&off| self.field(sh, obj + off));
+                    *self.out_of_line.get_mut(&ty_raw).unwrap() = offsets;
+                    result?;
+                }
+            }
+            Ok(())
+        }
+
+        /// Scans until there is no work left anywhere.
+        fn work(&mut self, sh: &Shared) -> Result<()> {
+            loop {
+                while let Some(obj) = self.stack.pop() {
+                    self.scan(sh, obj)?;
+                    if self.stack.len() > SHARE_ABOVE && sh.hungry.load(Ordering::Relaxed) > 0 {
+                        let half = self.stack.split_off(self.stack.len() / 2);
+                        sh.pool.lock().unwrap().stacks.push(half);
+                        sh.more.notify_one();
+                    }
+                }
+                let mut pool = sh.pool.lock().unwrap();
+                loop {
+                    if let Some(stack) = pool.stacks.pop() {
+                        self.stack = stack;
+                        break;
+                    }
+                    if pool.done {
+                        return Ok(());
+                    }
+                    pool.idle += 1;
+                    if pool.idle == sh.threads {
+                        pool.done = true;
+                        sh.more.notify_all();
+                        return Ok(());
+                    }
+                    sh.hungry.fetch_add(1, Ordering::Relaxed);
+                    pool = sh.more.wait(pool).unwrap();
+                    sh.hungry.fetch_sub(1, Ordering::Relaxed);
+                    pool.idle -= 1;
+                }
+            }
+        }
+
+        /// Stops all threads after an error, so the others return.
+        fn fail(sh: &Shared) {
+            sh.failed.store(true, Ordering::Relaxed);
+            let mut pool = sh.pool.lock().unwrap_or_else(|e| e.into_inner());
+            pool.done = true;
+            drop(pool);
+            sh.more.notify_all();
+        }
+    }
+
+    /// Fails the collection if a thread panics, so the others do not wait
+    /// for it.
+    struct FailOnPanic<'s, 'a, 'b>(&'s Shared<'a, 'b>);
+
+    impl Drop for FailOnPanic<'_, '_, '_> {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                Local::fail(self.0);
+            }
+        }
+    }
+
+    pub(super) fn collect(
+        heap: &mut CopyingHeap,
+        roots: GcRootsIter<'_>,
+        trace_state: &mut GcStoreTraceState<'_>,
+    ) -> Result<()> {
+        let mut infos = mem::take(&mut heap.trace_infos);
+        let result = collect_(heap, roots, &mut infos, trace_state);
+        heap.trace_infos = infos;
+        result
+    }
+
+    fn collect_(
+        heap: &mut CopyingHeap,
+        roots: GcRootsIter<'_>,
+        infos: &mut TraceInfos,
+        trace_state: &mut GcStoreTraceState<'_>,
+    ) -> Result<()> {
+        let from = heap.idle_space_start..heap.idle_space_end;
+        let start = heap.bump_ptr();
+        let to_end = heap.active_space_end();
+        let to_start = heap.active_space_start;
+        let slice = heap.heap_slice_mut();
+        let threads = threads();
+        let sh = Shared {
+            heap: Heap {
+                base: slice.as_mut_ptr(),
+                len: slice.len(),
+                from,
+                to_end,
+                bump: AtomicU32::new(start),
+            },
+            threads,
+            pool: Mutex::new(Pool {
+                stacks: Vec::new(),
+                idle: 0,
+                done: false,
+            }),
+            more: Condvar::new(),
+            hungry: AtomicU32::new(0),
+            failed: AtomicBool::new(false),
+            trace: Mutex::new(TraceCtx {
+                infos,
+                state: trace_state,
+            }),
+        };
+        let mut main = Local::default();
+        for mut root in roots {
+            let gc_ref = root.get()?;
+            if gc_ref.is_i31() {
+                continue;
+            }
+            let index = gc_ref.heap_index()?.get();
+            // A shared heap's roots come from several stores, which may name
+            // one slot twice; it is forwarded already.
+            if (to_start..to_end).contains(&index) {
+                continue;
+            }
+            if !sh.heap.in_from(index) {
+                bail_bug!("gc root outside the old semi-space");
+            }
+            let to = main.forward(&sh, index)?;
+            root.set(VMGcRef::from_raw_u32(to).unwrap());
+        }
+        let mut scanned = 0;
+        while scanned < alone()
+            && let Some(obj) = main.stack.pop()
+        {
+            main.scan(&sh, obj)?;
+            scanned += 1;
+        }
+        let mut locals = Vec::new();
+        if main.stack.is_empty() {
+            locals.push(main);
+        } else if threads == 1 {
+            main.work(&sh)?;
+            locals.push(main);
+        } else {
+            let results: Vec<Result<Local>> = std::thread::scope(|scope| {
+                let helpers: Vec<_> = (1..threads)
+                    .map(|_| {
+                        let sh = &sh;
+                        scope.spawn(move || {
+                            let _guard = FailOnPanic(sh);
+                            let mut local = Local::default();
+                            let r = local.work(sh);
+                            if r.is_err() {
+                                Local::fail(sh);
+                            }
+                            r.map(|()| local)
+                        })
+                    })
+                    .collect();
+                let guard = FailOnPanic(&sh);
+                let r = main.work(&sh);
+                drop(guard);
+                if r.is_err() {
+                    Local::fail(&sh);
+                }
+                let mut results = vec![r.map(|()| main)];
+                results.extend(
+                    helpers
+                        .into_iter()
+                        .map(|h| h.join().expect("gc helper panicked")),
+                );
+                results
+            });
+            for r in results {
+                locals.push(r?);
+            }
+        }
+        let end = sh.heap.bump.load(Ordering::Relaxed);
+        drop(sh);
+        heap.set_bump_ptr(end);
+        for local in &locals {
+            for &to in &local.externrefs {
+                let to_ref = VMGcRef::from_raw_u32(to).unwrap();
+                let old_head = heap.active_extern_ref_set_head.take();
+                heap.index_mut::<VMCopyingExternRef>(to_ref.as_typed_unchecked())?
+                    .next_extern_ref = old_head;
+                heap.active_extern_ref_set_head = Some(to_ref.into_externref_unchecked());
+            }
+            for &to in &local.waitqueues {
+                let to_ref = VMGcRef::from_raw_u32(to).unwrap();
+                let key = heap
+                    .index::<VMCopyingWaitqueue>(to_ref.as_typed_unchecked())?
+                    .key;
+                heap.live_waitqueues.push(key);
+            }
+        }
+        Ok(())
     }
 }
 
