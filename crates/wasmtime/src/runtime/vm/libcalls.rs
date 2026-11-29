@@ -265,9 +265,11 @@ fn memory_grow(
         if let Some(memory) = instance.defined_shared_memory(memory_index) {
             let module = instance.env_module();
             let page_size_log2 = module.memories[module.memory_index(memory_index)].page_size_log2;
-            return Ok(memory
-                .grow(delta)?
-                .map(|(old, _new)| AllocationSize(old >> page_size_log2)));
+            // The growing store's limits apply, as to a memory it owns.
+            let (mut limiter, store) = store.resource_limiter_and_store_opaque();
+            let limiter = limiter.as_mut();
+            let result = block_on!(store, async |_store, _| memory.grow_limited(delta, limiter).await)?;
+            return Ok(result?.map(|(old, _new)| AllocationSize(old >> page_size_log2)));
         }
     }
     let object = Growable::Memory(instance, memory_index);
