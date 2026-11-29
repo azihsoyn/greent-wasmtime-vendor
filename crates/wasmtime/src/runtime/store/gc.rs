@@ -754,6 +754,13 @@ impl StoreOpaque {
         Ok(())
     }
 
+    /// greent patch: whether this store's GC heap is shared with other stores
+    /// (`Store::set_shared_gc_heap`).
+    #[cfg(feature = "gc-copying")]
+    pub(crate) fn has_shared_gc_heap(&self) -> bool {
+        self.gc_store.as_deref().is_some_and(|gc| gc.gc_heap.get().is_shared())
+    }
+
     /// greent patch: stop being a store whose roots a collection of the shared
     /// GC heap traces, before the store is torn down.
     #[cfg(feature = "gc-copying")]

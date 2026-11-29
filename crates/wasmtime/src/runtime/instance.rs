@@ -397,7 +397,13 @@ impl Instance {
     /// they are now, for other stores to start their per-thread copies from
     /// (`Store::adopt_shared_module`). Take it right after instantiating.
     pub fn thread_template(&self, mut store: impl AsContextMut) -> Result<crate::ThreadTemplate> {
-        let store = store.as_context_mut().0;
+        self.thread_template_opaque(store.as_context_mut().0)
+    }
+
+    pub(crate) fn thread_template_opaque(
+        &self,
+        store: &mut StoreOpaque,
+    ) -> Result<crate::ThreadTemplate> {
         let mut template = self.id.get_mut(store).thread_template()?;
         template.modules = store.shareable_modules();
         Ok(template)

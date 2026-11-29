@@ -919,6 +919,8 @@ fn memory_atomic_wait32(
 ) -> Result<u32, Trap> {
     let timeout = (timeout as i64 >= 0).then(|| Duration::from_nanos(timeout));
     let memory = DefinedMemoryIndex::from_u32(memory_index);
+    let hook = store.blocking_hook.clone();
+    let _blocking = hook.as_deref().map(Blocking::new);
     Ok(store
         .instance_mut(instance)
         .get_defined_memory_mut(memory)
@@ -937,10 +939,32 @@ fn memory_atomic_wait64(
 ) -> Result<u32, Trap> {
     let timeout = (timeout as i64 >= 0).then(|| Duration::from_nanos(timeout));
     let memory = DefinedMemoryIndex::from_u32(memory_index);
+    let hook = store.blocking_hook.clone();
+    let _blocking = hook.as_deref().map(Blocking::new);
     Ok(store
         .instance_mut(instance)
         .get_defined_memory_mut(memory)
         .atomic_wait64(addr_index, expected, timeout)? as u32)
+}
+
+/// greent patch: tells a `BlockingHook` that a wait blocks, and on drop
+/// (also when the wait traps) that it is over.
+#[cfg(feature = "threads")]
+struct Blocking<'a>(&'a dyn crate::BlockingHook);
+
+#[cfg(feature = "threads")]
+impl<'a> Blocking<'a> {
+    fn new(hook: &'a dyn crate::BlockingHook) -> Self {
+        hook.blocking();
+        Blocking(hook)
+    }
+}
+
+#[cfg(feature = "threads")]
+impl Drop for Blocking<'_> {
+    fn drop(&mut self) {
+        self.0.unblocked();
+    }
 }
 
 // `waitqueue.new` (shared-everything-threads).
@@ -1006,6 +1030,8 @@ fn waitqueue_wait(
     let key = waitqueue::key(queue)?;
     let timeout = (timeout as i64 >= 0).then(|| Duration::from_nanos(timeout));
     let Some(parker) = store.waitqueue_parker.clone() else {
+        let hook = store.blocking_hook.clone();
+        let _blocking = hook.as_deref().map(Blocking::new);
         return Ok(waitqueue::wait_blocking(key, still_expected, timeout));
     };
     block_on!(store, async move |_store, _asyncness| {
