@@ -172,9 +172,12 @@ pub fn is_constant_64bit(func: &Function, inst: Inst) -> Option<u64> {
 /// Get the address, offset, and access type from the given instruction, if any.
 pub fn inst_addr_offset_type(func: &Function, inst: Inst) -> Option<(Value, Offset32, Type)> {
     match &func.dfg.insts[inst] {
+        // `prefetch` has this format but accesses nothing.
         InstructionData::Load { arg, offset, .. } => {
-            let ty = func.dfg.value_type(func.dfg.inst_results(inst)[0]);
-            Some((*arg, *offset, ty))
+            let &[result] = func.dfg.inst_results(inst) else {
+                return None;
+            };
+            Some((*arg, *offset, func.dfg.value_type(result)))
         }
         InstructionData::LoadNoOffset { arg, .. } => {
             let ty = func.dfg.value_type(func.dfg.inst_results(inst)[0]);
