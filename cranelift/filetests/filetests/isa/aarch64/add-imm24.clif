@@ -1,0 +1,361 @@
+test compile precise-output
+set unwind_info=false
+set opt_level=speed
+target aarch64
+
+function %add_i32_17100(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 94464
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   add w2, w0, #94208
+;   add w0, w2, #256
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   add w2, w0, #0x17, lsl #12
+;   add w0, w2, #0x100
+;   ret
+
+function %add_i32_ffffff(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 16777215
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   movn w3, #65280, LSL #16
+;   add w0, w0, w3
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mov w3, #0xffffff
+;   add w0, w0, w3
+;   ret
+
+function %add_i32_10001(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 65537
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   orr w3, wzr, #65537
+;   add w0, w0, w3
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mov w3, #0x10001
+;   add w0, w0, w3
+;   ret
+
+function %add_i32_1000(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 4096
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   add w0, w0, #4096
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   add w0, w0, #1, lsl #12
+;   ret
+
+function %add_i32_17000(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 94208
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   add w0, w0, #94208
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   add w0, w0, #0x17, lsl #12
+;   ret
+
+function %add_i32_abc(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 2748
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   add w0, w0, #2748
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   add w0, w0, #0xabc
+;   ret
+
+function %add_i32_5001(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 20481
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   movz w3, #20481
+;   add w0, w0, w3
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mov w3, #0x5001
+;   add w0, w0, w3
+;   ret
+
+function %add_i32_1000001(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 16777217
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   movz w4, #1
+;   movk w4, w4, #256, LSL #16
+;   add w0, w0, w4
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mov w4, #1
+;   movk w4, #0x100, lsl #16
+;   add w0, w0, w4
+;   ret
+
+function %add_i32_m17100(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 -94464
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   sub w2, w0, #94208
+;   sub w0, w2, #256
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   sub w2, w0, #0x17, lsl #12
+;   sub w0, w2, #0x100
+;   ret
+
+function %add_i32_mffffff(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 -16777215
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   orr w3, wzr, #4278190081
+;   add w0, w0, w3
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mov w3, #-0xffffff
+;   add w0, w0, w3
+;   ret
+
+function %add_i32_m10001(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 -65537
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   movn w3, #1, LSL #16
+;   add w0, w0, w3
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mov w3, #-0x10001
+;   add w0, w0, w3
+;   ret
+
+function %add_i32_m1000(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 -4096
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   sub w0, w0, #4096
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   sub w0, w0, #1, lsl #12
+;   ret
+
+function %add_i32_m17000(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 -94208
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   sub w0, w0, #94208
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   sub w0, w0, #0x17, lsl #12
+;   ret
+
+function %add_i32_mabc(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 -2748
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   sub w0, w0, #2748
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   sub w0, w0, #0xabc
+;   ret
+
+function %add_i32_m5001(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 -20481
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   movn w3, #20480
+;   add w0, w0, w3
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mov w3, #-0x5001
+;   add w0, w0, w3
+;   ret
+
+function %add_i32_m1000001(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 -16777217
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   movn w3, #256, LSL #16
+;   add w0, w0, w3
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mov w3, #-0x1000001
+;   add w0, w0, w3
+;   ret
+
+function %add_i64_17100(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 94464
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   add x2, x0, #94208
+;   add x0, x2, #256
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   add x2, x0, #0x17, lsl #12
+;   add x0, x2, #0x100
+;   ret
+
+function %add_i64_m17100(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 -94464
+    v2 = iadd v0, v1
+    return v2
+}
+
+; VCode:
+; block0:
+;   sub x2, x0, #94208
+;   sub x0, x2, #256
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   sub x2, x0, #0x17, lsl #12
+;   sub x0, x2, #0x100
+;   ret
+
+;; Not split: the sum would wait for the load twice.
+function %add_loaded_17100(i64) -> i32 {
+block0(v0: i64):
+    v1 = load.i32 v0
+    v2 = iconst.i32 94464
+    v3 = iadd v1, v2
+    return v3
+}
+
+; VCode:
+; block0:
+;   ldr w5, [x0]
+;   movz w6, #28928
+;   movk w6, w6, #1, LSL #16
+;   add w0, w5, w6
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   ldr w5, [x0] ; trap: heap_oob
+;   mov w6, #0x7100
+;   movk w6, #1, lsl #16
+;   add w0, w5, w6
+;   ret

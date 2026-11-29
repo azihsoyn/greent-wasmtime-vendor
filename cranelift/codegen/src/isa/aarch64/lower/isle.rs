@@ -369,6 +369,29 @@ impl Context for IsleContext<'_, '_, MInst, AArch64Backend> {
         }
     }
 
+    fn imm24_ready(&mut self, x: Value) -> bool {
+        matches!(
+            self.lower_ctx.dfg().value_def(x),
+            crate::ir::ValueDef::Param(..)
+        )
+    }
+
+    fn imm24_high(&mut self, ty: Type, c: Imm64) -> Option<Imm12> {
+        Some(imm24(ty, c, false)?.0)
+    }
+
+    fn imm24_low(&mut self, ty: Type, c: Imm64) -> Option<Imm12> {
+        Some(imm24(ty, c, false)?.1)
+    }
+
+    fn imm24_neg_high(&mut self, ty: Type, c: Imm64) -> Option<Imm12> {
+        Some(imm24(ty, c, true)?.0)
+    }
+
+    fn imm24_neg_low(&mut self, ty: Type, c: Imm64) -> Option<Imm12> {
+        Some(imm24(ty, c, true)?.1)
+    }
+
     /// greent patch: see `shift_used_once` in inst.isle.
     fn shift_used_once(&mut self, ty: Type, val: Value) -> Option<ShiftOpAndAmt> {
         if !matches!(ty, I32 | I64) || !shift_logic_enabled() {
@@ -1020,6 +1043,35 @@ impl IsleContext<'_, '_, MInst, AArch64Backend> {
         let amt = self.lower_ctx.get_value_as_source_or_const(args[1]).constant?;
         Some((opcode, args[0], amt))
     }
+}
+
+/// greent patch: the upper and lower 12 bits of the 24-bit constant `c`, or of
+/// `-c` if `neg`, when `c` itself takes several instructions to materialize.
+fn imm24(ty: Type, c: Imm64, neg: bool) -> Option<(Imm12, Imm12)> {
+    if !matches!(ty, I32 | I64) || !add_imm24_enabled() {
+        return None;
+    }
+    let mask = if ty == I32 { u64::from(u32::MAX) } else { u64::MAX };
+    let c = c.bits() as u64 & mask;
+    if materialize_cost(ty, c) < 2 {
+        return None;
+    }
+    let v = if neg { c.wrapping_neg() & mask } else { c };
+    if v >> 24 != 0 {
+        return None;
+    }
+    Some((Imm12::maybe_from_u64(v & 0xfff000)?, Imm12::maybe_from_u64(v & 0xfff)?))
+}
+
+#[cfg(feature = "std")]
+fn add_imm24_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_ADD_IMM24").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn add_imm24_enabled() -> bool {
+    true
 }
 
 #[cfg(feature = "std")]

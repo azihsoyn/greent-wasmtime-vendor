@@ -2452,6 +2452,21 @@
 (decl pure partial shift_used_once_src (Value) Value)
 (extern constructor shift_used_once_src shift_used_once_src)
 
+;; greent patch (on unless `GREENT_CRANELIFT_ADD_IMM24=0`): the halves of a
+;; 24-bit constant, or of its negation, that takes several instructions to get
+;; into a register.
+(decl pure partial imm24_high (Type Imm64) Imm12)
+(extern constructor imm24_high imm24_high)
+(decl pure partial imm24_low (Type Imm64) Imm12)
+(extern constructor imm24_low imm24_low)
+(decl pure partial imm24_neg_high (Type Imm64) Imm12)
+(extern constructor imm24_neg_high imm24_neg_high)
+(decl pure partial imm24_neg_low (Type Imm64) Imm12)
+(extern constructor imm24_neg_low imm24_neg_low)
+;; Whether the value such a constant is added to is ready early.
+(decl pure imm24_ready (Value) bool)
+(extern constructor imm24_ready imm24_ready)
+
 (decl pure partial ashr_from_u64 (Type u64) ShiftOpAndAmt)
 (extern constructor ashr_from_u64 ashr_from_u64)
 

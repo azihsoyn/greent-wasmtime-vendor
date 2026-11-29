@@ -83,8 +83,34 @@
 ;; `i64` and smaller
 
 ;; Base case, simply adding things in registers.
-(rule iadd_base_case -1 (lower (iadd (ty_int_ref_scalar_64_extract ty) x y))
+(rule iadd_base_case -9 (lower (iadd (ty_int_ref_scalar_64_extract ty) x y))
       (add ty  x y))
+
+;; greent patch (on unless `GREENT_CRANELIFT_ADD_IMM24=0`): a 24-bit constant, or
+;; its negation, that takes several instructions to get into a register is added
+;; in two halves of 12 bits. That is one instruction less but one more that waits
+;; for the other operand, so it is only done when that operand is a block
+;; parameter, such as a loop's index, and not a value just loaded.
+(rule iadd_imm24_right -7 (lower (iadd (ty_int_ref_scalar_64_extract ty) x (iconst _ c)))
+      (if-let true (imm24_ready x))
+      (if-let high (imm24_high ty c))
+      (if-let low (imm24_low ty c))
+      (add_imm ty (add_imm ty x high) low))
+(rule iadd_imm24_left -8 (lower (iadd (ty_int_ref_scalar_64_extract ty) (iconst _ c) x))
+      (if-let true (imm24_ready x))
+      (if-let high (imm24_high ty c))
+      (if-let low (imm24_low ty c))
+      (add_imm ty (add_imm ty x high) low))
+(rule iadd_imm24_neg_right -5 (lower (iadd (ty_int_ref_scalar_64_extract ty) x (iconst _ c)))
+      (if-let true (imm24_ready x))
+      (if-let high (imm24_neg_high ty c))
+      (if-let low (imm24_neg_low ty c))
+      (sub_imm ty (sub_imm ty x high) low))
+(rule iadd_imm24_neg_left -6 (lower (iadd (ty_int_ref_scalar_64_extract ty) (iconst _ c) x))
+      (if-let true (imm24_ready x))
+      (if-let high (imm24_neg_high ty c))
+      (if-let low (imm24_neg_low ty c))
+      (sub_imm ty (sub_imm ty x high) low))
 
 ;; Special cases for when one operand is an immediate that fits in 12 bits.
 (rule iadd_imm12_right 4 (lower (iadd (ty_int_ref_scalar_64_extract ty) x (imm12_from_value y)))
