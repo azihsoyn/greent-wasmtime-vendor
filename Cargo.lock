@@ -1652,6 +1652,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "greent-llvm"
+version = "0.1.0"
+dependencies = [
+ "llvm-sys",
+ "object 0.40.0",
+ "wasmtime-environ",
+]
+
+[[package]]
 name = "gzip-header"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2208,6 +2217,20 @@ name = "litemap"
 version = "0.7.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ee93343901ab17bd981295f2cf0026d4ad018c7c31ba84549a4ddbb47a45104"
+
+[[package]]
+name = "llvm-sys"
+version = "231.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "051fee12a4388020fba8c64970b0939eb3a2e7fce87aa161f6c6ec4c8f204105"
+dependencies = [
+ "anyhow",
+ "cc",
+ "lazy_static",
+ "libc",
+ "regex-lite",
+ "semver",
+]
 
 [[package]]
 name = "log"
@@ -2957,6 +2980,12 @@ version = "0.1.0"
 dependencies = [
  "regex",
 ]
+
+[[package]]
+name = "regex-lite"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 
 [[package]]
 name = "regex-syntax"
@@ -4335,6 +4364,7 @@ dependencies = [
  "filecheck",
  "futures",
  "gimli 0.33.0",
+ "greent-llvm",
  "http",
  "http-body-util",
  "hyper",
