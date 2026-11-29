@@ -1028,8 +1028,15 @@ impl CallThreadState {
             break 'done; // be sure `'done` is considered used
         }
 
+        // greent patch: the Rust frames being skipped may have used the pinned
+        // register, so set it back to the store context wasm runs with.
+        let pinned = store
+            .engine()
+            .tunables()
+            .pinned_store_context
+            .then(|| self.vm_store_context.get().as_ptr() as usize);
         unsafe {
-            self.resume_to_exception_handler(store.executor(), &handler, payload1, payload2);
+            self.resume_to_exception_handler(store.executor(), &handler, payload1, payload2, pinned);
         }
     }
 
@@ -1043,14 +1050,20 @@ impl CallThreadState {
         handler: &Handler,
         payload1: usize,
         payload2: usize,
+        pinned: Option<usize>,
     ) {
         unsafe {
             match executor {
                 ExecutorRef::Interpreter(mut r) => {
+                    let _ = pinned;
                     r.resume_to_exception_handler(handler, payload1, payload2)
                 }
                 #[cfg(has_host_compiler_backend)]
-                ExecutorRef::Native => handler.resume_tailcc(payload1, payload2),
+                ExecutorRef::Native => match pinned {
+                    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+                    Some(ctx) => handler.resume_tailcc_pinned(payload1, payload2, ctx),
+                    _ => handler.resume_tailcc(payload1, payload2),
+                },
             }
         }
     }

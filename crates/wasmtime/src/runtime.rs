@@ -115,6 +115,7 @@ pub use store::{
     AsContext, AsContextMut, CallHook, Store, StoreContext, StoreContextMut, StoreHookState,
     UpdateDeadline,
 };
+pub use vm::ThreadTemplate;
 pub use trap::*;
 pub use types::*;
 pub use v128::V128;
