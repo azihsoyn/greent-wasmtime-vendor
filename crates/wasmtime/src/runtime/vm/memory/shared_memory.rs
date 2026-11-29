@@ -190,6 +190,12 @@ impl SharedMemory {
         Ok(result)
     }
 
+    /// greent patch: the host address of the `size`-byte atomic at
+    /// `addr_index`, checked as `memory.atomic.wait*` and `notify` check it.
+    pub fn atomic_addr(&self, addr_index: u64, size: u64) -> Result<*mut u8, Trap> {
+        validate_atomic_addr(&self.0.def.0, addr_index, size, size)
+    }
+
     /// Implementation of `memory.atomic.notify` for this shared memory.
     pub fn atomic_notify(&self, addr_index: u64, count: u32) -> Result<u32, Trap> {
         let ptr = validate_atomic_addr(&self.0.def.0, addr_index, 4, 4)?;

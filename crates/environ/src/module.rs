@@ -335,12 +335,35 @@ pub struct Module {
     /// in `thread_globals_overflow`). Empty for other modules.
     pub thread_globals: TryVec<DefinedGlobalIndex>,
 
+    /// greent patch: the slot of the first of `thread_globals`. Core modules
+    /// of one component take slots after each other, so that their instances
+    /// can share a store context (0 for other modules).
+    pub thread_global_base: u32,
+
+    /// greent patch: how many times the component instantiates this core
+    /// module (1 for other modules). Each instance takes `thread_globals.len()`
+    /// slots of its own, after those of the one before; past the first, its
+    /// code finds them through `thread_global_copy_offset`.
+    pub thread_global_copies: u32,
+
+    /// greent patch: for a core module of a component, the slots every core
+    /// module of the component takes, and those that hold GC references: a
+    /// thread running this module's function may call into the others.
+    pub component_thread_globals: Option<(u32, TryVec<u32>)>,
+
     /// greent patch: set for a module whose memories are all shared and whose
     /// code writes tables (or drops element segments). With
     /// `pinned_store_context` its defined tables and passive element segments
     /// are per store: the `VMStoreContext`'s `thread_tables` points at their
     /// `VMTableDefinition`s.
     pub per_thread_tables: bool,
+
+    /// greent patch: a core module of a component. Only shared functions run
+    /// on other threads (shared-everything-threads' `shared` spawns), and
+    /// validation keeps them off unshared state, so only `thread_local`
+    /// globals are per thread, tables never are, and an instance can be
+    /// shared whatever its memories.
+    pub component_core: bool,
 }
 
 /// Initialization routines for creating an instance, encompassing imports,
@@ -420,7 +443,11 @@ impl Module {
             global_initializers: Default::default(),
             tags: Default::default(),
             thread_globals: Default::default(),
+            thread_global_base: 0,
+            thread_global_copies: 1,
+            component_thread_globals: None,
             per_thread_tables: false,
+            component_core: false,
         }
     }
 
@@ -543,7 +570,35 @@ impl Module {
     pub fn thread_global_slot(&self, index: DefinedGlobalIndex) -> Option<u32> {
         // Pushed in index order while translating the global section.
         let slot = self.thread_globals.binary_search(&index).ok()?;
-        Some(u32::try_from(slot).unwrap())
+        Some(self.thread_global_base + u32::try_from(slot).unwrap())
+    }
+
+    /// greent patch: whether instances of this module take different slots
+    /// (`thread_global_copies`), so that its code adds the instance's
+    /// `thread_global_copy_offset` to every slot's place.
+    pub fn thread_globals_per_instance(&self) -> bool {
+        self.thread_global_copies > 1 && !self.thread_globals.is_empty()
+    }
+
+    /// greent patch: with `thread_globals_per_instance`, the defined global
+    /// whose `VMGlobalDefinition` in the instance's own context holds, as a
+    /// `u64`, where the instance's slots start: bytes into
+    /// `thread_globals_overflow`. Thread globals live in the store context, so
+    /// that `VMGlobalDefinition` holds nothing else.
+    pub fn thread_global_copy_offset(&self) -> Option<DefinedGlobalIndex> {
+        if !self.thread_globals_per_instance() {
+            return None;
+        }
+        self.thread_globals.first().copied()
+    }
+
+    /// greent patch: how many thread global slots a store context running
+    /// this module needs.
+    pub fn thread_global_room(&self) -> usize {
+        match &self.component_thread_globals {
+            Some((room, _)) => *room as usize,
+            None => self.thread_global_base as usize + self.thread_globals.len(),
+        }
     }
 
     /// Convert a `GlobalIndex` into a `DefinedGlobalIndex`. Returns None if the
@@ -794,7 +849,11 @@ impl TypeTrace for Module {
             global_initializers: _,
             tags,
             thread_globals: _,
+            thread_global_base: _,
+            thread_global_copies: _,
+            component_thread_globals: _,
             per_thread_tables: _,
+            component_core: _,
         } = self;
 
         for t in types.values().copied() {
@@ -851,7 +910,11 @@ impl TypeTrace for Module {
             global_initializers: _,
             tags,
             thread_globals: _,
+            thread_global_base: _,
+            thread_global_copies: _,
+            component_thread_globals: _,
             per_thread_tables: _,
+            component_core: _,
         } = self;
 
         for t in types.values_mut() {
