@@ -326,7 +326,7 @@ pub fn read_field_at_addr(
                 | WasmHeapTopType::Waitqueue => gc_compiler(func_env)?
                     .translate_read_gc_reference(func_env, builder, r, addr, flags)?,
                 WasmHeapTopType::Func => {
-                    let expected_ty = match r.heap_type {
+                    let expected_ty = match r.heap_type.unshared() {
                         WasmHeapType::Func => ModuleInternedTypeIndex::reserved_value(),
                         WasmHeapType::ConcreteFunc(ty) => ty.unwrap_module_type_index(),
                         WasmHeapType::NoFunc => {
@@ -1562,7 +1562,7 @@ pub fn translate_ref_test(
         let result_when_is_i31 = builder.ins().iconst(
             ir::types::I32,
             matches!(
-                test_ty.heap_type,
+                test_ty.heap_type.unshared(),
                 WasmHeapType::Any | WasmHeapType::Eq | WasmHeapType::I31
             ) as i64,
         );
