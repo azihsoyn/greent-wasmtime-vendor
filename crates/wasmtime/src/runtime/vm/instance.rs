@@ -144,6 +144,12 @@ pub struct Instance {
     /// cross-thread stuff used in `InstancePre`)
     store: Option<VMStoreRawPtr>,
 
+    /// greent patch: what other stores need to run this instance's shared
+    /// functions in parallel (`component::SharedThread`), set once after a
+    /// component instantiated it.
+    #[cfg(feature = "component-model-async")]
+    shared_thread_start: crate::sync::OnceLock<Arc<crate::component::SharedInstanceStart>>,
+
     /// Additional context used by compiled wasm code. This field is last, and
     /// represents a dynamically-sized array that extends beyond the nominal
     /// end of the struct (similar to a flexible array member).
@@ -151,6 +157,18 @@ pub struct Instance {
 }
 
 impl Instance {
+    /// greent patch: see the `shared_thread_start` field.
+    #[cfg(feature = "component-model-async")]
+    pub(crate) fn shared_thread_start(&self) -> Option<&Arc<crate::component::SharedInstanceStart>> {
+        self.shared_thread_start.get()
+    }
+
+    /// greent patch: see the `shared_thread_start` field.
+    #[cfg(feature = "component-model-async")]
+    pub(crate) fn set_shared_thread_start(&self, start: Arc<crate::component::SharedInstanceStart>) {
+        self.shared_thread_start.get_or_init(|| start);
+    }
+
     /// Creates a new owned instance handle from `req`.
     ///
     /// The runtime memory/table data structures must have been previously
@@ -209,6 +227,8 @@ impl Instance {
             #[cfg(feature = "wmemcheck")]
             wmemcheck_state,
             store: None,
+            #[cfg(feature = "component-model-async")]
+            shared_thread_start: crate::sync::OnceLock::new(),
             vmctx: OwnedVMContext::new(),
         })?;
 
@@ -551,7 +571,39 @@ impl Instance {
     }
 
     fn thread_global_slot(&self, index: DefinedGlobalIndex) -> Option<u32> {
-        self.runtime_info.thread_global_slot(index)
+        let slot = self.runtime_info.thread_global_slot(index)?;
+        let module = self.runtime_info.env_module();
+        let Some(copy) = module.thread_global_copy_offset() else {
+            return Some(slot);
+        };
+        // SAFETY: `initialize_vmctx` wrote the offset before anything reads a
+        // global, and nothing else writes this global's own definition.
+        let start = unsafe {
+            self.vmctx_plus_offset_raw::<u64>(self.offsets().globals().at(copy)).read()
+        };
+        let bytes = u64::from(wasmtime_environ::THREAD_GLOBAL_BYTES);
+        let inline = u32::try_from(wasmtime_environ::NUM_THREAD_GLOBALS).unwrap();
+        let first = inline + u32::try_from(start / bytes).unwrap();
+        Some(first + (slot - module.thread_global_base))
+    }
+
+    /// greent patch: for an instance of a module the component instantiates
+    /// more than once, makes it the `copy`th (from 0), which takes the
+    /// `copy`th run of the module's slots (`Module::thread_global_copies`).
+    ///
+    /// # Safety
+    ///
+    /// Only while initializing the context, before anything reads a global.
+    unsafe fn set_thread_global_copy(self: Pin<&mut Self>, copy: u32) {
+        let module = self.runtime_info.env_module();
+        let Some(index) = module.thread_global_copy_offset() else { return };
+        let len = u32::try_from(module.thread_globals.len()).unwrap();
+        let inline = u32::try_from(wasmtime_environ::NUM_THREAD_GLOBALS).unwrap();
+        let first = module.thread_global_base + copy * len;
+        let start = u64::from(first - inline) * u64::from(wasmtime_environ::THREAD_GLOBAL_BYTES);
+        let at = self.offsets().globals().at(index);
+        // SAFETY: per this function's contract.
+        unsafe { self.vmctx_plus_offset_raw::<u64>(at).write(start) };
     }
 
     /// Get all globals within this instance.
@@ -616,7 +668,7 @@ impl Instance {
             }
 
             if self.env_module().needs_gc_heap {
-                self.as_mut().set_gc_heap(Some(store.unwrap_gc_store()));
+                self.as_mut().set_gc_heap(store.optional_gc_store());
             } else {
                 self.as_mut().set_gc_heap(None);
             }
@@ -1472,6 +1524,13 @@ impl Instance {
         // after this, but if it's read then it'd hopefully crash faster than
         // leaving this undefined.
         unsafe {
+            // greent patch: before `global_ptr` finds thread globals by it.
+            if let Some(index) = module.thread_global_copy_offset()
+                && instance.runtime_info.thread_global_slot(index).is_some()
+            {
+                let copy = store.thread_global_copy(module);
+                instance.as_mut().set_thread_global_copy(copy);
+            }
             for i in 0..module.num_defined_globals() {
                 let index = DefinedGlobalIndex::new(i);
                 instance.global_ptr(index).write(VMGlobalDefinition::new());

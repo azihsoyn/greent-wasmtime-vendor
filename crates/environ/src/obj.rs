@@ -75,6 +75,12 @@ pub const ELF_WASMTIME_TRAPS: &str = ".wasmtime.traps";
 /// structure. Its code offsets are relative to the start of the text segment.
 pub const ELF_WASMTIME_EXCEPTIONS: &str = ".wasmtime.exceptions";
 
+/// greent patch: the GC safepoint sites (`Tunables::gc_safepoint_sites`). For
+/// each: its offset from the start of the text segment (`u32`, little endian),
+/// the length of its call instruction (`u8`), the call's bytes, and as many
+/// bytes of NOPs, which the text has there.
+pub const ELF_WASMTIME_GC_SAFEPOINTS: &str = ".wasmtime.gcsafepoints";
+
 /// A custom binary-encoded section of the wasmtime compilation
 /// artifacts which encodes frame tables.
 ///

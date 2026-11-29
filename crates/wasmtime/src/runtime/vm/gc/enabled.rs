@@ -8,11 +8,13 @@ mod free_list;
 mod structref;
 #[cfg(any(feature = "gc-drc", feature = "gc-copying"))]
 mod trace_infos;
+mod waitqueue_keys;
 
 pub use arrayref::*;
 pub use exnref::*;
 pub use externref::*;
 pub use structref::*;
+pub use waitqueue_keys::*;
 
 #[cfg(feature = "gc-drc")]
 mod drc;

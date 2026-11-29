@@ -368,7 +368,7 @@ impl Val {
 
                     HeapType::None | HeapType::NoWaitqueue => Ref::Any(None),
 
-                    // The host sees a waitqueue as the i31 key it is.
+                    // The host sees a waitqueue as an `AnyRef`.
                     HeapType::Waitqueue => AnyRef::_from_raw(store, raw.get_anyref()).into(),
                 };
                 if !ref_ty.is_nullable() && ref_.is_null() {
@@ -1704,16 +1704,12 @@ impl Ref {
         if self.is_null() && !ty.is_nullable() {
             return Ok(false);
         }
-        // The host sees a waitqueue as the i31 key it is, and only shared
+        // The host sees a waitqueue as an `AnyRef`, and only shared
         // waitqueues have values.
         if ty.heap_type().top() == HeapTopType::Waitqueue {
             return Ok(match self {
                 Ref::Any(None) => true,
-                Ref::Any(Some(a)) => {
-                    matches!(ty.heap_type().unshared(), HeapType::Waitqueue)
-                        && ty.heap_type().is_shared()
-                        && a.try_gc_ref(store)?.is_i31()
-                }
+                Ref::Any(Some(a)) => a.ty_(store)?.matches(ty.heap_type()),
                 _ => false,
             });
         }

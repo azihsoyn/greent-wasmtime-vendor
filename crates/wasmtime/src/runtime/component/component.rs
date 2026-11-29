@@ -595,6 +595,24 @@ impl Component {
         self.engine_code().text()
     }
 
+    /// greent patch: whether this component's code has GC safepoint sites
+    /// (`Config::gc_safepoint_sites`).
+    pub fn has_gc_safepoints(&self) -> bool {
+        self.engine_code().original_code_memory().has_gc_safepoints()
+    }
+
+    /// greent patch: as `Module::set_gc_safepoints`, for the core modules of
+    /// this component.
+    #[cfg(all(feature = "std", has_virtual_memory))]
+    pub fn set_gc_safepoints(&self, enable: bool) -> Result<()> {
+        // SAFETY: the component keeps its published code alive.
+        unsafe {
+            self.engine_code()
+                .original_code_memory()
+                .set_gc_safepoints(enable)
+        }
+    }
+
     /// Get information about functions in this component's `.text` section:
     /// their module index, function index, name, and offset+length.
     pub fn functions(&self) -> impl Iterator<Item = crate::ModuleFunction> + '_ {
