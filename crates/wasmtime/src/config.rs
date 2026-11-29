@@ -847,8 +847,9 @@ impl Config {
 
     /// greent patch: give a [`SharedGcHeap`](crate::SharedGcHeap) a young
     /// part, where objects are allocated and which most collections collect
-    /// alone. Needs the copying collector, and every store that uses GC then
-    /// needs a shared heap with a [`StopTheWorld`](crate::StopTheWorld).
+    /// alone. Needs the copying collector, and a shared heap needs a
+    /// [`StopTheWorld`](crate::StopTheWorld). A store without a shared heap
+    /// makes such a heap of its own, which holds no host `externref`s.
     pub fn generational_gc(&mut self, enable: bool) -> &mut Self {
         self.tunables.generational_gc = Some(enable);
         self

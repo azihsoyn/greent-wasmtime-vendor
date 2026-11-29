@@ -101,7 +101,7 @@ define_tunables! {
         /// every thread where its frames have stack maps.
         pub gc_safepoint_sites: bool,
 
-        /// greent patch: every store has a shared GC heap with a young part,
+        /// greent patch: every store has a GC heap with a young part,
         /// `copying::YOUNG_MAX` bytes that are collected alone, and compiled
         /// code marks where it stores a reference to a young object in an old
         /// one (`copying::CARD_SHIFT`).

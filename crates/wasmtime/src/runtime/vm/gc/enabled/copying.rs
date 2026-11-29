@@ -326,7 +326,7 @@ struct CopyingHeap {
 }
 
 /// greent patch: objects larger than this are allocated in the old part.
-const LARGE: u32 = 32 << 10;
+pub(super) const LARGE: u32 = 32 << 10;
 
 impl CopyingHeap {
     fn new() -> Result<Self> {
