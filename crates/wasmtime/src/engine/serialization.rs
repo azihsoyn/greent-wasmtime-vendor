@@ -353,6 +353,7 @@ impl Metadata<'_> {
             branch_hinting: _,
             pinned_store_context,
             async_preemption,
+            external_wasm_abi,
         } = self.tunables;
 
         Self::check_collector(collector, other.collector)?;
@@ -393,6 +394,7 @@ impl Metadata<'_> {
             "pinned store context",
         )?;
         Self::check_bool(async_preemption, other.async_preemption, "async preemption")?;
+        Self::check_bool(external_wasm_abi, other.external_wasm_abi, "external wasm ABI")?;
         Self::check_bool(memory_may_move, other.memory_may_move, "memory may move")?;
         Self::check_bool(
             guard_before_linear_memory,

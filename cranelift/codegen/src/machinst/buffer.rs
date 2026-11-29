@@ -465,6 +465,34 @@ impl DerefMut for MachBufferFinalized {
 }
 
 impl MachBufferFinalized {
+    /// greent patch: a finalized buffer holding machine code produced outside
+    /// Cranelift, with its external relocations and trap sites.
+    pub fn from_external(
+        data: &[u8],
+        relocs: Vec<MachReloc>,
+        traps: Vec<MachTrap>,
+        min_alignment: u32,
+    ) -> Self {
+        MachBufferFinalized {
+            inner: Box::new(MachBufferInner {
+                data: data.into(),
+                traps: traps.into_iter().collect(),
+                relocs: relocs.into_iter().collect(),
+                exception_handlers: SmallVec::new(),
+                call_sites: SmallVec::new(),
+                patchable_call_sites: SmallVec::new(),
+                debug_tags: Vec::new(),
+                debug_tag_pool: Vec::new(),
+                user_stack_maps: SmallVec::new(),
+                unwind_info: SmallVec::new(),
+                frame_layout: None,
+                srclocs: SmallVec::new(),
+                min_alignment,
+            }),
+            nop_units: Vec::new(),
+        }
+    }
+
     /// Get a finalized machine buffer by applying the function's base source location.
     pub fn apply_base_srcloc(&mut self, base_srcloc: SourceLoc) {
         for loc in &mut self.inner.srclocs {

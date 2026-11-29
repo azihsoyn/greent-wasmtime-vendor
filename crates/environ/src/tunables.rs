@@ -95,6 +95,11 @@ define_tunables! {
         /// no epoch checks.
         pub async_preemption: bool,
 
+        /// greent patch: wasm functions use the platform's C calling
+        /// convention (System V / AAPCS) so that code from an
+        /// `ExternalFunctionCompiler` and Cranelift's can call each other.
+        pub external_wasm_abi: bool,
+
         /// Whether or not to retain DWARF sections in compiled modules.
         pub parse_wasm_debuginfo: bool,
 
@@ -318,6 +323,7 @@ impl Tunables {
             debug_symbols: true,
             pinned_store_context: false,
             async_preemption: false,
+            external_wasm_abi: false,
         }
     }
 

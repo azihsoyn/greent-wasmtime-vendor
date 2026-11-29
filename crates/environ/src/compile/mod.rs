@@ -31,6 +31,42 @@ pub use self::module_types::*;
 pub use self::stack_maps::*;
 pub use self::trap_encoding::*;
 
+/// greent patch: compiles the bodies of defined wasm functions outside
+/// Cranelift (to compare code generators). Functions it declines are compiled
+/// by Cranelift; both use the platform's C calling convention
+/// (`Tunables::external_wasm_abi`), with the callee's and the caller's
+/// `VMContext` as the first two arguments.
+pub trait ExternalFunctionCompiler: Send + Sync + fmt::Debug {
+    /// Compiles function `index` of `translation`, or returns `None` to leave
+    /// it to Cranelift.
+    fn compile(
+        &self,
+        translation: &ModuleTranslation<'_>,
+        types: &ModuleTypesBuilder,
+        tunables: &Tunables,
+        index: DefinedFuncIndex,
+        body: wasmparser::FunctionBody<'_>,
+    ) -> Option<ExternalCode>;
+
+    /// What the generated code depends on besides Wasmtime's configuration
+    /// (the compiler's version, the target CPU), for the cache key.
+    fn cache_key(&self) -> String;
+}
+
+/// greent patch: machine code from an [`ExternalFunctionCompiler`].
+#[derive(Debug, Default)]
+pub struct ExternalCode {
+    /// The function's code, then any read-only data it uses.
+    pub code: Vec<u8>,
+    /// How the code must be aligned, in bytes.
+    pub alignment: u32,
+    /// The offsets of direct calls (aarch64 `bl`, x86_64 `call rel32`) and
+    /// what they call.
+    pub calls: Vec<(u32, FuncKey)>,
+    /// The instructions that may trap, and the trap each raises.
+    pub traps: Vec<(u32, crate::Trap)>,
+}
+
 /// An error while compiling WebAssembly to machine code.
 #[derive(Debug)]
 pub enum CompileError {
@@ -155,6 +191,12 @@ pub trait CompilerBuilder: Send + Sync + fmt::Debug {
 
     /// Enables or disables wmemcheck during runtime according to the wmemcheck CLI flag.
     fn wmemcheck(&mut self, _enable: bool) {}
+
+    /// greent patch: compiles defined wasm functions with `compiler` where it
+    /// can.
+    fn external_function_compiler(&mut self, _compiler: Arc<dyn ExternalFunctionCompiler>) -> Result<()> {
+        crate::error::bail!("this compiler cannot use an external function compiler")
+    }
 }
 
 /// Description of compiler settings returned by [`CompilerBuilder::settings`].
