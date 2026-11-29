@@ -1655,6 +1655,7 @@ dependencies = [
 name = "greent-llvm"
 version = "0.1.0"
 dependencies = [
+ "gimli 0.34.0",
  "llvm-sys",
  "object 0.40.0",
  "wasmtime-environ",
