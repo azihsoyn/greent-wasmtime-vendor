@@ -297,6 +297,10 @@ fn mask32_enabled() -> bool {
 }
 
 impl Context for IsleContext<'_, '_, MInst, X64Backend> {
+    fn test_band_enabled(&mut self) -> bool {
+        test_band_enabled()
+    }
+
     isle_lower_prelude_methods!();
     isle_assembler_methods!();
 
@@ -2261,4 +2265,16 @@ fn insertps_imm(lanes: [u8; 4], base: u8) -> Option<u8> {
 /// Returns `None` if `b` points to the other operand.
 fn byte_from_operand(b: u8, base: u8) -> Option<u8> {
     b.checked_sub(base).filter(|b| *b < 16)
+}
+
+/// greent patch: whether `icmp cc (band a b), 0` lowers to `test a, b`.
+#[cfg(feature = "std")]
+fn test_band_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_TEST_BAND").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn test_band_enabled() -> bool {
+    true
 }

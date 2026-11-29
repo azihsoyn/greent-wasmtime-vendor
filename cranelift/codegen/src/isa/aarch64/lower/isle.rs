@@ -302,6 +302,10 @@ impl Context for IsleContext<'_, '_, MInst, AArch64Backend> {
         UImm5::maybe_from_u8(u8::try_from(x).ok()?)
     }
 
+    fn test_band_enabled(&mut self) -> bool {
+        test_band_enabled()
+    }
+
     /// greent patch: `-c` as an `Imm12`, for `cmn`.
     fn imm12_from_negated(&mut self, ty: Type, c: u64) -> Option<Imm12> {
         if !cmn_enabled() {
@@ -1224,5 +1228,17 @@ fn sadd_overflow_enabled() -> bool {
 
 #[cfg(not(feature = "std"))]
 fn sadd_overflow_enabled() -> bool {
+    true
+}
+
+/// greent patch: whether `icmp cc (band a b), 0` lowers to `tst a, b` for signed `cc`.
+#[cfg(feature = "std")]
+fn test_band_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_TEST_BAND").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn test_band_enabled() -> bool {
     true
 }
