@@ -70,6 +70,7 @@ pub struct WastContext {
     configure_store: Arc<dyn Fn(&mut Store<WastStore>) + Send + Sync>,
     ignore_error_messages: bool,
     core_module_hooks: Option<Arc<dyn CoreModuleHooks>>,
+    default_spectest_imports: bool,
 }
 
 /// greent patch: lets a runner change each core module before it is compiled
@@ -201,6 +202,7 @@ impl WastContext {
             configure_store: Arc::new(configure),
             ignore_error_messages: false,
             core_module_hooks: None,
+            default_spectest_imports: false,
         }
     }
 
@@ -263,7 +265,37 @@ impl WastContext {
         })
     }
 
+    /// Gives a module every `spectest` global, table and function it imports
+    /// as a fresh one of exactly the imported type, holding the type's
+    /// default value: the shared-everything-threads tests import many (shared)
+    /// ones that the spectest module lacks or has with another type.
+    pub fn default_spectest_imports(&mut self, enable: bool) {
+        self.default_spectest_imports = enable;
+    }
+
+    fn define_default_spectest_imports(&mut self, module: &Module) -> Result<()> {
+        for import in module.imports() {
+            if import.module() != "spectest" {
+                continue;
+            }
+            let item: Extern = match import.ty() {
+                ExternType::Global(ty) => ty.default_value(&mut self.core_store)?.into(),
+                ExternType::Table(ty) => ty.default_value(&mut self.core_store)?.into(),
+                ExternType::Func(ty) => ty.default_value(&mut self.core_store)?.into(),
+                _ => continue,
+            };
+            self.core_linker
+                .define(&mut self.core_store, "spectest", import.name(), item)?;
+        }
+        Ok(())
+    }
+
     fn instantiate_module(&mut self, module: &Module) -> Result<Outcome<Instance>> {
+        if self.default_spectest_imports {
+            if let Err(e) = self.define_default_spectest_imports(module) {
+                return Ok(Outcome::Trap(e));
+            }
+        }
         // Creating what the module imports is part of instantiating it.
         if let Some(hooks) = self.core_module_hooks.clone() {
             if let Err(e) = hooks.before_instantiate(&mut self.core_store, &mut self.core_linker, module) {
@@ -461,6 +493,22 @@ impl WastContext {
     fn module(&mut self, name: Option<&str>, module: &ModuleKind) -> Result<()> {
         match module {
             ModuleKind::Core(module) => {
+                // A module importing a `spectest` value no default can give (a
+                // non-null reference, possibly of an uninhabited type) is
+                // only validated, which compiling it already did.
+                if self.default_spectest_imports
+                    && module.imports().any(|i| {
+                        i.module() == "spectest"
+                            && match i.ty() {
+                                ExternType::Global(g) => g.content().default_value().is_none(),
+                                ExternType::Table(t) => !t.element().is_nullable(),
+                                _ => false,
+                            }
+                    })
+                {
+                    self.current = None;
+                    return Ok(());
+                }
                 let instance = match self.instantiate_module(&module)? {
                     Outcome::Ok(i) => i,
                     Outcome::Trap(e) => return Err(e).context("instantiation failed"),
@@ -921,6 +969,7 @@ impl WastContext {
                     configure_store: self.configure_store.clone(),
                     ignore_error_messages: self.ignore_error_messages,
                     core_module_hooks: self.core_module_hooks.clone(),
+                    default_spectest_imports: self.default_spectest_imports,
                 };
                 let child = scope.spawn(move || child_cx.run_directives(commands, filename));
                 threads.insert(name.to_string(), child);

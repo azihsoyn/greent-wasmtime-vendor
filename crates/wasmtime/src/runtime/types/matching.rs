@@ -182,7 +182,23 @@ fn match_heap(
     desc: &str,
 ) -> Result<()> {
     use WasmHeapType as H;
-    let result = match (actual, expected) {
+    // Shared and unshared types are separate hierarchies; within one, a
+    // shared type relates to others as its unshared counterpart does.
+    let shared = |ty: WasmHeapType| match ty {
+        H::Shared(_) => true,
+        H::ConcreteArray(i)
+        | H::ConcreteFunc(i)
+        | H::ConcreteStruct(i)
+        | H::ConcreteCont(i)
+        | H::ConcreteExn(i) => engine
+            .signatures()
+            .borrow(i.unwrap_engine_type_index())
+            .is_some_and(|t| t.composite_type.shared),
+        _ => false,
+    };
+    let same_sharedness = shared(actual) == shared(expected);
+    let result = same_sharedness && match (actual.unshared(), expected.unshared()) {
+        (H::Shared(_), _) | (_, H::Shared(_)) => unreachable!("unshared() is never Shared"),
         (H::ConcreteArray(actual), H::ConcreteArray(expected))
         | (H::ConcreteFunc(actual), H::ConcreteFunc(expected))
         | (H::ConcreteStruct(actual), H::ConcreteStruct(expected))
