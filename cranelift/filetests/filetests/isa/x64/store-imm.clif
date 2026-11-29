@@ -263,7 +263,8 @@ block0(v0: i64):
 ;   push rbp
 ;   mov rbp, rsp
 ; block0:
-;   mov word ptr [rdi], 0x5678
+;   mov edx, 0x12345678
+;   mov word ptr [rdi], dx
 ;   mov rsp, rbp
 ;   pop rbp
 ;   ret
@@ -273,7 +274,8 @@ block0(v0: i64):
 ;   pushq %rbp
 ;   movq %rsp, %rbp
 ; block1: ; offset 0x4
-;   movw $0x5678, (%rdi) ; trap: heap_oob
+;   movl $0x12345678, %edx
+;   movw %dx, (%rdi) ; trap: heap_oob
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
@@ -289,7 +291,8 @@ block0(v0: i64):
 ;   push rbp
 ;   mov rbp, rsp
 ; block0:
-;   mov word ptr [rdi], 0x8001
+;   mov edx, 0x8001
+;   mov word ptr [rdi], dx
 ;   mov rsp, rbp
 ;   pop rbp
 ;   ret
@@ -299,7 +302,8 @@ block0(v0: i64):
 ;   pushq %rbp
 ;   movq %rsp, %rbp
 ; block1: ; offset 0x4
-;   movw $0x8001, (%rdi) ; trap: heap_oob
+;   movl $0x8001, %edx
+;   movw %dx, (%rdi) ; trap: heap_oob
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
@@ -315,7 +319,8 @@ block0(v0: i64):
 ;   push rbp
 ;   mov rbp, rsp
 ; block0:
-;   mov dword ptr [rdi], 0x23456789
+;   mov rdx, 0x123456789
+;   mov dword ptr [rdi], edx
 ;   mov rsp, rbp
 ;   pop rbp
 ;   ret
@@ -325,7 +330,8 @@ block0(v0: i64):
 ;   pushq %rbp
 ;   movq %rsp, %rbp
 ; block1: ; offset 0x4
-;   movl $0x23456789, (%rdi) ; trap: heap_oob
+;   movabsq $0x123456789, %rdx
+;   movl %edx, (%rdi) ; trap: heap_oob
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
