@@ -83,6 +83,13 @@ pub struct SharedGcHeapInner {
     /// How much of the young part to use: less when little of it survives, so
     /// that it stays in the caches and pauses are short.
     young_limit: AtomicU64,
+    /// Too much of the young part survived: chunks come from the old part
+    /// until the next collection, which is one of the whole heap.
+    direct: core::sync::atomic::AtomicBool,
+    /// How many times in a row that has happened, and how many collections to
+    /// go on like that before trying the young part again.
+    failed: AtomicU64,
+    skip: AtomicU64,
     /// Whether the next collection must be one of the whole heap.
     want_full: core::sync::atomic::AtomicBool,
     /// GC objects hold function references as ids in this table, which every
@@ -123,8 +130,11 @@ impl SharedGcHeapInner {
             end: AtomicU64::new(nursery + (len - nursery) / 2),
             nursery,
             young_next: AtomicU64::new(ALIGN.into()),
-            young_end: AtomicU64::new(young_fixed().unwrap_or(nursery).min(size as u64 / 4)),
-            young_limit: AtomicU64::new(young_fixed().unwrap_or(nursery)),
+            young_end: AtomicU64::new(young_fixed().unwrap_or(2 * YOUNG_MIN).min(size as u64 / 4)),
+            young_limit: AtomicU64::new(young_fixed().unwrap_or(2 * YOUNG_MIN)),
+            direct: Default::default(),
+            failed: Default::default(),
+            skip: Default::default(),
             want_full: Default::default(),
             stores: Default::default(),
             stop_the_world: Default::default(),
@@ -144,7 +154,7 @@ impl SharedGcHeapInner {
     pub fn take_chunk(&self, size: u32) -> Option<Range<u32>> {
         debug_assert!(size.is_multiple_of(ALIGN));
         let want = u64::from(size.max(CHUNK));
-        if self.nursery > 0 {
+        if self.nursery > 0 && !self.direct.load(Ordering::Relaxed) {
             return Self::take(&self.young_next, self.young_end.load(Ordering::Relaxed), size, want);
         }
         Self::take(&self.next, self.end.load(Ordering::Relaxed), size, want)
@@ -213,6 +223,7 @@ impl SharedGcHeapInner {
         let free = self.end.load(Ordering::Relaxed) - next;
         let full = self.want_full.swap(false, Ordering::Relaxed)
             || self.nursery == 0
+            || self.direct.load(Ordering::Relaxed)
             || free < 2 * (self.young_end.load(Ordering::Relaxed) + SLACK);
         (!full).then(|| u32::try_from(next).unwrap())
     }
@@ -222,22 +233,42 @@ impl SharedGcHeapInner {
     pub(crate) fn reset_nursery(&self, survived: Option<u32>, stores: usize) {
         let used = self.young_next.load(Ordering::Relaxed);
         let mut limit = self.young_limit.load(Ordering::Relaxed);
-        if let Some(survived) = survived.map(u64::from) {
-            if survived * 8 > used {
-                limit = (limit * 2).min(self.nursery);
-            } else if survived * 32 < used {
-                limit = (limit / 4).max(YOUNG_MIN * stores.clamp(2, 8) as u64).min(self.nursery);
+        let mut direct = false;
+        match survived.map(u64::from) {
+            // Copying them again costs more than new memory does.
+            Some(survived) if survived * 2 > used && young_fixed().is_none() => {
+                direct = true;
+                let failed = (self.failed.load(Ordering::Relaxed) + 1).min(4);
+                self.failed.store(failed, Ordering::Relaxed);
+                self.skip.store((1 << failed) - 2, Ordering::Relaxed);
             }
-            limit = young_fixed().unwrap_or(limit);
-            self.young_limit.store(limit, Ordering::Relaxed);
+            Some(survived) => {
+                self.failed.store(0, Ordering::Relaxed);
+                if survived * 8 > used {
+                    limit = (limit * 2).min(self.nursery);
+                } else if survived * 32 < used {
+                    limit = (limit / 4).max(YOUNG_MIN * stores.clamp(2, 8) as u64);
+                }
+            }
+            None if self.direct.load(Ordering::Relaxed) => {
+                let skip = self.skip.load(Ordering::Relaxed);
+                self.skip.store(skip.saturating_sub(1), Ordering::Relaxed);
+                direct = skip > 0;
+                limit = 2 * YOUNG_MIN;
+            }
+            None => {}
         }
+        self.direct.store(direct, Ordering::Relaxed);
+        limit = young_fixed().unwrap_or(limit);
+        self.young_limit.store(limit, Ordering::Relaxed);
         let free = self.end.load(Ordering::Relaxed) - self.next.load(Ordering::Relaxed);
         self.young_next.store(ALIGN.into(), Ordering::Relaxed);
         // Leaves room for large objects, and for the next collection to be
         // one of only the young part too; a nearly full heap has no such room.
         let room = free.saturating_sub(SLACK);
         let room = if room > NEARLY_FULL { room / 3 } else { room };
-        self.young_end.store(limit.min(room), Ordering::Relaxed);
+        let end = if direct { 0 } else { limit.min(room) };
+        self.young_end.store(end, Ordering::Relaxed);
     }
 
     /// One byte per card of the heap: 1 if a reference to a young object may
