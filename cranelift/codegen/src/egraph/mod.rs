@@ -176,7 +176,7 @@ where
     domtree: &'opt DominatorTree,
     /// The pre-egraph control-flow graph, used by the alias analysis to lazily
     /// build a post-dominator tree for dead-store elimination.
-    cfg: &'opt ControlFlowGraph,
+    pub(crate) cfg: &'opt ControlFlowGraph,
     pub(crate) alias_analysis: &'opt mut AliasAnalysis<'analysis>,
     pub(crate) alias_analysis_state: &'opt mut MemoryState,
     pub(crate) branch_to_trap_analysis: &'opt mut BranchToTrapAnalysis,

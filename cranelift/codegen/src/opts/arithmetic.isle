@@ -732,3 +732,12 @@
 ;; (x << K) * C --> x * (C << K)
 (rule imul_ishl_const (simplify (imul (fits_in_64 ty) (ishl ty x (iconst _ k)) (iconst ty c)))
       (imul ty x (iconst ty (imm64_shl ty c k))))
+
+;; greent patch (on unless `GREENT_CRANELIFT_OR_SUM=0`): the address of element
+;; `x | c` of an array, where `x` has no bit of `c`, is a constant away from that
+;; of element `x`. A heap looks at both.
+(rule (simplify (iadd ty a (ishl ty (bor ty x (iconst_u ty c)) (iconst_u ty k))))
+      (if-let true (or_is_sum x c k))
+      (subsume (iadd ty (iadd ty a (ishl ty x (iconst_u ty k))) (ishl ty (iconst_u ty c) (iconst_u ty k)))))
+(decl pure or_is_sum (Value u64 u64) bool)
+(extern constructor or_is_sum or_is_sum)

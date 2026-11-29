@@ -475,6 +475,14 @@ impl<'a, 'b, 'c> generated_code::Context for IsleContext<'a, 'b, 'c> {
                 .is_some_and(|m| m + c <= u64::from(u32::MAX))
     }
 
+    fn or_is_sum(&mut self, x: Value, c: u64, k: u64) -> bool {
+        // The new constant is small enough to be part of an address.
+        or_sum()
+            && c < 1 << 8
+            && k < 8
+            && c < 1 << low_zeros(self.ctx.func, self.ctx.cfg, x, true)
+    }
+
     fn remat_iconst(&mut self, k: u64) -> bool {
         // The complement of a 32-bit constant is taken in 32 bits.
         !self.ctx.hoist_large_constants
@@ -534,6 +542,58 @@ fn wide_sum() -> bool {
 #[cfg(not(feature = "std"))]
 fn wide_sum() -> bool {
     true
+}
+
+#[cfg(feature = "std")]
+fn or_sum() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_OR_SUM").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn or_sum() -> bool {
+    true
+}
+
+/// How many of the low bits of `v`, up to 8, are easy to see to be zero: it was
+/// shifted left, on every way into its block if it is a parameter of it.
+fn low_zeros(
+    func: &crate::ir::Function,
+    cfg: &crate::flowgraph::ControlFlowGraph,
+    v: Value,
+    params: bool,
+) -> u32 {
+    let dfg = &func.dfg;
+    match dfg.value_def(v) {
+        ValueDef::Union(x, y) => {
+            low_zeros(func, cfg, x, params).max(low_zeros(func, cfg, y, params))
+        }
+        ValueDef::Result(inst, 0) => match dfg.insts[inst] {
+            InstructionData::Binary { opcode: Opcode::Ishl, args: [_, k] } => {
+                let bits = u64::from(dfg.value_type(v).bits());
+                constant(dfg, k).map_or(0, |k| (k % bits).min(8) as u32)
+            }
+            _ => 0,
+        },
+        ValueDef::Param(block, i) if params && Some(block) != func.layout.entry_block() => {
+            let mut zeros = 8;
+            let mut preds = 0;
+            for pred in cfg.pred_iter(block) {
+                preds += 1;
+                if preds > 4 {
+                    return 0;
+                }
+                let calls = dfg.insts[pred.inst]
+                    .branch_destination(&dfg.jump_tables, &dfg.exception_tables);
+                for call in calls.iter().filter(|c| c.block(&dfg.value_lists) == block) {
+                    let arg = call.args(&dfg.value_lists).nth(i).and_then(|a| a.as_value());
+                    zeros = zeros.min(arg.map_or(0, |a| low_zeros(func, cfg, a, false)));
+                }
+            }
+            if preds == 0 { 0 } else { zeros }
+        }
+        _ => 0,
+    }
 }
 
 /// An upper bound below 2^32 of the unsigned value of `v`, a 32-bit integer,
