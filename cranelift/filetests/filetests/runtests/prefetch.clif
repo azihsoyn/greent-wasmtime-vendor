@@ -1,0 +1,16 @@
+test interpret
+test run
+target aarch64
+target x86_64
+
+;; A prefetch never traps, whatever the address.
+function %prefetch_anywhere(i64) -> i32 {
+block0(v0: i64):
+  prefetch notrap v0
+  prefetch notrap v0+4096
+  v1 = iconst.i32 1
+  return v1
+}
+; run: %prefetch_anywhere(0) == 1
+; run: %prefetch_anywhere(-1) == 1
+; run: %prefetch_anywhere(0x7fff_ffff_0000) == 1
