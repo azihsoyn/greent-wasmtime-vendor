@@ -833,6 +833,112 @@ impl<I: VCodeInst> VCode<I> {
         out
     }
 
+    /// greent patch (on unless `GREENT_CRANELIFT_LOOP_ROTATE=0`): a loop whose
+    /// last block does some work and jumps back to the header runs that jump
+    /// in every iteration. Rotates the loop's blocks, which are contiguous, so
+    /// that one that can leave the loop comes last: the old last block then
+    /// falls through to the header, and the only jump left is the new last
+    /// block's conditional one. Entering the loop may take a jump instead.
+    /// Only the emission order changes; lowering and regalloc are done.
+    fn rotate_loops(
+        &self,
+        order: &mut [BlockIndex],
+        ra_edits_per_block: &[u32],
+        dispatch_jumps: &FxHashMap<BlockIndex, BlockIndex>,
+    ) {
+        if !loop_rotate_enabled() || !self.debug_value_labels.is_empty() {
+            return;
+        }
+        // Rotating saves one jump back. In a loop with many of them, such as
+        // an interpreter's, that is next to nothing for moving all the blocks.
+        const MAX_JUMPS_BACK: usize = 4;
+        // Bounds the blocks moved for deeply nested loops, per block.
+        const MAX_MOVES: usize = 32;
+        struct Loop {
+            header: usize,
+            last: usize,
+            jumps_back: usize,
+            new_last: Option<usize>,
+        }
+
+        let mut position = vec![usize::MAX; self.num_blocks()];
+        for (i, block) in order.iter().enumerate() {
+            position[block.index()] = i;
+        }
+        // Loops by the position of their header.
+        let mut loops: FxHashMap<usize, Loop> = FxHashMap::default();
+        for (i, &block) in order.iter().enumerate() {
+            for succ in RegallocFunction::block_succs(self, block) {
+                let header = position[succ.index()];
+                if header <= i {
+                    let l = loops.entry(header).or_insert(Loop {
+                        header,
+                        last: i,
+                        jumps_back: 0,
+                        new_last: None,
+                    });
+                    l.last = i;
+                    l.jumps_back += 1;
+                }
+            }
+        }
+        if loops.is_empty() {
+            return;
+        }
+
+        // The loops around position `i`, innermost last. They are done in the
+        // order they end, so an inner loop is rotated before those around it.
+        let mut around: Vec<Loop> = vec![];
+        let mut done: Vec<Loop> = vec![];
+        for (i, &block) in order.iter().enumerate() {
+            around.extend(loops.remove(&i));
+            if let Some(l) = around.last_mut() {
+                // The new last block: the last one of this loop, not of a loop
+                // inside, that leaves the loop or goes on to the next block.
+                let succs = RegallocFunction::block_succs(self, block);
+                if i < l.last
+                    && succs.len() == 2
+                    && succs.contains(&order[i + 1])
+                    && succs
+                        .iter()
+                        .any(|s| !(l.header..=l.last).contains(&position[s.index()]))
+                {
+                    l.new_last = Some(i);
+                }
+            }
+            while around.last().is_some_and(|l| l.last <= i) {
+                done.extend(around.pop());
+            }
+        }
+
+        let mut moves = 0;
+        for l in done {
+            let latch = order[l.last];
+            let Some(new_last) = l.new_last else {
+                continue;
+            };
+            let range = self.block_ranges.get(latch.index());
+            // Branches to a block with nothing but the jump go to the header
+            // directly, so there is no jump to save.
+            let empty = range.len() == 1 && ra_edits_per_block[latch.index()] == 0;
+            if l.jumps_back > MAX_JUMPS_BACK
+                || order[l.header] == self.entry
+                || empty
+                || !self.insts[range.end - 1].is_uncond_jump()
+                || dispatch_jumps.contains_key(&latch)
+            {
+                continue;
+            }
+            moves += l.last - l.header + 1;
+            if moves > MAX_MOVES * order.len() {
+                return;
+            }
+            // This stays within the loop's positions, and the loops around it
+            // start before them and end no earlier, so theirs remain right.
+            order[l.header..=l.last].rotate_left(new_last + 1 - l.header);
+        }
+    }
+
     /// Emit the instructions to a `MachBuffer`, containing fixed-up
     /// code and external reloc/trap/etc. records ready for use. Takes
     /// the regalloc results as well.
@@ -928,6 +1034,8 @@ impl<I: VCodeInst> VCode<I> {
 
         let is_forward_edge_cfi_enabled = self.abi.is_forward_edge_cfi_enabled();
         let mut threaded = self.threaded_dispatch_copies(regalloc, &ra_edits_per_block);
+        let hot = final_order.len() - cold_blocks.len();
+        self.rotate_loops(&mut final_order[..hot], &ra_edits_per_block, &threaded.jumps);
         let mut bb_padding = match flags.bb_padding_log2_minus_one() {
             0 => Vec::new(),
             n => vec![0; 1 << (n - 1)],
@@ -2227,6 +2335,17 @@ struct ThreadedDispatch<I> {
     jumps: FxHashMap<BlockIndex, BlockIndex>,
     /// The last table emitted for each dispatch block, and its offset.
     tables: FxHashMap<BlockIndex, (MachLabel, CodeOffset)>,
+}
+
+#[cfg(feature = "std")]
+fn loop_rotate_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_LOOP_ROTATE").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn loop_rotate_enabled() -> bool {
+    true
 }
 
 #[cfg(feature = "std")]
