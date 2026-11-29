@@ -127,7 +127,9 @@ impl<'a> CoreFuncKind<'a> {
             Ok(CoreFuncKind::ThreadSpawnRef(parser.parse()?))
         } else if l.peek::<kw::thread_spawn_indirect>()? {
             Ok(CoreFuncKind::ThreadSpawnIndirect(parser.parse()?))
-        } else if l.peek::<kw::thread_available_parallelism>()? {
+        } else if l.peek::<kw::thread_available_parallelism>()?
+            || l.peek::<kw::thread_available_parallelism_hyphen>()?
+        {
             Ok(CoreFuncKind::ThreadAvailableParallelism(parser.parse()?))
         } else if l.peek::<kw::backpressure_inc>()? {
             parser.parse::<kw::backpressure_inc>()?;
@@ -569,7 +571,11 @@ pub struct CanonThreadAvailableParallelism;
 
 impl<'a> Parse<'a> for CanonThreadAvailableParallelism {
     fn parse(parser: Parser<'a>) -> Result<Self> {
-        parser.parse::<kw::thread_available_parallelism>()?;
+        if parser.peek::<kw::thread_available_parallelism_hyphen>()? {
+            parser.parse::<kw::thread_available_parallelism_hyphen>()?;
+        } else {
+            parser.parse::<kw::thread_available_parallelism>()?;
+        }
         Ok(Self)
     }
 }

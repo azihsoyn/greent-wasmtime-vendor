@@ -314,6 +314,17 @@ enum LocalInitializer<'data> {
         func: ModuleInternedTypeIndex,
         start_func_ty: ModuleInternedTypeIndex,
         start_func_table_index: TableIndex,
+        /// greent patch: `thread.spawn-indirect`, which also makes the new
+        /// thread ready.
+        spawn: bool,
+    },
+    /// greent patch: `thread.spawn-ref`.
+    ThreadSpawnRef {
+        func: ModuleInternedTypeIndex,
+    },
+    /// greent patch: `thread.available-parallelism`.
+    ThreadAvailableParallelism {
+        func: ModuleInternedTypeIndex,
     },
     ThreadResumeLater {
         func: ModuleInternedTypeIndex,
@@ -1069,10 +1080,37 @@ impl<'a, 'data> Translator<'a, 'data> {
                             core_func_index += 1;
                             LocalInitializer::ResourceRep(resource, ty)
                         }
-                        wasmparser::CanonicalFunction::ThreadSpawnRef { .. }
-                        | wasmparser::CanonicalFunction::ThreadSpawnIndirect { .. }
-                        | wasmparser::CanonicalFunction::ThreadAvailableParallelism => {
-                            bail!("unsupported intrinsic")
+                        // greent patch: shared-everything-threads' spawns run
+                        // as cooperative threads of the caller's store.
+                        wasmparser::CanonicalFunction::ThreadSpawnRef { .. } => {
+                            let func = self.core_func_signature(core_func_index)?;
+                            core_func_index += 1;
+                            LocalInitializer::ThreadSpawnRef { func }
+                        }
+                        wasmparser::CanonicalFunction::ThreadSpawnIndirect {
+                            func_ty_index,
+                            table_index,
+                        } => {
+                            let func = self.core_func_signature(core_func_index)?;
+                            core_func_index += 1;
+                            let types = self.validator.types(0).unwrap();
+                            let start_func_ty =
+                                types.core_type_at_in_component(func_ty_index).unwrap_sub();
+                            let start_func_ty = self
+                                .types
+                                .module_types_builder()
+                                .intern_type(types, start_func_ty)?;
+                            LocalInitializer::ThreadNewIndirect {
+                                func,
+                                start_func_ty,
+                                start_func_table_index: TableIndex::from_u32(table_index),
+                                spawn: true,
+                            }
+                        }
+                        wasmparser::CanonicalFunction::ThreadAvailableParallelism => {
+                            let func = self.core_func_signature(core_func_index)?;
+                            core_func_index += 1;
+                            LocalInitializer::ThreadAvailableParallelism { func }
                         }
                         wasmparser::CanonicalFunction::BackpressureInc => {
                             let core_type = self.core_func_signature(core_func_index)?;
@@ -1358,6 +1396,7 @@ impl<'a, 'data> Translator<'a, 'data> {
                                 func,
                                 start_func_ty,
                                 start_func_table_index: TableIndex::from_u32(table_index),
+                                spawn: false,
                             }
                         }
                         wasmparser::CanonicalFunction::ThreadResumeLater => {

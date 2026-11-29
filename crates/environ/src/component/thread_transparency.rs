@@ -290,6 +290,8 @@ fn trampoline_callable(
         | ErrorContextDrop { instance, .. }
         | ThreadIndex { instance }
         | ThreadNewIndirect { instance, .. }
+        | ThreadSpawnRef { instance }
+        | ThreadAvailableParallelism { instance }
         | ThreadResumeLater { instance }
         | ThreadSuspend { instance, .. }
         | ThreadYield { instance, .. }

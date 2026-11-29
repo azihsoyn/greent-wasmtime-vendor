@@ -1317,6 +1317,60 @@ fn thread_new_indirect(
     )
 }
 
+/// greent patch: `thread.spawn-indirect` is `thread.new-indirect` followed by
+/// `thread.resume-later`.
+#[cfg(feature = "component-model-async")]
+fn thread_spawn_indirect(
+    store: &mut dyn VMStore,
+    instance: Instance,
+    caller: u32,
+    func_ty_id: u32,
+    func_table_idx: u32,
+    func_idx: u32,
+    context: u32,
+) -> Result<u32> {
+    let thread = thread_new_indirect(
+        store,
+        instance,
+        caller,
+        func_ty_id,
+        func_table_idx,
+        func_idx,
+        context,
+    )?;
+    thread_resume_later(store, instance, caller, thread)?;
+    Ok(thread)
+}
+
+/// greent patch: `thread.spawn-ref`, as `thread_spawn_indirect` with the start
+/// function given as a reference (whose type validation checked).
+#[cfg(feature = "component-model-async")]
+unsafe fn thread_spawn_ref(
+    store: &mut dyn VMStore,
+    instance: Instance,
+    caller: u32,
+    func_ref: *mut u8,
+    context: u32,
+) -> Result<u32> {
+    let func_ref = NonNull::new(func_ref.cast::<crate::runtime::vm::VMFuncRef>())
+        .ok_or(crate::Trap::ThreadNewIndirectUninitialized)?;
+    let thread = store.component_async_store().thread_new_ref(
+        instance,
+        RuntimeComponentInstanceIndex::from_u32(caller),
+        func_ref,
+        context as i32,
+    )?;
+    thread_resume_later(store, instance, caller, thread)?;
+    Ok(thread)
+}
+
+/// greent patch: spawned threads share their caller's store and run one at a
+/// time, so one of them runs in parallel.
+#[cfg(feature = "component-model-async")]
+fn thread_available_parallelism(_store: &mut dyn VMStore, _instance: Instance) -> Result<u32> {
+    Ok(1)
+}
+
 #[cfg(feature = "component-model-async")]
 fn thread_resume_later(
     store: &mut dyn VMStore,

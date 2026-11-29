@@ -494,6 +494,13 @@ pub enum Trampoline {
         instance: RuntimeComponentInstanceIndex,
         start_func_ty_idx: ModuleInternedTypeIndex,
         start_func_table_id: TableId,
+        spawn: bool,
+    },
+    ThreadSpawnRef {
+        instance: RuntimeComponentInstanceIndex,
+    },
+    ThreadAvailableParallelism {
+        instance: RuntimeComponentInstanceIndex,
     },
     ThreadResumeLater {
         instance: RuntimeComponentInstanceIndex,
@@ -1217,11 +1224,21 @@ impl LinearizeDfg<'_> {
                 instance,
                 start_func_ty_idx,
                 start_func_table_id,
+                spawn,
             } => info::Trampoline::ThreadNewIndirect {
                 instance: *instance,
                 start_func_ty_idx: *start_func_ty_idx,
                 start_func_table_idx: self.runtime_table(*start_func_table_id),
+                spawn: *spawn,
             },
+            Trampoline::ThreadSpawnRef { instance } => info::Trampoline::ThreadSpawnRef {
+                instance: *instance,
+            },
+            Trampoline::ThreadAvailableParallelism { instance } => {
+                info::Trampoline::ThreadAvailableParallelism {
+                    instance: *instance,
+                }
+            }
             Trampoline::ThreadResumeLater { instance } => info::Trampoline::ThreadResumeLater {
                 instance: *instance,
             },

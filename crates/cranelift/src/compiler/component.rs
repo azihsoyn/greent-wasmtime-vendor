@@ -726,15 +726,38 @@ impl<'a> TrampolineCompiler<'a> {
                     |_, _| {},
                 );
             }
+            Trampoline::ThreadSpawnRef { instance } => {
+                self.translate_libcall(
+                    host::thread_spawn_ref,
+                    TrapSentinel::NegativeOne,
+                    WasmArgs::InRegisters,
+                    |me, params| {
+                        params.push(me.index_value(*instance));
+                    },
+                );
+            }
+            Trampoline::ThreadAvailableParallelism { .. } => {
+                self.translate_libcall(
+                    host::thread_available_parallelism,
+                    TrapSentinel::NegativeOne,
+                    WasmArgs::InRegisters,
+                    |_, _| {},
+                );
+            }
             Trampoline::ThreadNewIndirect {
                 instance,
                 start_func_table_idx,
                 start_func_ty_idx,
+                spawn,
             } => {
                 // FIXME(#4311): the wasm arguments are `i64` for a 64-bit
                 // table or an `i64` closure, but the libcall takes `u32`s
                 self.translate_libcall(
-                    host::thread_new_indirect,
+                    if *spawn {
+                        host::thread_spawn_indirect
+                    } else {
+                        host::thread_new_indirect
+                    },
                     TrapSentinel::NegativeOne,
                     WasmArgs::InRegisters,
                     |me, params| {
@@ -1476,6 +1499,8 @@ impl<'a> TrampolineCompiler<'a> {
             | Trampoline::WaitableJoin { instance }
             | Trampoline::ThreadIndex { instance }
             | Trampoline::ThreadNewIndirect { instance, .. }
+            | Trampoline::ThreadSpawnRef { instance }
+            | Trampoline::ThreadAvailableParallelism { instance }
             | Trampoline::ThreadResumeLater { instance, .. }
             | Trampoline::ThreadSuspend { instance, .. }
             | Trampoline::ThreadYield { instance, .. }
