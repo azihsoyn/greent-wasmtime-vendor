@@ -10,6 +10,7 @@
 //!
 //! This collector does not require any read or write barriers.
 
+use super::WaitqueueKeys;
 use super::VMArrayRef;
 use super::is_poisoned;
 use super::trace_infos::TraceInfos;
@@ -147,6 +148,21 @@ unsafe impl GcHeapObject for VMCopyingArrayHeader {
     #[inline]
     fn is(header: &VMGcHeader) -> bool {
         header.kind() == Some(VMGcKind::ArrayRef)
+    }
+}
+
+/// greent patch: the representation of a waitqueue in the copying collector.
+#[repr(C)]
+struct VMCopyingWaitqueue {
+    /// Room for the forwarding ref, as in `VMCopyingExternRef`.
+    header: VMCopyingHeaderAndForwardingRef,
+    key: u32,
+}
+
+unsafe impl GcHeapObject for VMCopyingWaitqueue {
+    #[inline]
+    fn is(header: &VMGcHeader) -> bool {
+        header.kind() == Some(VMGcKind::WaitqueueRef)
     }
 }
 
@@ -292,6 +308,14 @@ struct CopyingHeap {
     /// space" is then the chunk it bump-allocates in; it collects only the
     /// whole shared heap (`begin_shared_collection`).
     shared: Option<Arc<super::SharedGcHeapInner>>,
+
+    /// greent patch: the keys of the waitqueues in this heap (the shared
+    /// heap's, when shared).
+    waitqueues: Arc<WaitqueueKeys>,
+
+    /// greent patch: the keys of the waitqueues the collection in progress
+    /// has copied so far.
+    live_waitqueues: Vec<u32>,
 }
 
 impl CopyingHeap {
@@ -310,6 +334,8 @@ impl CopyingHeap {
             active_extern_ref_set_head: None,
             idle_extern_ref_set_head: None,
             shared: None,
+            waitqueues: Default::default(),
+            live_waitqueues: Vec::new(),
         })
     }
 
@@ -594,6 +620,12 @@ survived collection, since the active space is the same size as the idle space",
                 Some(to_ref.unchecked_copy().into_externref_unchecked());
         }
 
+        // greent patch: a waitqueue that survives keeps its key.
+        if let Some(waitqueue) = to_ref.as_typed::<VMCopyingWaitqueue>(self) {
+            let key = self.index(waitqueue)?.key;
+            self.live_waitqueues.push(key);
+        }
+
         self.worklist_insert(&to_ref)?;
         Ok(to_ref)
     }
@@ -708,6 +740,7 @@ unsafe impl GcHeap for CopyingHeap {
         // Allocation takes the first chunk: the active space starts empty.
         self.vmmemory = Some(memory.vmmemory());
         self.memory = Some(memory);
+        self.waitqueues = shared.waitqueues.clone();
         self.shared = Some(shared);
         Ok(())
     }
@@ -776,8 +809,15 @@ unsafe impl GcHeap for CopyingHeap {
             idle_extern_ref_set_head,
             trace_infos,
             shared,
+            waitqueues,
+            live_waitqueues,
         } = self;
-        *shared = None;
+        // greent patch: a shared heap's waitqueues outlive this store.
+        if shared.take().is_none() {
+            waitqueues.give_back_all();
+        }
+        *waitqueues = Default::default();
+        live_waitqueues.clear();
 
         *no_gc_count = 0;
         *vmmemory = None;
@@ -857,6 +897,29 @@ unsafe impl GcHeap for CopyingHeap {
         let externref = gc_ref.into_externref_unchecked();
         self.active_extern_ref_set_head = Some(externref.unchecked_copy());
         Ok(Ok(externref))
+    }
+
+    fn alloc_waitqueue(&mut self, key: u32) -> Result<Result<VMGcRef, u64>> {
+        let align = usize::try_from(ALIGN).unwrap();
+        let size = core::mem::size_of::<VMCopyingWaitqueue>();
+        let size = (size + align - 1) & !(align - 1);
+        let mut header = VMGcHeader::waitqueue();
+        header.set_reserved_u26(InlineTraceInfo::NO_GC_EDGES.encode());
+        let gc_ref = match self.alloc_raw(header, Layout::from_size_align(size, align)?)? {
+            Err(n) => return Ok(Err(n)),
+            Ok(gc_ref) => gc_ref,
+        };
+        self.index_mut::<VMCopyingWaitqueue>(gc_ref.as_typed_unchecked())?
+            .key = key;
+        self.waitqueues.insert(key);
+        Ok(Ok(gc_ref))
+    }
+
+    fn waitqueue_key(&self, gc_ref: &VMGcRef) -> Result<u32> {
+        let Some(typed) = gc_ref.as_typed::<VMCopyingWaitqueue>(self) else {
+            bail_bug!("not a waitqueue");
+        };
+        Ok(self.index(typed)?.key)
     }
 
     fn externref_host_data(&self, externref: &VMExternRef) -> Result<ExternRefHostDataId> {
@@ -1153,6 +1216,7 @@ impl CopyingCollection<'_, '_> {
 
         self.heap.flip();
         self.heap.initialize_worklist();
+        self.heap.live_waitqueues.clear();
 
         self.process_roots()?;
 
@@ -1244,6 +1308,9 @@ impl CopyingCollection<'_, '_> {
         );
 
         self.sweep_extern_refs()?;
+        // greent patch: give back the keys of the waitqueues not copied.
+        let live = mem::take(&mut self.heap.live_waitqueues);
+        self.heap.waitqueues.keep_only(&live);
         // greent patch: a shared heap's semi-spaces are fixed.
         if self.heap.shared.is_none() {
             self.heap.resize_semi_spaces();

@@ -596,6 +596,24 @@ impl<'module_environment> FuncEnvironment<'module_environment> {
         }
         let slot = self.module.thread_global_slot(index)?;
         let ctx = pos.ins().get_pinned_reg(self.pointer_type());
+        if let Some(copy) = self.module.thread_global_copy_offset() {
+            // This instance's slots start this many bytes into the overflow
+            // (`Module::thread_global_copy_offset`), set at instantiation.
+            let vmctx = self.vmctx_val(pos);
+            let at = i32::try_from(self.offsets.globals().at(copy)).unwrap();
+            let mut flags = ir::MemFlagsData::trusted();
+            flags.set_readonly(true);
+            flags.set_can_move(true);
+            let start = pos.ins().load(self.pointer_type(), flags, vmctx, at);
+            let overflow = self
+                .alias_regions
+                .vm_store_context()
+                .thread_globals_overflow()
+                .load(pos, ctx);
+            let base = pos.ins().iadd(overflow, start);
+            let offset = (slot - self.module.thread_global_base) * wasmtime_environ::THREAD_GLOBAL_BYTES;
+            return Some((base, i32::try_from(offset).unwrap()));
+        }
         let inline = u32::try_from(wasmtime_environ::NUM_THREAD_GLOBALS).unwrap();
         if slot < inline {
             let offset = u32::from(wasmtime_environ::PtrSize::vm_store_context(&self.offsets.ptr).thread_globals())
@@ -629,10 +647,12 @@ impl<'module_environment> FuncEnvironment<'module_environment> {
     /// allocate from their own buffer.
     fn get_gc_heap_data_ptr(&mut self, builder: &mut FunctionBuilder) -> ir::Value {
         let ctx = self.get_vmstore_context_ptr(builder);
-        self.alias_regions
-            .vm_store_context()
-            .gc_heap_data()
-            .load(&mut builder.cursor(), ctx)
+        // greent patch: a lazily allocated GC heap changes it while this
+        // function runs.
+        let lazy = self.module.gc_heap_allocated_lazily(self.tunables);
+        let field = self.alias_regions.vm_store_context().gc_heap_data();
+        let mut field = if lazy { field.reloaded() } else { field };
+        field.load(&mut builder.cursor(), ctx)
     }
 
     fn fuel_function_entry(&mut self, builder: &mut FunctionBuilder<'_>) {
@@ -1039,6 +1059,24 @@ impl<'module_environment> FuncEnvironment<'module_environment> {
     /// Get the Table for the given index.
     fn table(&self, index: TableIndex) -> Table {
         self.module.tables[index]
+    }
+
+    /// greent patch: whether reading an element of `index` after its bounds
+    /// check needs a fence. Other threads grow a shared table under the
+    /// pinned store context: they write the new elements, then the size with
+    /// release ordering. Without the Spectre guard, which makes the element's
+    /// address depend on the size, a weakly ordered CPU may read the element
+    /// before the size, and see it as it was before the growth. x86 keeps
+    /// loads in order.
+    pub(crate) fn shared_table_read_needs_fence(&self, index: TableIndex) -> bool {
+        let table = self.module.tables[index];
+        self.tunables.pinned_store_context
+            && table.shared
+            && Some(table.limits.min) != table.limits.max
+            && !matches!(
+                self.isa.triple().architecture,
+                target_lexicon::Architecture::X86_64 | target_lexicon::Architecture::X86_64h
+            )
     }
 
     /// Cast the value to I64 and sign extend if necessary.
@@ -3213,12 +3251,31 @@ impl FuncEnvironment<'_> {
         // entries. Given that this table isn't shared, however, this is fine
         // because no other wasm instructions (or embedder code) can execute in
         // this window.
-        let table_grow = self.builtin_functions.table_grow(pos.func);
-        let call_inst = self.call_builtin(
-            &mut pos,
-            table_grow,
-            &[table_vmctx, defined_table_index, delta64],
-        );
+        // greent patch: threads of other stores may read a shared table
+        // between the growth and the fill, so the host fills it in
+        // (`table_grow_shared`) before the new size is published.
+        let shared = self.tunables.pinned_store_context
+            && table.shared
+            && table.ref_type.heap_type.top() != WasmHeapTopType::Cont;
+        let call_inst = if shared {
+            let init64 = match pos.func.dfg.value_type(init_value) {
+                ir::types::I64 => init_value,
+                _ => pos.ins().uextend(ir::types::I64, init_value),
+            };
+            let table_grow = self.builtin_functions.table_grow_shared(pos.func);
+            self.call_builtin(
+                &mut pos,
+                table_grow,
+                &[table_vmctx, defined_table_index, delta64, init64],
+            )
+        } else {
+            let table_grow = self.builtin_functions.table_grow(pos.func);
+            self.call_builtin(
+                &mut pos,
+                table_grow,
+                &[table_vmctx, defined_table_index, delta64],
+            )
+        };
         let result = builder.func.dfg.first_result(call_inst);
         let result_idx =
             self.convert_pointer_to_index_type(builder.cursor(), result, index_type, false);
@@ -3244,16 +3301,18 @@ impl FuncEnvironment<'_> {
         builder.ins().brif(failed, done_block, &[], fill_block, &[]);
 
         builder.switch_to_block(fill_block);
-        self.translate_entity_fill(
-            builder,
-            CheckedEntity::Table {
-                table: table_index,
-                initialized: Initialized::No,
-            },
-            result_idx,
-            init_value,
-            delta,
-        )?;
+        if !shared {
+            self.translate_entity_fill(
+                builder,
+                CheckedEntity::Table {
+                    table: table_index,
+                    initialized: Initialized::No,
+                },
+                result_idx,
+                init_value,
+                delta,
+            )?;
+        }
         self.post_translate_bulk_op(builder, fuel)?;
 
         builder.ins().jump(done_block, &[]);
@@ -3277,7 +3336,10 @@ impl FuncEnvironment<'_> {
         let heap_ty = table.ref_type.heap_type;
         match heap_ty.top() {
             // GC-managed types.
-            WasmHeapTopType::Any | WasmHeapTopType::Extern | WasmHeapTopType::Exn => {
+            WasmHeapTopType::Any
+            | WasmHeapTopType::Extern
+            | WasmHeapTopType::Exn
+            | WasmHeapTopType::Waitqueue => {
                 let (src, flags) = table_data.prepare_table_addr(self, builder, index, table_index);
                 gc::gc_compiler(self)?.translate_read_gc_reference(
                     self,
@@ -3290,12 +3352,6 @@ impl FuncEnvironment<'_> {
 
             // Function types.
             WasmHeapTopType::Func => Ok(self.table_get_funcref(builder, table_index, index, false)),
-
-            // An i31-tagged key with no object behind it: no barriers.
-            WasmHeapTopType::Waitqueue => {
-                let (src, flags) = table_data.prepare_table_addr(self, builder, index, table_index);
-                Ok(builder.ins().load(ir::types::I32, flags, src, 0))
-            }
 
             // Continuation types.
             WasmHeapTopType::Cont => {
@@ -3339,7 +3395,10 @@ impl FuncEnvironment<'_> {
         let table = self.module.tables[table_index];
         match table.ref_type.heap_type.top() {
             // GC-managed types.
-            WasmHeapTopType::Any | WasmHeapTopType::Extern | WasmHeapTopType::Exn => {
+            WasmHeapTopType::Any
+            | WasmHeapTopType::Extern
+            | WasmHeapTopType::Exn
+            | WasmHeapTopType::Waitqueue => {
                 gc::gc_compiler(self)?.translate_write_gc_reference(
                     self,
                     builder,
@@ -3357,8 +3416,8 @@ impl FuncEnvironment<'_> {
                 Ok(())
             }
 
-            // Continuation types, and waitqueues (i31-tagged keys).
-            WasmHeapTopType::Cont | WasmHeapTopType::Waitqueue => {
+            // Continuation types.
+            WasmHeapTopType::Cont => {
                 builder.ins().store(flags, value, addr, 0);
                 Ok(())
             }
@@ -5081,6 +5140,12 @@ impl FuncEnvironment<'_> {
         // speculatively wrapped around past its overflow trap, in which case
         // `end64` may look in-bounds. That's detected by the wrapped sum being
         // less than one of its operands.
+        if let CheckedEntity::Table { table, .. } = entity
+            && !entity.spectre_mitigations_enabled(self)
+            && self.shared_table_read_needs_fence(table)
+        {
+            builder.ins().fence();
+        }
         let spectre_oob = if entity.spectre_mitigations_enabled(self) {
             Some(match idx_type {
                 IndexType::I32 => oob,
@@ -5397,12 +5462,10 @@ impl FuncEnvironment<'_> {
                             WasmHeapTopType::Func => {
                                 builder.ins().load(this.pointer_type(), flags, src, 0)
                             }
-                            WasmHeapTopType::Waitqueue => {
-                                builder.ins().load(ir::types::I32, flags, src, 0)
-                            }
                             WasmHeapTopType::Extern
                             | WasmHeapTopType::Any
-                            | WasmHeapTopType::Exn => gc::gc_compiler(this)?
+                            | WasmHeapTopType::Exn
+                            | WasmHeapTopType::Waitqueue => gc::gc_compiler(this)?
                                 .translate_read_gc_reference(this, builder, ty, src, flags)?,
                             WasmHeapTopType::Cont => {
                                 return Err(wasmtime_environ::WasmError::Unsupported(
@@ -7022,7 +7085,10 @@ impl FuncEnvironment<'_> {
                         .iadd_imm_s(base, i64::try_from(i.checked_mul(16).unwrap()).unwrap());
                     let flags = self.element_segment_memflags(builder.func);
                     match ty.heap_type.top() {
-                        WasmHeapTopType::Extern | WasmHeapTopType::Any | WasmHeapTopType::Exn => {
+                        WasmHeapTopType::Extern
+                        | WasmHeapTopType::Any
+                        | WasmHeapTopType::Exn
+                        | WasmHeapTopType::Waitqueue => {
                             gc::gc_compiler(self)?.translate_write_gc_reference(
                                 self,
                                 builder,
@@ -7033,9 +7099,7 @@ impl FuncEnvironment<'_> {
                                 Initialized::No,
                             )?;
                         }
-                        WasmHeapTopType::Func
-                        | WasmHeapTopType::Cont
-                        | WasmHeapTopType::Waitqueue => {
+                        WasmHeapTopType::Func | WasmHeapTopType::Cont => {
                             builder.ins().store(
                                 flags,
                                 val,

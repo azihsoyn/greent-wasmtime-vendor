@@ -42,6 +42,8 @@ pub struct SharedGcHeapInner {
     /// GC objects hold function references as ids in this table, which every
     /// store must resolve the same way.
     pub(crate) func_refs: Arc<Mutex<FuncRefTable>>,
+    /// The keys of the waitqueues in this heap.
+    pub(crate) waitqueues: Arc<super::WaitqueueKeys>,
 }
 
 impl SharedGcHeapInner {
@@ -60,6 +62,7 @@ impl SharedGcHeapInner {
             stop_the_world: Default::default(),
             collections: AtomicU64::new(0),
             func_refs: Default::default(),
+            waitqueues: Default::default(),
         }))
     }
 

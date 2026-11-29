@@ -72,12 +72,16 @@ pub enum CanonicalFunction {
     },
     /// A function which spawns a new thread by invoking the shared function.
     ThreadSpawnRef {
+        /// Whether the spawned thread is preemptive (`shared`) or cooperative.
+        shared: bool,
         /// The index of the function type to spawn.
         func_ty_index: u32,
     },
     /// A function which spawns a new thread by invoking the shared function
     /// passed as an index into a `funcref` table.
     ThreadSpawnIndirect {
+        /// Whether the spawned thread is preemptive (`shared`) or cooperative.
+        shared: bool,
         /// The index of the function type to spawn.
         func_ty_index: u32,
         /// The index of the table to use for the indirect spawn.
@@ -85,7 +89,10 @@ pub enum CanonicalFunction {
     },
     /// A function which returns the number of threads that can be expected to
     /// execute concurrently
-    ThreadAvailableParallelism,
+    ThreadAvailableParallelism {
+        /// Whether the function is `shared`.
+        shared: bool,
+    },
     /// A function which tells the host to enable backpressure by incrementing
     /// the component's counter by 1.
     BackpressureInc,
@@ -446,15 +453,28 @@ impl<'a> FromReader<'a> for CanonicalFunction {
                 CanonicalFunction::ThreadYieldThenPromote
             }
             0x40 => CanonicalFunction::ThreadSpawnRef {
+                shared: read_shared_byte(reader)?,
                 func_ty_index: reader.read()?,
             },
             0x41 => CanonicalFunction::ThreadSpawnIndirect {
+                shared: read_shared_byte(reader)?,
                 func_ty_index: reader.read()?,
                 table_index: reader.read()?,
             },
-            0x42 => CanonicalFunction::ThreadAvailableParallelism,
+            0x42 => CanonicalFunction::ThreadAvailableParallelism {
+                shared: read_shared_byte(reader)?,
+            },
             x => return reader.invalid_leading_byte(x, "canonical function"),
         })
+    }
+}
+
+/// Reads the `sh?` immediate of the shared-everything-threads builtins.
+fn read_shared_byte(reader: &mut BinaryReader<'_>) -> Result<bool> {
+    match reader.read_u8()? {
+        0x00 => Ok(false),
+        0x01 => Ok(true),
+        x => reader.invalid_leading_byte(x, "shared flag"),
     }
 }
 

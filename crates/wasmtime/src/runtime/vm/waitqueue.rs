@@ -1,23 +1,105 @@
 //! Waiter queues of the shared-everything-threads proposal.
 //!
-//! A queue is an i31-tagged reference to a process-wide key, so it is valid in
-//! every store and thread without a shared GC heap. Without a
-//! [`WaitqueueParker`](crate::WaitqueueParker) a wait blocks the OS thread on
-//! a process-wide `ParkingSpot`.
+//! A queue is an object in the GC heap that holds a process-wide key. Without
+//! a [`WaitqueueParker`](crate::WaitqueueParker) a wait blocks the OS thread
+//! on a process-wide `ParkingSpot`.
+//!
+//! The GC heap that holds a queue gives its key back here when a collection
+//! finds nothing refers to the queue any more (or the heap goes away), and a
+//! later `waitqueue.new` takes it again. A key with a wait in progress is
+//! not reused until the wait ends: the waiting frame does not keep the
+//! queue alive, and a `notify` on the queue that reuses the key must not wake
+//! it.
 
 use crate::prelude::*;
 use crate::runtime::vm::parking_spot::{ParkingSpot, Waiter};
-use crate::runtime::vm::{I31, VMGcRef, WaitResult};
+use crate::runtime::vm::WaitResult;
 use crate::Trap;
 use std::cell::RefCell;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// The next key to hand out. Key 0 is never used, so a queue is never the
-/// same i31 as `ref.i31 0`'s reference; keys must fit in an i31.
-static NEXT_KEY: AtomicU32 = AtomicU32::new(1);
+/// Keys fit in 31 bits, as they did when a queue was an i31; 0 is never used.
 const MAX_KEY: u32 = (1 << 31) - 1;
+
+#[derive(Default)]
+struct Keys {
+    /// The next key never handed out.
+    next: u32,
+    /// Keys given back, free to hand out again.
+    free: Vec<u32>,
+    /// The number of waits in progress on each key that has any.
+    waiting: HashMap<u32, u32>,
+    /// Keys given back while a wait on them was in progress.
+    given_back_while_waiting: HashSet<u32>,
+}
+
+fn keys() -> std::sync::MutexGuard<'static, Keys> {
+    static KEYS: OnceLock<Mutex<Keys>> = OnceLock::new();
+    KEYS.get_or_init(|| {
+        Mutex::new(Keys {
+            next: 1,
+            ..Keys::default()
+        })
+    })
+    .lock()
+    .unwrap()
+}
+
+/// A key for a new queue.
+pub fn take_key() -> Result<u32, Trap> {
+    let mut keys = keys();
+    if let Some(key) = keys.free.pop() {
+        return Ok(key);
+    }
+    if keys.next > MAX_KEY {
+        return Err(Trap::AllocationTooLarge);
+    }
+    keys.next += 1;
+    Ok(keys.next - 1)
+}
+
+/// Give back the key of a queue nothing refers to any more.
+pub fn give_back_key(key: u32) {
+    let mut keys = keys();
+    if keys.waiting.contains_key(&key) {
+        keys.given_back_while_waiting.insert(key);
+    } else {
+        keys.free.push(key);
+    }
+}
+
+/// The number of keys handed out and not given back.
+#[doc(hidden)]
+pub fn keys_in_use() -> u32 {
+    let keys = keys();
+    keys.next - 1 - u32::try_from(keys.free.len()).unwrap()
+}
+
+/// Keeps `key` from being reused while a wait on it is in progress.
+pub struct Waiting(u32);
+
+impl Waiting {
+    pub fn new(key: u32) -> Self {
+        *keys().waiting.entry(key).or_default() += 1;
+        Waiting(key)
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let mut keys = keys();
+        let count = keys.waiting.get_mut(&self.0).unwrap();
+        *count -= 1;
+        if *count == 0 {
+            keys.waiting.remove(&self.0);
+            if keys.given_back_while_waiting.remove(&self.0) {
+                keys.free.push(self.0);
+            }
+        }
+    }
+}
 
 thread_local! {
     static WAITER: RefCell<Waiter> = const { RefCell::new(Waiter::new()) };
@@ -26,22 +108,6 @@ thread_local! {
 fn spot() -> &'static ParkingSpot {
     static SPOT: OnceLock<ParkingSpot> = OnceLock::new();
     SPOT.get_or_init(ParkingSpot::default)
-}
-
-/// A fresh queue, as its raw i31-tagged reference.
-pub fn new_raw() -> Result<u32, Trap> {
-    let key = NEXT_KEY
-        .try_update(Ordering::Relaxed, Ordering::Relaxed, |k| {
-            (k <= MAX_KEY).then_some(k + 1)
-        })
-        .map_err(|_| Trap::AllocationTooLarge)?;
-    Ok(VMGcRef::from_i31(I31::wrapping_u32(key)).as_raw_u32())
-}
-
-/// The key of the queue `raw`, trapping on null.
-pub fn key(raw: u32) -> Result<u64, Trap> {
-    let r = VMGcRef::from_raw_u32(raw).ok_or(Trap::NullReference)?;
-    Ok(u64::from(r.as_i31().unwrap().get_u32()))
 }
 
 /// Blocks the OS thread on `key` while `validate` holds.
