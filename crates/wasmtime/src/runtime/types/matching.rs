@@ -120,6 +120,14 @@ fn global_ty(engine: &Engine, expected: &Global, actual: &Global) -> Result<()> 
         "mutable",
         "immutable",
     )?;
+    match_bool(expected.shared, actual.shared, "global", "shared", "unshared")?;
+    match_bool(
+        expected.thread_local,
+        actual.thread_local,
+        "global",
+        "thread_local",
+        "not thread_local",
+    )?;
     Ok(())
 }
 
@@ -284,6 +292,11 @@ fn match_heap(
 
         (H::None, H::None) => true,
         (_, H::None) => false,
+
+        (H::Waitqueue | H::NoWaitqueue, H::Waitqueue) => true,
+        (_, H::Waitqueue) => false,
+        (H::NoWaitqueue, H::NoWaitqueue) => true,
+        (_, H::NoWaitqueue) => false,
     };
     if result {
         Ok(())

@@ -24,6 +24,7 @@ pub fn generate_global_export(
             Mutability::Var => true,
         },
         shared: ty.is_shared(),
+        thread_local: ty.is_thread_local(),
     };
     let ctx = StoreBox::new(VMHostGlobalContext {
         ty: global,

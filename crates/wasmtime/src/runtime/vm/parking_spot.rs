@@ -194,6 +194,23 @@ impl ParkingSpot {
     ///
     /// Returns the number of threads that were actually unparked.
     pub fn notify<T>(&self, addr: &T, n: u32) -> u32 {
+        self.notify_key(addr as *const _ as u64, n)
+    }
+
+    /// Same as `wait32`/`wait64`, for a caller-chosen key and check (a waiter
+    /// queue of shared-everything-threads, keyed by the queue).
+    pub fn wait_key(
+        &self,
+        key: u64,
+        validate: impl FnOnce() -> bool,
+        deadline: Option<Instant>,
+        waiter: &mut Waiter,
+    ) -> WaitResult {
+        self.wait(key, validate, deadline, waiter)
+    }
+
+    /// Same as `notify`, for a key given to `wait_key`.
+    pub fn notify_key(&self, key: u64, n: u32) -> u32 {
         if n == 0 {
             return 0;
         }
@@ -202,7 +219,7 @@ impl ParkingSpot {
         // It's known here that `n > 0` so dequeue items until `unparked`
         // equals `n` or the queue runs out. Each thread dequeued is signaled
         // that it's been notified and then woken up.
-        self.with_lot(addr, |spot| unsafe {
+        self.with_lot(key, |spot| unsafe {
             while let Some(mut head) = spot.pop() {
                 let head = head.as_mut();
                 assert!(head.next.is_none());
@@ -218,8 +235,7 @@ impl ParkingSpot {
         unparked
     }
 
-    fn with_lot<T, F: FnMut(&mut Spot)>(&self, addr: &T, mut f: F) {
-        let key = addr as *const _ as u64;
+    fn with_lot<F: FnMut(&mut Spot)>(&self, key: u64, mut f: F) {
         let mut inner = self
             .inner
             .lock()

@@ -109,6 +109,7 @@ fn null_ref_global(globals: &mut GlobalSection, heap_type: HeapType) -> u32 {
             }),
             mutable: true,
             shared: false,
+            thread_local: false,
         },
         &ConstExpr::ref_null(heap_type),
     );

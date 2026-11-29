@@ -191,6 +191,13 @@ impl WasmCoreDump {
                         HeapTopType::Any => {
                             wasm_encoder::ValType::Ref(wasm_encoder::RefType::ANYREF)
                         }
+                        HeapTopType::Waitqueue => {
+                            wasm_encoder::ValType::Ref(wasm_encoder::RefType::new_abstract(
+                                wasm_encoder::AbstractHeapType::Waitqueue,
+                                true,
+                                true,
+                            ))
+                        }
                         HeapTopType::Exn => {
                             wasm_encoder::ValType::Ref(wasm_encoder::RefType::EXNREF)
                         }
@@ -236,6 +243,7 @@ impl WasmCoreDump {
                         val_type,
                         mutable,
                         shared: false,
+                        thread_local: false,
                     },
                     &init,
                 );

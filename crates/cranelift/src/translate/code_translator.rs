@@ -1702,6 +1702,7 @@ pub fn translate_operator(
             environ.translate_memory_fill(builder, mem, dest, val, len)?;
         }
         Operator::MemoryInit { data_index, mem } => {
+            environ.check_data_segment_access(*data_index)?;
             let mem = MemoryIndex::from_u32(*mem);
             let _heap = environ.get_or_create_heap(builder.func, mem);
             let len = environ.stacks.pop1();
@@ -1710,6 +1711,7 @@ pub fn translate_operator(
             environ.translate_memory_init(builder, mem, *data_index, dest, src, len)?;
         }
         Operator::DataDrop { data_index } => {
+            environ.check_data_segment_access(*data_index)?;
             environ.translate_data_drop(builder.cursor(), *data_index)?;
         }
         Operator::TableSize { table: index } => {
@@ -2879,6 +2881,7 @@ pub fn translate_operator(
             array_type_index,
             array_data_index,
         } => {
+            environ.check_data_segment_access(*array_data_index)?;
             let array_type_index = TypeIndex::from_u32(*array_type_index);
             let array_data_index = DataIndex::from_u32(*array_data_index);
             let (data_offset, len) = environ.stacks.pop2();
@@ -2934,6 +2937,7 @@ pub fn translate_operator(
             array_type_index,
             array_data_index,
         } => {
+            environ.check_data_segment_access(*array_data_index)?;
             let array_type_index = TypeIndex::from_u32(*array_type_index);
             let array_data_index = DataIndex::from_u32(*array_data_index);
             let (array, dst_index, src_index, len) = environ.stacks.pop4();
@@ -3491,6 +3495,113 @@ pub fn translate_operator(
         }
         // A spin-wait hint; doing nothing is a valid implementation.
         Operator::Pause => {}
+
+        Operator::WaitqueueNew => {
+            let queue = environ.translate_waitqueue_new(builder);
+            environ.stacks.push1(queue);
+        }
+        Operator::WaitqueueNotify => {
+            let (queue, count) = environ.stacks.pop2();
+            let woken = environ.translate_waitqueue_notify(builder, queue, count);
+            environ.stacks.push1(woken);
+        }
+        // A wait on an unshared location always traps, which is known here.
+        Operator::StructWait {
+            struct_type_index,
+            field_index,
+        } => {
+            let type_index = TypeIndex::from_u32(*struct_type_index);
+            let (struct_ref, queue, expected, timeout) = environ.stacks.pop4();
+            if !environ.is_shared_type(type_index) {
+                environ.trap(builder, crate::TRAP_ATOMIC_WAIT_NON_SHARED);
+                environ.stacks.reachable = false;
+                return Ok(());
+            }
+            let result = environ.translate_struct_atomic(
+                builder,
+                type_index,
+                *field_index,
+                struct_ref,
+                AtomicFieldOp::Wait(queue, expected, timeout),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::ArrayWait { array_type_index } => {
+            let type_index = TypeIndex::from_u32(*array_type_index);
+            let (queue, index, expected, timeout) = environ.stacks.pop4();
+            let array_ref = environ.stacks.pop1();
+            if !environ.is_shared_type(type_index) {
+                environ.trap(builder, crate::TRAP_ATOMIC_WAIT_NON_SHARED);
+                environ.stacks.reachable = false;
+                return Ok(());
+            }
+            let result = environ.translate_array_atomic(
+                builder,
+                type_index,
+                array_ref,
+                index,
+                AtomicFieldOp::Wait(queue, expected, timeout),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::GlobalWait { global_index } => {
+            let index = GlobalIndex::from_u32(*global_index);
+            let (queue, expected, timeout) = environ.stacks.pop3();
+            if !environ.module.globals[index].shared {
+                environ.trap(builder, crate::TRAP_ATOMIC_WAIT_NON_SHARED);
+                environ.stacks.reachable = false;
+                return Ok(());
+            }
+            let addr = environ.global_addr(builder, index);
+            let result = environ.translate_waitqueue_wait(builder, queue, addr, expected, timeout);
+            environ.stacks.push1(result);
+        }
+        Operator::TableWait { table_index } => {
+            let table_index = TableIndex::from_u32(*table_index);
+            let (queue, index, expected, timeout) = environ.stacks.pop4();
+            if !environ.module.tables[table_index].shared {
+                environ.trap(builder, crate::TRAP_ATOMIC_WAIT_NON_SHARED);
+                environ.stacks.reachable = false;
+                return Ok(());
+            }
+            let addr = environ.table_elem_addr(builder, table_index, index);
+            let result = environ.translate_waitqueue_wait(builder, queue, addr, expected, timeout);
+            environ.stacks.push1(result);
+        }
+        Operator::MemoryWait32 { mem } | Operator::MemoryWait64 { mem } => {
+            let bytes: u8 = match op {
+                Operator::MemoryWait32 { .. } => 4,
+                _ => 8,
+            };
+            let memory_index = MemoryIndex::from_u32(*mem);
+            let (timeout, expected) = (environ.stacks.pop1(), environ.stacks.pop1());
+            if !environ.module.memories[memory_index].shared {
+                environ.stacks.popn(2);
+                environ.trap(builder, crate::TRAP_ATOMIC_WAIT_NON_SHARED);
+                environ.stacks.reachable = false;
+                return Ok(());
+            }
+            let align = bytes.trailing_zeros() as u8;
+            let memarg = MemArg {
+                align,
+                max_align: align,
+                offset: 0,
+                target: MemArgTarget::Memory(*mem),
+                ordering: None,
+            };
+            // Pops the address, which sits above the queue.
+            let (flags, _, addr) = unwrap_or_return_unreachable_state!(
+                environ,
+                prepare_atomic_addr(&memarg, bytes, None, builder, environ)?
+            );
+            // Probe the address where a fault is a wasm trap: bounds checks
+            // may rely on it faulting (guard pages, the Spectre guard).
+            let ty = builder.func.dfg.value_type(expected);
+            builder.ins().load(ty, flags, addr, 0);
+            let queue = environ.stacks.pop1();
+            let result = environ.translate_waitqueue_wait(builder, queue, addr, expected, timeout);
+            environ.stacks.push1(result);
+        }
         Operator::RefI31Shared => {
             let val = environ.stacks.pop1();
             let i31ref = environ.translate_ref_i31(builder.cursor(), val)?;

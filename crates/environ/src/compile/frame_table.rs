@@ -52,7 +52,8 @@ impl From<WasmValType> for FrameValType {
             WasmValType::F64 => FrameValType::F64,
             WasmValType::V128 => FrameValType::V128,
             WasmValType::Ref(r) => match r.heap_type.top() {
-                WasmHeapTopType::Any => FrameValType::AnyRef,
+                // A waitqueue is an i31-tagged reference, so it reads as one.
+                WasmHeapTopType::Any | WasmHeapTopType::Waitqueue => FrameValType::AnyRef,
                 WasmHeapTopType::Extern => FrameValType::ExternRef,
                 WasmHeapTopType::Func => FrameValType::FuncRef,
                 WasmHeapTopType::Exn => FrameValType::ExnRef,
