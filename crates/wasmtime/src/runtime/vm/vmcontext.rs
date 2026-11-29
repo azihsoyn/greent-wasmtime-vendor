@@ -1125,6 +1125,7 @@ impl Default for VMStoreContext {
             thread_globals_overflow: 0,
             thread_tables: 0,
             safepoint_vmctx: 0,
+            activation_count: UnsafeCell::new(0),
         }
     }
 }

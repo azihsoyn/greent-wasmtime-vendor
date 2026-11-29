@@ -34,7 +34,7 @@ impl CallThreadState {
             Backtrace::new_with_trap_state(
                 vm_store_context,
                 self.unwinder,
-                self,
+                Some(self),
                 trap_pc_and_fp,
                 leaf_pc,
             )

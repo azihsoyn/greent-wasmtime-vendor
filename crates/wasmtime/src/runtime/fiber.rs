@@ -608,7 +608,7 @@ unsafe fn handoff_swap(
     unsafe {
         let (me_prev_tls, me_rest) =
             me_fiber.prior.take().expect("running fiber saved its prior state").0.split();
-        let FiberResumeState { tls: to_tls, mpk, stack_limit, executor } =
+        let FiberResumeState { tls: to_tls, mpk, stack_limit, executor, activation_count } =
             to_fiber.state.take().unwrap().into_inner();
         let (me_tls, to_prev_tls) = AsyncWasmCallState::handoff(me_prev_tls, to_tls);
 
@@ -618,7 +618,8 @@ unsafe fn handoff_swap(
         let to_state = to_store.fiber_async_state_mut();
         to_state.parked_fiber = None;
         to_state.installed_slot = Some(slot);
-        let prior = install_rest(to_store, to_fiber, to_prev_tls, mpk, stack_limit, executor);
+        let prior =
+            install_rest(to_store, to_fiber, to_prev_tls, mpk, stack_limit, executor, activation_count);
         to_fiber.prior = Some(SendPrior(prior));
     }
 }
@@ -840,6 +841,13 @@ struct FiberResumeState {
     /// This is swapped with `StoreOpaque::executor` whenever this fiber is
     /// resumed, suspended, or resolved.
     executor: Executor,
+
+    /// The number of this store's activations in `tls`.
+    ///
+    /// These are added to `VMStoreContext::activation_count` when the fiber is
+    /// resumed and their `CallThreadState`s are pushed onto the current
+    /// thread's TLS list, and removed again when it suspends.
+    activation_count: usize,
 }
 
 impl FiberResumeState {
@@ -848,13 +856,14 @@ impl FiberResumeState {
         store: &mut StoreOpaque,
         fiber: &mut StoreFiber<'_>,
     ) -> PriorFiberResumeState {
-        let FiberResumeState { tls, mpk, stack_limit, executor } = self;
+        let FiberResumeState { tls, mpk, stack_limit, executor, activation_count } = self;
         let tls = unsafe { tls.push() };
-        unsafe { install_rest(store, fiber, tls, mpk, stack_limit, executor) }
+        unsafe { install_rest(store, fiber, tls, mpk, stack_limit, executor, activation_count) }
     }
 
     fn dispose(self) {
         self.tls.assert_null();
+        assert_eq!(self.activation_count, 0);
     }
 }
 
@@ -866,6 +875,7 @@ unsafe fn install_rest(
     mpk: Option<ProtectionMask>,
     stack_limit: usize,
     executor: Executor,
+    activation_count: usize,
 ) -> PriorFiberResumeState {
     let mpk = swap_mpk_states(mpk);
     let async_guard_range = fiber
@@ -876,10 +886,14 @@ unsafe fn install_rest(
         .unwrap_or(ptr::null_mut()..ptr::null_mut());
     let mut executor = executor;
     store.swap_executor(&mut executor);
+    let count = store.vm_store_context_mut().activation_count.get_mut();
+    let prior_activation_count = *count;
+    *count += activation_count;
     PriorFiberResumeState {
         tls,
         mpk,
         executor,
+        activation_count: prior_activation_count,
         stack_limit: store.replace_stack_limit(stack_limit),
         async_guard_range: store.replace_async_guard_range(async_guard_range),
 
@@ -930,6 +944,8 @@ struct PriorFiberResumeState {
     current_suspend: Option<NonNull<WasmtimeSuspend>>,
     current_future_cx: Option<NonNull<Context<'static>>>,
     executor: Executor,
+    /// `VMStoreContext::activation_count` from before the fiber was resumed.
+    activation_count: usize,
 }
 
 impl PriorFiberResumeState {
@@ -949,8 +965,17 @@ impl PriorFiberResumeState {
             current_suspend,
             current_future_cx,
             executor,
+            activation_count,
         } = self;
-        let rest = PriorRest { mpk, stack_limit, async_guard_range, current_suspend, current_future_cx, executor };
+        let rest = PriorRest {
+            mpk,
+            stack_limit,
+            async_guard_range,
+            current_suspend,
+            current_future_cx,
+            executor,
+            activation_count,
+        };
         (tls, rest)
     }
 }
@@ -963,6 +988,7 @@ struct PriorRest {
     current_suspend: Option<NonNull<WasmtimeSuspend>>,
     current_future_cx: Option<NonNull<Context<'static>>>,
     executor: Executor,
+    activation_count: usize,
 }
 
 impl PriorRest {
@@ -987,11 +1013,18 @@ impl PriorRest {
         let mut executor = self.executor;
         store.swap_executor(&mut executor);
 
+        // Any of this store's activations that are still around were pushed by
+        // the fiber since it was resumed and were just popped into `tls`.
+        let count = store.vm_store_context_mut().activation_count.get_mut();
+        let activation_count = *count - self.activation_count;
+        *count = self.activation_count;
+
         FiberResumeState {
             tls,
             mpk,
             executor,
             stack_limit: store.replace_stack_limit(self.stack_limit),
+            activation_count,
         }
     }
 }
@@ -1137,6 +1170,7 @@ where
                 },
                 stack_limit: usize::MAX,
                 executor,
+                activation_count: 0,
             }
             .into(),
         ),
