@@ -574,6 +574,9 @@ pub struct StoreOpaque {
     // until the reserve is empty.
     fuel_reserve: u64,
     pub(crate) fuel_yield_interval: Option<NonZeroU64>,
+    /// Parks waits on waiter queues instead of blocking the OS thread.
+    #[cfg(feature = "threads")]
+    pub(crate) waitqueue_parker: Option<Arc<dyn crate::WaitqueueParker>>,
     /// Indexed data within this `Store`, used to store information about
     /// globals, functions, memories, etc.
     store_data: StoreData,
@@ -981,6 +984,8 @@ impl<T> Store<T> {
             async_state: Default::default(),
             fuel_reserve: 0,
             fuel_yield_interval: None,
+            #[cfg(feature = "threads")]
+            waitqueue_parker: None,
             store_data,
             traitobj: StorePtr(None),
             default_caller_vmctx: SendSyncPtr::new(NonNull::dangling()),
@@ -1372,6 +1377,18 @@ impl<T> Store<T> {
     #[cfg(target_has_atomic = "64")]
     pub fn epoch_deadline_trap(&mut self) {
         self.inner.epoch_deadline_trap();
+    }
+
+    /// Parks this store's waits on waiter queues (shared-everything-threads)
+    /// with `parker` instead of blocking the OS thread.
+    ///
+    /// A runtime that runs many wasm threads on few OS threads uses this to
+    /// park a waiting thread as a future, which needs an async entry point.
+    /// Every store whose wasm shares queues must use the same parker, so that
+    /// a notify reaches every waiter.
+    #[cfg(feature = "threads")]
+    pub fn set_waitqueue_parker(&mut self, parker: Arc<dyn crate::WaitqueueParker>) {
+        self.inner.waitqueue_parker = Some(parker);
     }
 
     /// Configures epoch-deadline expiration to invoke a custom callback

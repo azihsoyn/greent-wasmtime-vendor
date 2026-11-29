@@ -224,6 +224,7 @@ members = [
 ]
 exclude = [
   'docs/rust_wasi_markdown_parser',
+  'wasm-tools',
 ]
 
 [workspace.package]
@@ -817,3 +818,15 @@ fpr = "fpr"
 
 [workspace.metadata.typos.files]
 extend-exclude = [ "docs/js/mermaid*.js", "*.isle" ]
+
+# greent: wasm-tools with the rest of shared-everything-threads (waitqueue,
+# thread_local globals, shared segments); see wasm-tools/.
+[patch.crates-io]
+json-from-wast = { path = "wasm-tools/json-from-wast" }
+wasm-encoder = { path = "wasm-tools/wasm-encoder" }
+wasm-mutate = { path = "wasm-tools/wasm-mutate" }
+wasm-smith = { path = "wasm-tools/wasm-smith" }
+wasmparser = { path = "wasm-tools/wasmparser" }
+wasmprinter = { path = "wasm-tools/wasmprinter" }
+wast = { path = "wasm-tools/wast" }
+wit-component = { path = "wasm-tools/wit-component" }
