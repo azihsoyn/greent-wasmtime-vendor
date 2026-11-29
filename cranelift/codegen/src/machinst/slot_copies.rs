@@ -4,7 +4,6 @@
 //! that would read a spill slot can read such a register instead, without
 //! waiting for the store to the slot, and a reload can be a copy.
 
-use super::Reg;
 use regalloc2::{PReg, PRegSet, RegClass, SpillSlot};
 use smallvec::SmallVec;
 
@@ -71,13 +70,9 @@ impl SlotCopies {
         }
     }
 
-    /// An instruction wrote `reg`, a register or a spill slot of `size` slots.
-    pub fn define(&mut self, reg: Reg, size: usize) {
-        if let Some(slot) = reg.to_spillslot() {
-            self.kill_slot(slot, size);
-        } else if let Some(reg) = reg.to_real_reg() {
-            self.kill_reg(reg.into());
-        }
+    /// Whether no register is known to hold the value of a slot.
+    pub fn is_empty(&self) -> bool {
+        self.copies.is_empty()
     }
 }
 
@@ -151,7 +146,7 @@ mod tests {
     fn forgets_a_written_register() {
         let mut c = SlotCopies::default();
         c.spill(int(1), slot(0), 1);
-        c.define(int(1).into(), 1);
+        c.kill_reg(int(1));
         assert_eq!(c.find(slot(0)), None);
 
         c.spill(int(1), slot(0), 1);
@@ -179,7 +174,7 @@ mod tests {
         assert_eq!(c.find(slot(1)), None);
 
         c.spill(int(1), slot(1), 1);
-        c.define(slot(0).into(), 2);
+        c.kill_slot(slot(0), 2);
         assert_eq!(c.find(slot(1)), None);
     }
 

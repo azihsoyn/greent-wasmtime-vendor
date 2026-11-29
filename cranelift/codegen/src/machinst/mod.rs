@@ -274,6 +274,7 @@ pub mod isle;
 
 pub mod lower;
 pub use lower::*;
+mod rename_moves;
 mod slot_copies;
 pub mod vcode;
 pub use vcode::*;
