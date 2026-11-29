@@ -345,7 +345,13 @@ impl<'a, F: Function> Env<'a, F> {
             }
 
             if self.ctx.bundles[bundle].prio > 0 {
-                let final_weight = (total.to_f32() as u32) / self.ctx.bundles[bundle].prio;
+                let uses = self.ctx.bundles[bundle]
+                    .ranges
+                    .iter()
+                    .map(|entry| self.ctx.ranges[entry.index].uses.len())
+                    .sum();
+                let final_weight =
+                    ((total.to_f32() * many_uses_factor(uses)) as u32) / self.ctx.bundles[bundle].prio;
                 trace!(
                     " -> dividing by prio {}; final weight {}",
                     self.ctx.bundles[bundle].prio,
@@ -1581,4 +1587,37 @@ fn minimal_range_for_use(u: &Use) -> CodeRange {
             to: next_early,
         },
     }
+}
+
+/// greent patch: the factor on the spill weight of a bundle with `uses` uses.
+///
+/// A weight is the sum over the uses divided by the bundle's length, so a
+/// value used all over a large function (Wasm's memory base in an
+/// interpreter loop) loses its register to any short bundle in a loop and is
+/// then reloaded at hundreds of uses. The factor grows with the square of the
+/// number of uses; a bundle with few uses keeps its weight. Off with
+/// `GREENT_CRANELIFT_REGALLOC_USES=0`.
+fn many_uses_factor(uses: usize) -> f32 {
+    /// The number of uses up to which the weight stays as it is.
+    const FEW: f32 = 50.0;
+    const MAX_FACTOR: f32 = 1024.0;
+    let x = uses as f32 / FEW;
+    if x <= 1.0 || !many_uses_enabled() {
+        return 1.0;
+    }
+    (x * x).min(MAX_FACTOR)
+}
+
+#[cfg(feature = "std")]
+fn many_uses_enabled() -> bool {
+    extern crate std;
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("GREENT_CRANELIFT_REGALLOC_USES").map_or(true, |v| v != "0")
+    })
+}
+
+#[cfg(not(feature = "std"))]
+fn many_uses_enabled() -> bool {
+    true
 }
