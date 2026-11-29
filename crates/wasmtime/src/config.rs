@@ -5583,6 +5583,16 @@ impl Engine {
     }
 }
 
+/// greent patch: told when a store's wasm blocks its OS thread in a wait; see
+/// [`Store::set_blocking_hook`](crate::Store::set_blocking_hook).
+#[cfg(all(feature = "runtime", feature = "threads"))]
+pub trait BlockingHook: Send + Sync + 'static {
+    /// The wasm is about to block.
+    fn blocking(&self);
+    /// The wait is over, and the wasm is about to go on.
+    fn unblocked(&self);
+}
+
 /// Waits and notifies on waiter queues (shared-everything-threads) on behalf
 /// of a store; see [`Store::set_waitqueue_parker`](crate::Store::set_waitqueue_parker).
 #[cfg(all(feature = "runtime", feature = "threads"))]
