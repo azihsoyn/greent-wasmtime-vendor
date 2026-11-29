@@ -708,6 +708,19 @@ impl Module {
         Ok(())
     }
 
+    /// greent patch: whether this module defines or imports a shared global or
+    /// table, which every thread must see as one.
+    pub fn has_shared_state(&self) -> bool {
+        let env = self.env_module();
+        env.globals.values().any(|g| g.shared) || env.tables.values().any(|t| t.shared)
+    }
+
+    /// greent patch: whether an instance of this module needs a GC heap (it
+    /// uses GC types or exceptions).
+    pub fn needs_gc_heap(&self) -> bool {
+        self.env_module().needs_gc_heap
+    }
+
     /// greent patch: the `VMStoreContext::thread_globals` slot of the
     /// exported global `name`, when compiled with `pinned_store_context`.
     pub fn thread_global_slot(&self, name: &str) -> Option<u32> {

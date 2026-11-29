@@ -46,6 +46,9 @@ impl FuncRefTableId {
 pub struct FuncRefTable {
     interned: HashMap<Option<SendSyncPtr<VMFuncRef>>, FuncRefTableId>,
     slab: Slab<Option<SendSyncPtr<VMFuncRef>>>,
+    /// greent patch: the table of a GC heap shared with other stores, which
+    /// this one then defers to.
+    shared: Option<alloc::sync::Arc<crate::sync::Mutex<FuncRefTable>>>,
 }
 
 impl FuncRefTable {
@@ -56,7 +59,15 @@ impl FuncRefTable {
     ///
     /// The given `func_ref` must point to a valid `VMFuncRef` and must remain
     /// valid for the duration of this table's lifetime.
+    /// greent patch: defer to `table`, shared with other stores' GC heaps.
+    pub fn share(&mut self, table: alloc::sync::Arc<crate::sync::Mutex<FuncRefTable>>) {
+        self.shared = Some(table);
+    }
+
     pub unsafe fn intern(&mut self, func_ref: Option<SendSyncPtr<VMFuncRef>>) -> FuncRefTableId {
+        if let Some(shared) = &self.shared {
+            return unsafe { shared.lock().intern(func_ref) };
+        }
         *self.interned.entry(func_ref).or_insert_with(|| {
             // TODO(#12069): handle allocation failure here
             FuncRefTableId(self.slab.alloc(func_ref).panic_on_oom())
@@ -72,6 +83,9 @@ impl FuncRefTable {
         id: FuncRefTableId,
         expected_ty: VMSharedTypeIndex,
     ) -> Result<Option<SendSyncPtr<VMFuncRef>>> {
+        if let Some(shared) = &self.shared {
+            return shared.lock().get_typed(types, id, expected_ty);
+        }
         let Some(f) = self.slab.get(id.0).copied() else {
             bail_bug!("bad FuncRefTableId")
         };
@@ -102,6 +116,9 @@ impl FuncRefTable {
     /// `VMFuncRef` as an untyped `funcref` function reference, and never as a
     /// typed `(ref $some_func_type)` function reference.
     pub fn get_untyped(&self, id: FuncRefTableId) -> Result<Option<SendSyncPtr<VMFuncRef>>> {
+        if let Some(shared) = &self.shared {
+            return shared.lock().get_untyped(id);
+        }
         match self.slab.get(id.0).copied() {
             Some(f) => Ok(f),
             None => bail_bug!("bad FuncRefTableId"),

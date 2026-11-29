@@ -1517,7 +1517,16 @@ unsafe fn asan_finish_switch_fiber(
 }
 
 #[cfg(feature = "gc")]
-fn get_instance_id(_store: &mut dyn VMStore, instance: InstanceId) -> u32 {
+fn get_instance_id(store: &mut dyn VMStore, instance: InstanceId) -> u32 {
+    // greent patch: a store running another store's instance gets a stand-in
+    // id; exception tags must name the instance as its own store does, which is
+    // how a handler's frame resolves them.
+    if instance == InstanceId::from_u32(u32::MAX - 1)
+        && let Some(vmctx) = store.pinned_host_vmctx
+    {
+        // SAFETY: the vmctx of the wasm that called this builtin.
+        return unsafe { vm::Instance::from_vmctx(vmctx.as_non_null()).as_ref().id().as_u32() };
+    }
     instance.as_u32()
 }
 

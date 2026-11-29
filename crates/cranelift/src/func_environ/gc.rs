@@ -761,6 +761,30 @@ fn atomic_field_op(
         });
     }
 
+    // greent patch: without barriers, a reference is its raw 32-bit value.
+    if let WasmStorageType::Val(WasmValType::Ref(r)) = ty
+        && func_env.direct_ref_atomics(r)
+    {
+        let flags = func_env.gc_memflags(&mut builder.func, access);
+        let i32 = ir::types::I32;
+        let result = match op {
+            AtomicFieldOp::Get(_) => Some(builder.ins().atomic_load(i32, flags, addr)),
+            AtomicFieldOp::Set(v) => {
+                builder.ins().atomic_store(flags, v, addr);
+                None
+            }
+            AtomicFieldOp::Rmw(op, v) => Some(builder.ins().atomic_rmw(i32, flags, op, addr, v)),
+            AtomicFieldOp::Cmpxchg(expected, replacement) => {
+                Some(builder.ins().atomic_cas(flags, addr, expected, replacement))
+            }
+            AtomicFieldOp::Wait(..) => unreachable!("handled above"),
+        };
+        if let Some(v) = result {
+            func_env.note_atomic_ref(builder, WasmValType::Ref(r), v);
+        }
+        return Ok(result);
+    }
+
     builder.ins().fence();
     let result = match op {
         AtomicFieldOp::Get(_) => Some(read_field_at_addr(
