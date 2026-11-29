@@ -492,6 +492,10 @@ pub enum VMGcKind {
     ArrayRef       = 0b101010 << 26,
     StructRef      = 0b101100 << 26,
     ExnRef         = 0b000001 << 26,
+    /// A waitqueue of the shared-everything-threads proposal: a key, with no
+    /// GC references in it. Its bits match no other kind, and no other kind
+    /// matches it.
+    WaitqueueRef   = 0b000110 << 26,
 }
 
 /// The size of the `VMGcKind` in bytes.
@@ -551,6 +555,7 @@ impl VMGcKind {
             _ if x == Self::ArrayRef.as_u32() => Some(Self::ArrayRef),
             _ if x == Self::StructRef.as_u32() => Some(Self::StructRef),
             _ if x == Self::ExnRef.as_u32() => Some(Self::ExnRef),
+            _ if x == Self::WaitqueueRef.as_u32() => Some(Self::WaitqueueRef),
             _ => None,
         }
     }
@@ -569,7 +574,15 @@ mod tests {
 
     #[test]
     fn kind_matches() {
-        let all = [ExternRef, AnyRef, EqRef, ArrayRef, StructRef, ExnRef];
+        let all = [
+            ExternRef,
+            AnyRef,
+            EqRef,
+            ArrayRef,
+            StructRef,
+            ExnRef,
+            WaitqueueRef,
+        ];
 
         for (sup, subs) in [
             (ExternRef, vec![]),
@@ -579,6 +592,7 @@ mod tests {
             (ArrayRef, vec![]),
             (StructRef, vec![]),
             (ExnRef, vec![]),
+            (WaitqueueRef, vec![]),
         ] {
             assert!(sup.matches(sup));
             for sub in &subs {

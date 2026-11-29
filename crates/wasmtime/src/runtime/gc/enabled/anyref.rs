@@ -383,6 +383,13 @@ impl AnyRef {
             return Ok(HeapType::Any);
         }
 
+        // greent patch: the host sees a waitqueue as an `AnyRef`.
+        if kind == VMGcKind::WaitqueueRef {
+            return Ok(HeapType::Shared(
+                wasmtime_environ::WasmAbstractHeapType::Waitqueue,
+            ));
+        }
+
         debug_assert!(kind.matches(VMGcKind::AnyRef));
         debug_assert!(kind.matches(VMGcKind::EqRef));
         let ty = match header.ty() {

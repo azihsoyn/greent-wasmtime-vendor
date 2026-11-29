@@ -249,6 +249,11 @@ impl EngineCode {
         &self.original_code.text()
     }
 
+    /// greent patch: the code that every store runs (`Module::set_gc_safepoints`).
+    pub fn original_code_memory(&self) -> &CodeMemory {
+        &self.original_code
+    }
+
     /// Returns the concatenated list of all data associated with this wasm
     /// module.
     ///

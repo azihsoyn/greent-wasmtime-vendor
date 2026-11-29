@@ -1513,7 +1513,7 @@ impl HeapType {
     pub(crate) fn is_vmgcref_type(&self) -> bool {
         match self.top() {
             HeapTopType::Any | HeapTopType::Extern | HeapTopType::Exn => true,
-            // An i31-tagged key, never an object.
+            // An object in the GC heap.
             HeapTopType::Waitqueue => true,
             HeapTopType::Func | HeapTopType::Cont => false,
         }
@@ -1530,7 +1530,6 @@ impl HeapType {
                     | HeapType::NoExtern
                     | HeapType::NoFunc
                     | HeapType::None
-                    | HeapType::Waitqueue
                     | HeapType::NoWaitqueue
             )
     }

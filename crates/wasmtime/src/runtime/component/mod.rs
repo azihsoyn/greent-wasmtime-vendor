@@ -112,6 +112,8 @@ mod linker;
 mod matching;
 mod resource_table;
 mod resources;
+#[cfg(feature = "component-model-async")]
+mod shared_thread;
 mod storage;
 pub(crate) mod store;
 pub mod types;
@@ -138,6 +140,10 @@ pub use self::resource_table::{
     ResourceTable, ResourceTableEntry, ResourceTableEntryMut, ResourceTableError,
 };
 pub use self::resources::{Resource, ResourceAny, ResourceDynamic};
+#[cfg(feature = "component-model-async")]
+pub use self::shared_thread::{SharedThread, SharedThreadSpawner};
+#[cfg(feature = "component-model-async")]
+pub(crate) use self::shared_thread::{SharedInstanceStart, capture as capture_shared_thread_start};
 pub use self::types::{ResourceType, Type};
 pub use self::values::Val;
 

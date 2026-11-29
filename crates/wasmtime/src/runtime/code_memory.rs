@@ -5,6 +5,7 @@ use crate::prelude::*;
 use crate::runtime::vm::MmapVec;
 use alloc::sync::Arc;
 use core::ops::Range;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use object::read::elf::SectionTable;
 use object::{LittleEndian, SectionIndex, U32};
 use object::{
@@ -48,6 +49,41 @@ pub struct CodeMemory {
     wasm_dwarf: Range<usize>,
     wasm_bytecode: Range<usize>,
     wasm_bytecode_ends: Range<usize>,
+    /// greent patch: the `ELF_WASMTIME_GC_SAFEPOINTS` section.
+    gc_safepoints: Range<usize>,
+    /// greent patch: the text is in `PATCHED_TEXTS`.
+    gc_patch_registered: core::sync::atomic::AtomicBool,
+}
+
+/// greent patch: serializes `CodeMemory::set_gc_safepoints`.
+#[cfg(all(feature = "std", has_virtual_memory))]
+static CODE_PATCH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// greent patch: how many `set_gc_safepoints` calls are patching.
+static CODE_PATCHES: AtomicUsize = AtomicUsize::new(0);
+/// greent patch: the text of each live `CodeMemory` that `set_gc_safepoints`
+/// has patched (start and end; start 0: a free slot), for the trap handlers.
+static PATCHED_TEXTS: [(AtomicUsize, AtomicUsize); MAX_PATCHED_TEXTS] =
+    [const { (AtomicUsize::new(0), AtomicUsize::new(0)) }; MAX_PATCHED_TEXTS];
+const MAX_PATCHED_TEXTS: usize = 64;
+
+/// greent patch: from a trap handler, for a fault at `addr`: if that is in the
+/// text of code `set_gc_safepoints` has patched, it was an instruction fetch
+/// while that text was writable. Waits until no text is being patched and
+/// returns true: the handler returns, and the thread retries the instruction.
+/// The handler may run after the patch has ended, so this does not ask
+/// whether one is in progress.
+pub(crate) fn wait_for_code_patch(addr: usize) -> bool {
+    let patched = PATCHED_TEXTS.iter().any(|(start, end)| {
+        let start = start.load(Ordering::SeqCst);
+        start != 0 && start <= addr && addr < end.load(Ordering::SeqCst)
+    });
+    if !patched {
+        return false;
+    }
+    while CODE_PATCHES.load(Ordering::SeqCst) != 0 {
+        core::hint::spin_loop();
+    }
+    true
 }
 
 impl Drop for CodeMemory {
@@ -63,6 +99,14 @@ impl Drop for CodeMemory {
                 let text = self.text();
                 mem.unpublish_executable(text.as_ptr(), text.len())
                     .expect("Executable memory unpublish failed");
+            }
+        }
+
+        // greent patch: the text is about to be unmapped.
+        if *self.gc_patch_registered.get_mut() {
+            let start = self.text().as_ptr().addr();
+            for (slot, _) in &PATCHED_TEXTS {
+                let _ = slot.compare_exchange(start, 0, Ordering::SeqCst, Ordering::SeqCst);
             }
         }
 
@@ -159,6 +203,7 @@ impl CodeMemory {
         let mut constants = 0..0;
         let mut wasm_bytecode = 0..0;
         let mut wasm_bytecode_ends = 0..0;
+        let mut gc_safepoints = 0..0;
         for section_header in sections.iter() {
             let data = section_header
                 .data(endian, mmap_data)
@@ -224,6 +269,7 @@ impl CodeMemory {
                 obj::ELF_WASMTIME_CONSTANTS => constants = range,
                 obj::ELF_WASMTIME_WASM_BYTECODE => wasm_bytecode = range,
                 obj::ELF_WASMTIME_WASM_BYTECODE_ENDS => wasm_bytecode_ends = range,
+                obj::ELF_WASMTIME_GC_SAFEPOINTS => gc_safepoints = range,
 
                 #[cfg(feature = "debug-builtins")]
                 ".debug_info" => has_native_debug_info = true,
@@ -290,6 +336,8 @@ impl CodeMemory {
             wasm_data,
             wasm_bytecode,
             wasm_bytecode_ends,
+            gc_safepoints,
+            gc_patch_registered: Default::default(),
         })
     }
 
@@ -574,6 +622,74 @@ impl CodeMemory {
         } else {
             Ok(false)
         }
+    }
+
+    /// greent patch: whether the code has GC safepoint sites
+    /// (`Config::gc_safepoint_sites`).
+    pub fn has_gc_safepoints(&self) -> bool {
+        !self.gc_safepoints.is_empty()
+    }
+
+    /// greent patch: make every GC safepoint site call its builtin (`enable`)
+    /// or be NOPs again, while other threads may be running this code.
+    ///
+    /// The text is made writable meanwhile. A thread that fetches an
+    /// instruction from it then faults, and the trap handlers make it wait
+    /// until the text is executable again and retry (`wait_for_code_patch`).
+    /// So a thread never runs a half-written instruction, and the fault and
+    /// the return from it order its instruction fetches after the patch.
+    ///
+    /// # Safety
+    ///
+    /// The code must be published and stay alive during the call.
+    #[cfg(all(feature = "std", has_virtual_memory))]
+    pub unsafe fn set_gc_safepoints(&self, enable: bool) -> Result<()> {
+        if self.gc_safepoints.is_empty() {
+            return Ok(());
+        }
+        ensure!(self.published, "code is not published");
+        let base = match self.mmap.mapped_ptr() {
+            Some(base) if self.custom_code_memory.is_none() => base,
+            _ => bail!("GC safepoint sites need code memory that Wasmtime maps itself"),
+        };
+        let _one_at_a_time = CODE_PATCH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.gc_patch_registered.load(Ordering::SeqCst) {
+            let text = self.text();
+            let start = text.as_ptr().addr();
+            let slot = PATCHED_TEXTS
+                .iter()
+                .find(|(start, _)| start.load(Ordering::SeqCst) == 0)
+                .ok_or_else(|| format_err!("too many modules with patched GC safepoint sites"))?;
+            slot.1.store(start + text.len(), Ordering::SeqCst);
+            slot.0.store(start, Ordering::SeqCst);
+            self.gc_patch_registered.store(true, Ordering::SeqCst);
+        }
+        CODE_PATCHES.fetch_add(1, Ordering::SeqCst);
+        let result = (|| {
+            // SAFETY: the text is this code's, and stays mapped; threads that
+            // run it meanwhile wait in the trap handlers.
+            unsafe {
+                self.mmap.make_readwrite(self.text.clone())?;
+                let mut data = &self.mmap[self.gc_safepoints.clone()];
+                while let [a, b, c, d, len, rest @ ..] = data {
+                    let offset = u32::from_le_bytes([*a, *b, *c, *d]) as usize;
+                    let len = usize::from(*len);
+                    let (call, rest) = rest.split_at(len);
+                    let (nops, rest) = rest.split_at(len);
+                    let bytes = if enable { call } else { nops };
+                    core::ptr::copy_nonoverlapping(
+                        bytes.as_ptr(),
+                        base.add(self.text.start + offset),
+                        len,
+                    );
+                    data = rest;
+                }
+                self.mmap
+                    .make_executable(self.text.clone(), self.enable_branch_protection)
+            }
+        })();
+        CODE_PATCHES.fetch_sub(1, Ordering::SeqCst);
+        result
     }
 
     /// Return a mutable borrow to the code, suitable for editing.

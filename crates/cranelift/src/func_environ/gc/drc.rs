@@ -495,8 +495,7 @@ impl GcCompiler for DrcCompiler {
             return Ok(null);
         };
 
-        // Special case for `i31` references and waitqueues (i31-tagged
-        // keys): they don't need barriers.
+        // Special case for `i31` references: they don't need barriers.
         if !ty.heap_type.is_vmgcref_type_and_not_i31() {
             return unbarriered_load_gc_ref(builder, ty.heap_type, src, flags);
         }
@@ -613,10 +612,6 @@ impl GcCompiler for DrcCompiler {
         flags: ir::MemFlagsData,
         initialized: Initialized,
     ) -> WasmResult<()> {
-        // Waitqueues are i31-tagged keys, which have no ref count.
-        if ty.heap_type.top() == WasmHeapTopType::Waitqueue {
-            return unbarriered_store_gc_ref(builder, ty.heap_type, dst, new_val, flags);
-        }
         match initialized {
             Initialized::Yes => {
                 self.write_initialized_gc_reference(func_env, builder, ty, dst, new_val, flags)
@@ -675,8 +670,7 @@ impl DrcCompiler {
             return Ok(());
         };
 
-        // Special case for `i31` references and waitqueues (i31-tagged
-        // keys): they don't need barriers.
+        // Special case for `i31` references: they don't need barriers.
         if !ty.heap_type.is_vmgcref_type_and_not_i31() {
             return unbarriered_store_gc_ref(builder, ty.heap_type, dst, new_val, flags);
         }

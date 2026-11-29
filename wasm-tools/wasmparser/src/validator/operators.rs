@@ -1379,9 +1379,20 @@ where
         table_index: u32,
     ) -> Result<&'resources FuncType> {
         let tab = self.table_type_at(table_index)?;
+        // A shared table of functions is called through like any other
+        // (upstream wasm-tools compares with the funcref of the same sharedness).
+        let shared = self.resources.is_shared(tab.element_type);
+        let funcref = RefType::new(
+            true,
+            HeapType::Abstract {
+                shared,
+                ty: AbstractHeapType::Func,
+            },
+        )
+        .expect("a nullable abstract funcref always fits");
         if !self
             .resources
-            .is_subtype(ValType::Ref(tab.element_type), ValType::FUNCREF)
+            .is_subtype(ValType::Ref(tab.element_type), ValType::Ref(funcref))
         {
             bail!(
                 self.offset,

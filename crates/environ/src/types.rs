@@ -492,8 +492,8 @@ pub enum WasmHeapType {
     None,
 
     // Waiter queues (shared-everything-threads). Only `(shared waitqueue)` is
-    // inhabited; a waitqueue is represented as an i31-tagged `VMGcRef` holding
-    // a process-wide key, never as an object in a GC heap.
+    // inhabited; a waitqueue is an object in the GC heap (`VMGcKind::
+    // WaitqueueRef`) holding a process-wide key.
     Waitqueue,
     NoWaitqueue,
 
@@ -719,7 +719,8 @@ impl WasmHeapType {
             // `VMGcRef`s.
             WasmHeapTopType::Any | WasmHeapTopType::Extern | WasmHeapTopType::Exn => true,
 
-            // Waitqueues are i31-tagged `VMGcRef`s.
+            // Waitqueues are objects in the GC heap, so that a collection
+            // can find the ones nothing refers to and reuse their keys.
             WasmHeapTopType::Waitqueue => true,
 
             // All `t <: (ref null func)` are not.
@@ -735,9 +736,7 @@ impl WasmHeapType {
     /// GC heap?
     #[inline]
     pub fn is_vmgcref_type_and_not_i31(&self) -> bool {
-        self.is_vmgcref_type()
-            && self.unshared() != Self::I31
-            && self.top() != WasmHeapTopType::Waitqueue
+        self.is_vmgcref_type() && self.unshared() != Self::I31
     }
 
     /// Is this heap type the top of its type hierarchy?
