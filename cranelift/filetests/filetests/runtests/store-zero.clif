@@ -1,0 +1,32 @@
+test interpret
+test run
+target aarch64
+target x86_64
+target riscv64
+target pulley64
+
+;; Stores of 0 change only the bytes they write.
+
+function %store8(i64) -> i64 {
+  ss0 = explicit_slot 8
+block0(v0: i64):
+  v1 = stack_addr.i64 ss0
+  store.i64 v0, v1
+  v2 = iconst.i8 0
+  store.i8 v2, v1+3
+  v3 = load.i64 v1
+  return v3
+}
+; run: %store8(-1) == 0xffffffff00ffffff
+
+function %store64(i64) -> i64 {
+  ss0 = explicit_slot 8
+block0(v0: i64):
+  v1 = stack_addr.i64 ss0
+  store.i64 v0, v1
+  v2 = iconst.i64 0
+  store.i64 v2, v1
+  v3 = load.i64 v1
+  return v3
+}
+; run: %store64(-1) == 0
