@@ -2112,6 +2112,20 @@ pub struct Caller<'a, T: 'static> {
 }
 
 impl<T> Caller<'_, T> {
+    /// greent patch: suspends the calling fiber until `poll` returns
+    /// `Poll::Ready`, without boxing a future or going through an async host
+    /// function. Only valid while the store is running wasm on a fiber (an
+    /// `*_async` call); panics otherwise.
+    #[cfg(feature = "async")]
+    pub fn block_on_poll<R>(
+        &mut self,
+        poll: impl FnMut(&mut core::task::Context<'_>) -> core::task::Poll<R> + Send,
+    ) -> Result<R> {
+        self.store
+            .as_context_mut()
+            .with_blocking(|_store, cx| cx.block_on(core::future::poll_fn(poll)))
+    }
+
     fn sub_caller(&mut self) -> Caller<'_, T> {
         Caller {
             store: self.store.as_context_mut(),
