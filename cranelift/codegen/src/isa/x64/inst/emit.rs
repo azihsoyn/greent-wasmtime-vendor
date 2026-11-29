@@ -81,6 +81,7 @@ fn emit_jcc_no_offset(sink: &mut MachBuffers<Inst>, cc: CC) {
         sink,
         incoming_arg_offset: 0,
         slot_offset: 0,
+        spill_slot_offset: 0,
     });
 }
 
@@ -97,6 +98,7 @@ fn uncond_jmp(sink: &mut MachBuffers<Inst>, label: MachLabel) {
         sink,
         incoming_arg_offset: 0,
         slot_offset: 0,
+        spill_slot_offset: 0,
     });
     debug_assert_eq!(sink.cur_offset(), uncond_disp_off + 4);
     debug_assert_eq!(sink.cur_offset(), uncond_end);
@@ -1921,6 +1923,10 @@ pub(crate) fn emit(
                     )
                     .unwrap(),
                     slot_offset: i32::try_from(frame.outgoing_args_size).unwrap(),
+                    spill_slot_offset: i32::try_from(
+                        frame.outgoing_args_size + frame.stackslots_size,
+                    )
+                    .unwrap(),
                 },
             );
         }

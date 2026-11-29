@@ -1929,7 +1929,7 @@ mod tests {
         pos.ins().return_(&[v4, v5]);
         let func = pos.func;
 
-        let uses = super::compute_use_states(&func, None);
+        let (uses, _) = super::compute_use_states(&func, None);
         assert_eq!(uses[v1], ValueUseState::Multiple);
         assert_eq!(uses[v2], ValueUseState::Multiple);
         assert_eq!(uses[v3], ValueUseState::Multiple);
@@ -1951,7 +1951,7 @@ mod tests {
         pos.ins().return_(&[v6]);
         let func = pos.func;
 
-        let uses = super::compute_use_states(&func, None);
+        let (uses, _) = super::compute_use_states(&func, None);
         assert_eq!(uses[v1], ValueUseState::Multiple);
         assert_eq!(uses[v2], ValueUseState::Once);
         assert_eq!(uses[v3], ValueUseState::Once);

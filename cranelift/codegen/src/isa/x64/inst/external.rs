@@ -261,11 +261,37 @@ where
     T: OperandVisitorImpl,
 {
     pub collector: &'a mut T,
+    /// greent patch: whether an operand that may be memory can stay in its spill
+    /// slot.
+    pub spill_operands: bool,
 }
 
 impl<'a, T: OperandVisitor> asm::RegisterVisitor<CraneliftRegisters> for RegallocVisitor<'a, T> {
     fn read_gpr(&mut self, reg: &mut Gpr) {
         self.collector.reg_use(reg);
+    }
+
+    /// greent patch: an operand that may be in memory does not need a register.
+    fn read_gpr_mem(&mut self, op: &mut asm::GprMem<Gpr, Gpr>) {
+        let reg = match op {
+            asm::GprMem::Gpr(reg) => reg,
+            asm::GprMem::Mem(amode) => return self.read_amode(amode),
+        };
+        if !self.spill_operands || reg.to_reg().to_real_reg().is_some() {
+            return self.read_gpr(reg);
+        }
+        self.collector.any_use(reg);
+        // After register allocation the operand may be a spill slot.
+        if let Some(slot) = reg.to_reg().to_spillslot() {
+            *op = asm::GprMem::Mem(asm::Amode::ImmReg {
+                base: Gpr::RSP,
+                simm32: asm::AmodeOffsetPlusKnownOffset {
+                    simm32: i32::try_from(slot.index() * 8).unwrap().into(),
+                    offset: Some(offsets::KEY_SPILL_SLOT),
+                },
+                trap: None,
+            });
+        }
     }
 
     fn read_write_gpr(&mut self, reg: &mut PairedGpr) {
@@ -327,6 +353,25 @@ impl<'a, T: OperandVisitor> asm::RegisterVisitor<CraneliftRegisters> for Regallo
         self.collector
             .reg_fixed_def(reg, fixed_reg(enc, RegClass::Float));
     }
+}
+
+/// greent patch: whether `inst` reads the same value when its register-or-memory
+/// operand moves from a register to memory. `bt` with a register for the bit
+/// index does not: in memory the index may go past the operand.
+pub(crate) fn may_read_spill_slot(inst: &AsmInst) -> bool {
+    use asm::inst::Inst::*;
+    spill_operands_enabled() && !matches!(inst, btw_mr(_) | btl_mr(_) | btq_mr(_))
+}
+
+#[cfg(feature = "std")]
+fn spill_operands_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_SPILL_OPERANDS").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn spill_operands_enabled() -> bool {
+    true
 }
 
 /// A helper for building a fixed register from its hardware encoding.
@@ -427,6 +472,7 @@ impl<R: asm::AsReg> From<Amode> for asm::GprMem<R, Gpr> {
 pub mod offsets {
     pub const KEY_INCOMING_ARG: u8 = 0;
     pub const KEY_SLOT_OFFSET: u8 = 1;
+    pub const KEY_SPILL_SLOT: u8 = 2;
 }
 
 /// Implementor of the [`asm::CodeSink`] trait.
@@ -437,6 +483,8 @@ pub struct AsmCodeSink<'a, 'b> {
     pub incoming_arg_offset: i32,
     /// The value of `KEY_SLOT_OFFSET`.
     pub slot_offset: i32,
+    /// The value of `KEY_SPILL_SLOT`.
+    pub spill_slot_offset: i32,
 }
 
 impl asm::CodeSink for AsmCodeSink<'_, '_> {
@@ -479,6 +527,7 @@ impl asm::CodeSink for AsmCodeSink<'_, '_> {
         match offset {
             offsets::KEY_INCOMING_ARG => self.incoming_arg_offset,
             offsets::KEY_SLOT_OFFSET => self.slot_offset,
+            offsets::KEY_SPILL_SLOT => self.spill_slot_offset,
             other => panic!("unknown \"known\" offset {other}"),
         }
     }

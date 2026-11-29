@@ -24,10 +24,11 @@ use crate::ranges::Ranges;
 use crate::timing;
 use crate::trace;
 use crate::{LabelValueLoc, ValueLocRange};
+use super::slot_copies::{SlotCopies, reload_copy_enabled};
 use crate::{machinst::*, trace_log_enabled};
 use regalloc2::{
     Edit, Function as RegallocFunction, InstOrEdit, InstPosition, InstRange, Operand,
-    OperandConstraint, OperandKind, PRegSet, ProgPoint, RegClass,
+    OperandConstraint, OperandKind, OperandPos, PRegSet, ProgPoint, RegClass,
 };
 
 use crate::HashMap;
@@ -1042,8 +1043,12 @@ impl<I: VCodeInst> VCode<I> {
         };
         let mut total_bb_padding = 0;
 
+        let mut slot_copies = SlotCopies::default();
+        let reload_copy = reload_copy_enabled();
+
         for &block in final_order.iter() {
             trace!("emitting block {:?}", block);
+            slot_copies.clear();
 
             // Call the new block hook for state
             state.on_new_block();
@@ -1322,9 +1327,21 @@ impl<I: VCodeInst> VCode<I> {
                         } else {
                             // Update the operands for this inst using the
                             // allocations from the regalloc result.
+                            // An early def is written before the uses are read.
+                            for (op, alloc) in
+                                self.inst_operands(iix).iter().zip(regalloc.inst_allocs(iix))
+                            {
+                                if op.kind() == OperandKind::Def && op.pos() == OperandPos::Early {
+                                    if let Some(reg) = alloc.as_reg() {
+                                        slot_copies.kill_reg(reg);
+                                    }
+                                }
+                            }
                             let mut allocs = regalloc.inst_allocs(iix).iter();
+                            let mut defs: SmallVec<[(Reg, RegClass); 4]> = smallvec![];
                             self.insts[iix.index()].get_operands(
-                                &mut |reg: &mut Reg, constraint, _kind, _pos| {
+                                &mut |reg: &mut Reg, constraint, kind, pos| {
+                                    let class = reg.class();
                                     let alloc =
                                         allocs.next().expect("enough allocations for all operands");
 
@@ -1335,12 +1352,30 @@ impl<I: VCodeInst> VCode<I> {
                                         }
                                         *reg = alloc;
                                     } else if let Some(alloc) = alloc.as_stack() {
-                                        let alloc: Reg = alloc.into();
-                                        *reg = alloc;
+                                        // greent patch: prefer a register that
+                                        // still holds the slot's value.
+                                        let copy = (kind == OperandKind::Use
+                                            && pos == OperandPos::Early)
+                                            .then(|| slot_copies.find(alloc))
+                                            .flatten();
+                                        *reg = match copy {
+                                            Some(copy) => copy.into(),
+                                            None => alloc.into(),
+                                        };
+                                    }
+                                    if kind == OperandKind::Def {
+                                        defs.push((*reg, class));
                                     }
                                 },
                             );
                             debug_assert!(allocs.next().is_none());
+                            for (reg, class) in defs {
+                                let size = self.abi.get_spillslot_size(class) as usize;
+                                slot_copies.define(reg, size);
+                            }
+                            if let Some(clobbers) = self.clobbers.get(&iix) {
+                                slot_copies.kill_regs(*clobbers);
+                            }
 
                             log::trace!("emitting: {:?}", self.insts[iix.index()]);
 
@@ -1408,10 +1443,13 @@ impl<I: VCodeInst> VCode<I> {
                                 let ty = I::canonical_type_for_rc(from.class());
                                 let mv = I::gen_move(to_rreg, from_rreg, ty);
                                 do_aux_emit(&mv, &mut disasm, &mut buffer, &mut state);
+                                slot_copies.copy(from, to);
                             }
                             (Some(from), None) => {
                                 // Spill from register to spillslot.
                                 let to = to.as_stack().unwrap();
+                                let size = self.abi.get_spillslot_size(from.class()) as usize;
+                                slot_copies.spill(from, to, size);
                                 let from_rreg = RealReg::from(from);
                                 let spill = self.abi.gen_spill(to, from_rreg);
                                 do_aux_emit(&spill, &mut disasm, &mut buffer, &mut state);
@@ -1419,9 +1457,22 @@ impl<I: VCodeInst> VCode<I> {
                             (None, Some(to)) => {
                                 // Load from spillslot to register.
                                 let from = from.as_stack().unwrap();
-                                let to_rreg = Writable::from_reg(RealReg::from(to));
-                                let reload = self.abi.gen_reload(to_rreg, from);
-                                do_aux_emit(&reload, &mut disasm, &mut buffer, &mut state);
+                                // greent patch: copy a register that still
+                                // holds the slot's value instead.
+                                let copy = reload_copy.then(|| slot_copies.find(from)).flatten();
+                                if copy != Some(to) {
+                                    let to_rreg = Writable::from_reg(RealReg::from(to));
+                                    let reload = match copy {
+                                        Some(copy) => I::gen_move(
+                                            to_rreg.map(Reg::from),
+                                            copy.into(),
+                                            I::canonical_type_for_rc(to.class()),
+                                        ),
+                                        None => self.abi.gen_reload(to_rreg, from),
+                                    };
+                                    do_aux_emit(&reload, &mut disasm, &mut buffer, &mut state);
+                                }
+                                slot_copies.reload(to, from);
                             }
                             (None, None) => {
                                 panic!("regalloc2 should have eliminated stack-to-stack moves!");

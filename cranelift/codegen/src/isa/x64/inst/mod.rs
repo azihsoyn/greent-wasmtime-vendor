@@ -1277,7 +1277,11 @@ fn x64_get_operands(inst: &mut Inst, collector: &mut impl OperandVisitor) {
         Inst::SequencePoint { .. } => {}
 
         Inst::External { inst } => {
-            inst.visit(&mut external::RegallocVisitor { collector });
+            let spill_operands = external::may_read_spill_slot(inst);
+            inst.visit(&mut external::RegallocVisitor {
+                collector,
+                spill_operands,
+            });
         }
     }
 }

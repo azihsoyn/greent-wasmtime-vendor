@@ -151,9 +151,9 @@ block2(v1: i64):
 ;   fsd fs11,24(sp)
 ; block0:
 ;   sd a0,0(slot)
-;   ld a1,0(slot)
-;   ld a2,0(slot)
-;   ld a3,0(slot)
+;   mv a1,a0
+;   mv a2,a1
+;   mv a3,a2
 ;   call %f; j MachLabel(1); catch [default: MachLabel(2)]
 ; block1:
 ;   ld a0,0(slot)
@@ -247,9 +247,9 @@ block2(v1: i64):
 ;   fsd fs11, 0x18(sp)
 ; block1: ; offset 0x70
 ;   sd a0, 0(sp)
-;   ld a1, 0(sp)
-;   ld a2, 0(sp)
-;   ld a3, 0(sp)
+;   mv a1, a0
+;   mv a2, a1
+;   mv a3, a2
 ;   auipc ra, 0 ; reloc_external RiscvCallPlt %f 0
 ;   jalr ra ; patchable call: NOP out last 8 bytes
 ; block2: ; offset 0x88
