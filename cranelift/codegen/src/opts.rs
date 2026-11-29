@@ -462,6 +462,10 @@ impl<'a, 'b, 'c> generated_code::Context for IsleContext<'a, 'b, 'c> {
         fcmp_not_enabled()
     }
 
+    fn remat_cmp(&mut self) -> bool {
+        remat_cmp_enabled()
+    }
+
     fn div_const_magic_s64(&mut self, d: i64) -> generated_code::DivConstMagicS64 {
         let div_const::MS64 { mul_by, shift_by } = div_const::magic_s64(d);
         generated_code::DivConstMagicS64::S64 {
@@ -479,6 +483,17 @@ fn and_not_enabled() -> bool {
 
 #[cfg(not(feature = "std"))]
 fn and_not_enabled() -> bool {
+    true
+}
+
+#[cfg(feature = "std")]
+fn remat_cmp_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_REMAT_CMP").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn remat_cmp_enabled() -> bool {
     true
 }
 

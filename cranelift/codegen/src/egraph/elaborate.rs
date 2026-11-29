@@ -7,7 +7,7 @@ use crate::ctxhash::NullCtx;
 use crate::dominator_tree::DominatorTree;
 use crate::hash_map::Entry as HashEntry;
 use crate::inst_predicates::is_pure_for_egraph;
-use crate::ir::{Block, Function, Inst, Value, ValueDef};
+use crate::ir::{Block, Function, Inst, Opcode, Value, ValueDef};
 use crate::loop_analysis::{Loop, LoopAnalysis};
 use crate::scoped_hash_map::ScopedHashMap;
 use crate::trace;
@@ -551,6 +551,21 @@ impl<'a> Elaborator<'a> {
                         func.srclocs[new_inst] = srcloc;
                     }
                     func.layout.insert_inst(new_inst, before);
+                    // greent patch: an extended compare is computed again as a
+                    // whole, so that the compare can be part of its use.
+                    if func.dfg.insts[new_inst].opcode() == Opcode::Uextend {
+                        let inner = func.dfg.inst_args(new_inst)[0];
+                        if remat_values.contains(&value_to_best_value[inner].1)
+                            && let Some(cmp) = func.dfg.value_def(inner).inst()
+                            && func.layout.inst_block(cmp) != Some(insert_block)
+                        {
+                            let new_cmp = func.dfg.clone_inst(cmp);
+                            func.srclocs[new_cmp] = func.srclocs[cmp];
+                            func.layout.insert_inst(new_cmp, new_inst);
+                            func.dfg.inst_args_mut(new_inst)[0] =
+                                func.dfg.inst_results(new_cmp)[0];
+                        }
+                    }
                     let new_result = func.dfg.inst_results(new_inst)[0];
                     *v.insert(new_result)
                 }
