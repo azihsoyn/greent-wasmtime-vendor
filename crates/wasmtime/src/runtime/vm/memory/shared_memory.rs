@@ -57,7 +57,10 @@ impl SharedMemory {
         // Note that without a limiter being passed to `limit_new` this
         // `assert_ready` should never panic.
         let (minimum_bytes, maximum_bytes) = vm::assert_ready(Memory::limit_new(ty, None))?;
-        let mmap_memory = MmapMemory::new(ty, &memory_tunables, minimum_bytes, maximum_bytes)?;
+        let mut mmap_memory = MmapMemory::new(ty, &memory_tunables, minimum_bytes, maximum_bytes)?;
+        if engine.dense_memories() {
+            crate::LinearMemory::expect_dense_use(&mut mmap_memory);
+        }
         let boxed: Box<dyn crate::LinearMemory> = try_new::<Box<_>>(mmap_memory)?;
         Self::wrap(
             engine,

@@ -1029,6 +1029,11 @@ pub unsafe trait LinearMemory: Any + Send + Sync {
         let _ = image;
         Ok(false)
     }
+
+    /// greent patch: called right after the memory is created when
+    /// [`Engine::set_dense_memories`](crate::Engine::set_dense_memories) is on.
+    #[doc(hidden)]
+    fn expect_dense_use(&mut self) {}
 }
 
 /// A copy-on-write image of the initial contents of a linear memory.

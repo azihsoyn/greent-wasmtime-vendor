@@ -171,8 +171,11 @@ impl Memory {
         let tunables = engine.tunables();
         let memory_tunables = MemoryTunables::new(tunables, kind);
         let request = MemoryRequest::new(ty, &memory_tunables, minimum, maximum);
-        let allocation = creator.new_memory(&request)?;
+        let mut allocation = creator.new_memory(&request)?;
 
+        if engine.dense_memories() {
+            allocation.expect_dense_use();
+        }
         let memory = LocalMemory::new(ty, &memory_tunables, allocation, memory_image)?;
         Ok(if ty.shared {
             Memory::Shared(SharedMemory::wrap(engine, ty, memory)?)

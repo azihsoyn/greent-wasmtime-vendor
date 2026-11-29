@@ -51,7 +51,14 @@ pub struct MmapMemory {
     // optimize loads and stores with constant offsets.
     pre_guard_size: HostAlignedByteCount,
     offset_guard_size: HostAlignedByteCount,
+
+    // greent patch: see `Engine::set_dense_memories`.
+    dense: bool,
 }
+
+/// greent patch: how much of what a dense memory grows by gets its pages at
+/// once. Without a limit, memory a program grows into and never uses counts too.
+const POPULATE_ON_GROWTH: usize = 1 << 20;
 
 impl MmapMemory {
     /// Create a new linear memory instance with specified minimum and maximum
@@ -129,6 +136,7 @@ impl MmapMemory {
             pre_guard_size: pre_guard_bytes,
             offset_guard_size: offset_guard_bytes,
             extra_to_reserve_on_growth,
+            dense: false,
         })
     }
 
@@ -205,6 +213,9 @@ unsafe impl LinearMemory for MmapMemory {
                 dst.copy_from_slice(src);
             }
 
+            if self.dense {
+                new_mmap.prefer_huge_pages();
+            }
             self.mmap = try_new::<Arc<_>>(new_mmap)?;
         } else {
             // If the new size of this heap fits within the existing allocation
@@ -230,6 +241,12 @@ unsafe impl LinearMemory for MmapMemory {
                             .context("overflow calculating new accessible region")?,
                         difference,
                     )?;
+                }
+                if self.dense {
+                    let start = self.accessible().byte_count();
+                    let len = difference.byte_count().min(POPULATE_ON_GROWTH);
+                    // SAFETY: the range became accessible above.
+                    unsafe { self.mmap.populate(self.pre_guard_size.byte_count() + start, len) };
                 }
             }
         }
@@ -266,5 +283,10 @@ unsafe impl LinearMemory for MmapMemory {
             image.vm().map_at(&base)?;
         }
         Ok(true)
+    }
+
+    fn expect_dense_use(&mut self) {
+        self.dense = true;
+        self.mmap.prefer_huge_pages();
     }
 }

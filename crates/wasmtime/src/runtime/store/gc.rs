@@ -91,7 +91,7 @@ impl SharedGcHeap {
         );
         Ok(Self {
             engine: engine.clone(),
-            inner: vm::SharedGcHeapInner::new(size)?,
+            inner: vm::SharedGcHeapInner::new(size, engine.dense_memories())?,
         })
     }
 

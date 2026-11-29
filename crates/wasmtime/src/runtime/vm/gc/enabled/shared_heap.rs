@@ -48,8 +48,11 @@ pub struct SharedGcHeapInner {
 
 impl SharedGcHeapInner {
     /// Map `size` bytes (rounded up to pages, at most 4 GiB) for the heap.
-    pub fn new(size: usize) -> Result<Arc<Self>> {
+    pub fn new(size: usize, dense: bool) -> Result<Arc<Self>> {
         let mmap = Mmap::with_at_least(size)?;
+        if dense {
+            mmap.prefer_huge_pages();
+        }
         // Two equal semi-spaces, as the copying collector lays out a heap of
         // its own (`round_down_heap_capacity`).
         let len = u64::try_from(mmap.len())?.min(MAX_LEN) & !(2 * u64::from(ALIGN) - 1);

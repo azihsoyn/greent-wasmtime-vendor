@@ -8,8 +8,12 @@ use crate::runtime::vm::{GcRuntime, ModuleRuntimeInfo};
 use crate::{Config, RrConfig};
 use alloc::sync::Arc;
 use core::ptr::NonNull;
+#[cfg(feature = "runtime")]
+use core::sync::atomic::AtomicBool;
 #[cfg(target_has_atomic = "64")]
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::AtomicU64;
+#[cfg(any(feature = "runtime", target_has_atomic = "64"))]
+use core::sync::atomic::Ordering;
 #[cfg(any(feature = "cranelift", feature = "winch"))]
 use object::write::{Object, StandardSegment};
 #[cfg(feature = "std")]
@@ -80,6 +84,10 @@ struct EngineInner {
     signatures: TypeRegistry,
     #[cfg(all(feature = "runtime", target_has_atomic = "64"))]
     epoch: AtomicU64,
+
+    /// greent patch: see [`Engine::set_dense_memories`].
+    #[cfg(feature = "runtime")]
+    dense_memories: AtomicBool,
 
     /// One-time check of whether the compiler's settings, if present, are
     /// compatible with the native host.
@@ -179,6 +187,8 @@ impl Engine {
                 signatures: TypeRegistry::new(),
                 #[cfg(all(feature = "runtime", target_has_atomic = "64"))]
                 epoch: AtomicU64::new(0),
+                #[cfg(feature = "runtime")]
+                dense_memories: AtomicBool::new(false),
                 compatible_with_native_host: Default::default(),
                 config,
                 tunables,
@@ -931,6 +941,22 @@ impl Engine {
     #[cfg(target_has_atomic = "64")]
     pub fn increment_epoch(&self) {
         self.inner.epoch.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// greent patch: whether the linear memories and GC heaps created from now
+    /// on are expected to be used from end to end rather than a page here and
+    /// there. On Linux they then ask for huge pages, and a memory that grows
+    /// gets its first new pages in one call instead of a fault for each. A
+    /// program that touches one page in many, as one with thousands of thread
+    /// stacks does, would take much more memory. Off by default.
+    #[cfg(feature = "runtime")]
+    pub fn set_dense_memories(&self, dense: bool) {
+        self.inner.dense_memories.store(dense, Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "runtime")]
+    pub(crate) fn dense_memories(&self) -> bool {
+        self.inner.dense_memories.load(Ordering::Relaxed)
     }
 
     /// Returns a [`std::hash::Hash`] that can be used to check precompiled WebAssembly compatibility.
