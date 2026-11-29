@@ -4982,17 +4982,16 @@ impl FuncEnvironment<'_> {
         // the value 0 to the `VMContext`'s slot for this passive data segment.
         let vmctx = self.vmctx_val(&mut pos);
         let new_length = pos.ins().iconst(I32, 0);
+        let mut length = self
+            .alias_regions
+            .vmctx()
+            .runtime_data_lengths(runtime_index);
         // greent patch: threads sharing the instance may drop it at once.
         if self.tunables.pinned_store_context {
-            let offset = self.offsets.runtime_data_lengths().at(runtime_index);
-            let addr = pos.ins().iadd_imm_s(vmctx, i64::from(offset));
-            pos.ins().atomic_store(ir::MemFlagsData::trusted(), new_length, addr);
-            return Ok(());
+            length.atomic_store(&mut pos, vmctx, new_length);
+        } else {
+            length.store(&mut pos, vmctx, new_length);
         }
-        self.alias_regions
-            .vmctx()
-            .runtime_data_lengths(runtime_index)
-            .store(&mut pos, vmctx, new_length);
 
         Ok(())
     }

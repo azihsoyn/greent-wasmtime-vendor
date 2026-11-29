@@ -623,6 +623,19 @@ impl<'a, Offsets> Field<'a, Offsets> {
             .store(flags, value, ptr, i32::try_from(self.offset).unwrap());
     }
 
+    /// greent patch: like [`Self::store`], but a sequentially consistent
+    /// atomic store.
+    pub fn atomic_store(
+        &mut self,
+        cursor: &mut FuncCursor<'_>,
+        ptr: ir::Value,
+        value: ir::Value,
+    ) {
+        let flags = self.flags_with_region(cursor.func);
+        let addr = cursor.ins().iadd_imm_s(ptr, i64::from(self.offset));
+        cursor.ins().atomic_store(flags, value, addr);
+    }
+
     /// Like [`Self::store`], except removes the `readonly` flag for this region
     /// if one would otherwise be specified.
     ///
