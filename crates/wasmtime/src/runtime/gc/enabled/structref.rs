@@ -686,7 +686,8 @@ unsafe impl WasmTy for Rooted<StructRef> {
         _nullable: bool,
         ty: &HeapType,
     ) -> Result<()> {
-        match ty {
+        match &ty.unshared() {
+            HeapType::Shared(_) => unreachable!("unshared() is never Shared"),
             HeapType::Any | HeapType::Eq | HeapType::Struct => Ok(()),
             HeapType::ConcreteStruct(ty) => self.ensure_matches_ty(store, ty),
 
@@ -785,7 +786,8 @@ unsafe impl WasmTy for OwnedRooted<StructRef> {
         _: bool,
         ty: &HeapType,
     ) -> Result<()> {
-        match ty {
+        match &ty.unshared() {
+            HeapType::Shared(_) => unreachable!("unshared() is never Shared"),
             HeapType::Any | HeapType::Eq | HeapType::Struct => Ok(()),
             HeapType::ConcreteStruct(ty) => self.ensure_matches_ty(store, ty),
 

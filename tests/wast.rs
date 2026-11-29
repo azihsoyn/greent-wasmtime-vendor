@@ -262,6 +262,8 @@ fn run_wast(test: &WastTest, config: WastConfig) -> wasmtime::Result<()> {
                 use_shared_memory: true,
                 suppress_prints: true,
             })?;
+            wast_context
+                .default_spectest_imports(test.config.shared_everything_threads.unwrap_or(false));
 
             // Ignore error messages for spec tests because Wasmtime will often
             // differ in exact wording from the upstream spec interpreter.
