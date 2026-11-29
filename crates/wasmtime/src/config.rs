@@ -809,6 +809,14 @@ impl Config {
         self
     }
 
+    /// greent patch: compile wasm without epoch checks; the embedder stops it
+    /// with a signal instead and calls `preempt_running_wasm` with every
+    /// register saved. Needs `epoch_interruption`.
+    pub fn async_preemption(&mut self, enable: bool) -> &mut Self {
+        self.tunables.async_preemption = Some(enable);
+        self
+    }
+
     /// greent patch: keep the `VMStoreContext` pointer in the pinned register
     /// (x21 / r15) and the module's first mutable globals in the
     /// `VMStoreContext`. Only one instance per store may use them.
@@ -2951,6 +2959,10 @@ impl Config {
         // written while running, and lazy table init writes its tables.
         if tunables.pinned_store_context {
             tunables.table_lazy_init = false;
+        }
+        if tunables.async_preemption {
+            ensure!(tunables.epoch_interruption, "async_preemption needs epoch_interruption");
+            ensure!(!tunables.debug_guest, "async_preemption runs the engine's code, not copies");
         }
 
         // Debuggers set watchpoints through linear memories' shadows.

@@ -1315,6 +1315,33 @@ fn entry_trap_handler(vm_store_context: &VMStoreContext) -> Handler {
     }
 }
 
+/// greent patch: records `reason` as the trap of wasm interrupted by a signal
+/// at `pc` with frame pointer `fp` (`preempt_running_wasm`), with a backtrace
+/// from there as for a fault, and returns the entry trampoline's trap handler,
+/// where the interrupted wasm must resume.
+///
+/// # Safety
+///
+/// Only on the thread whose innermost wasm activation was interrupted at `pc`
+/// in a wasm function body, before it resumes; `fp` is its frame pointer
+/// then, which heads a valid frame chain (in a prologue or an epilogue it is
+/// the caller's).
+pub(super) unsafe fn record_preemption_trap(pc: usize, fp: usize, reason: UnwindReason) -> Handler {
+    tls::with(|state| {
+        let Some(state) = state else {
+            std::process::abort();
+        };
+        let mut unwind = reason;
+        if let UnwindReason::Trap(Ok(trap)) = &mut unwind {
+            let ctx = state.vm_store_context.get().as_ptr();
+            trap.backtrace = state.capture_backtrace(ctx, Some((pc, fp)));
+            trap.coredumpstack = state.capture_coredump(ctx, Some((pc, fp)));
+        }
+        state.record_unwind(unwind);
+        state.entry_trap_handler()
+    })
+}
+
 /// A private inner module managing the state of Wasmtime's thread-local storage
 /// (TLS) state.
 ///
