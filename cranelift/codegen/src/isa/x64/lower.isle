@@ -520,6 +520,57 @@
 (rule 5 (lower (band (ty_scalar_float ty) x y))
       (sse_and ty x (put_in_xmm y)))
 
+;; greent patch (on unless `GREENT_CRANELIFT_CMP_MASK=0`): two float comparisons
+;; that must both hold are masks, combined before one move to a general register,
+;; instead of a `ucomis` and a `setcc` for each.
+(decl pure cmp_mask () bool)
+(extern constructor cmp_mask cmp_mask)
+
+(decl pure partial cmp_mask_imm (FloatCC) FcmpImm)
+(rule (cmp_mask_imm (FloatCC.Equal)) (FcmpImm.Equal))
+(rule (cmp_mask_imm (FloatCC.NotEqual)) (FcmpImm.NotEqual))
+(rule (cmp_mask_imm (FloatCC.LessThan)) (FcmpImm.LessThan))
+(rule (cmp_mask_imm (FloatCC.LessThanOrEqual)) (FcmpImm.LessThanOrEqual))
+(rule (cmp_mask_imm (FloatCC.GreaterThan)) (FcmpImm.LessThan))
+(rule (cmp_mask_imm (FloatCC.GreaterThanOrEqual)) (FcmpImm.LessThanOrEqual))
+
+(decl pure partial f32_or_f64 (Type) Type)
+(rule (f32_or_f64 $F32) $F32)
+(rule (f32_or_f64 $F64) $F64)
+
+(decl fcmp_mask (Type FloatCC FcmpImm Value Value) Xmm)
+(rule (fcmp_mask ty _ imm a b) (x64_cmps ty a b imm))
+(rule 1 (fcmp_mask ty (FloatCC.GreaterThan) imm a b) (x64_cmps ty b a imm))
+(rule 1 (fcmp_mask ty (FloatCC.GreaterThanOrEqual) imm a b) (x64_cmps ty b a imm))
+
+(decl x64_cmps (Type Xmm Value FcmpImm) Xmm)
+(rule 0 (x64_cmps $F32 a b imm) (x64_cmpss_a a b (encode_fcmp_imm imm)))
+(rule 0 (x64_cmps $F64 a b imm) (x64_cmpsd_a a b (encode_fcmp_imm imm)))
+(rule 1 (x64_cmps $F32 a b imm)
+      (if-let true (has_avx))
+      (x64_vcmpss_b a b (encode_fcmp_imm imm)))
+(rule 1 (x64_cmps $F64 a b imm)
+      (if-let true (has_avx))
+      (x64_vcmpsd_b a b (encode_fcmp_imm imm)))
+
+;; 0 or 1 in 32 bits.
+(decl fcmp_both (Type FloatCC FcmpImm Value Value Type FloatCC FcmpImm Value Value) Gpr)
+(rule (fcmp_both ty1 cc1 imm1 a b ty2 cc2 imm2 c d)
+      (x64_and $I32
+               (x64_movd_to_gpr (x64_andps (fcmp_mask ty1 cc1 imm1 a b)
+                                           (fcmp_mask ty2 cc2 imm2 c d)))
+               (RegMemImm.Imm 1)))
+
+(rule 30 (lower (band $I8
+                      (fcmp _ cc1 a @ (value_type ty1) b)
+                      (fcmp _ cc2 c @ (value_type ty2) d)))
+      (if-let true (cmp_mask))
+      (if-let _ (f32_or_f64 ty1))
+      (if-let _ (f32_or_f64 ty2))
+      (if-let imm1 (cmp_mask_imm cc1))
+      (if-let imm2 (cmp_mask_imm cc2))
+      (fcmp_both ty1 cc1 imm1 a b ty2 cc2 imm2 c d))
+
 ;; SSE.
 
 (decl sse_and (Type Xmm XmmMem128) Xmm)
@@ -2869,6 +2920,18 @@
 ;; I8 -> I16
 (rule -1 (lower (uextend (fits_in_32 _) src))
          (extend_to_gpr src $I32 (ExtendKind.Zero)))
+
+;; greent patch: see `cmp_mask`; the result is zero-extended already.
+(rule 1 (lower (uextend (fits_in_64 _)
+                        (band $I8
+                              (fcmp _ cc1 a @ (value_type ty1) b)
+                              (fcmp _ cc2 c @ (value_type ty2) d))))
+      (if-let true (cmp_mask))
+      (if-let _ (f32_or_f64 ty1))
+      (if-let _ (f32_or_f64 ty2))
+      (if-let imm1 (cmp_mask_imm cc1))
+      (if-let imm2 (cmp_mask_imm cc2))
+      (fcmp_both ty1 cc1 imm1 a b ty2 cc2 imm2 c d))
 
 ;; Rules for `sextend` ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 

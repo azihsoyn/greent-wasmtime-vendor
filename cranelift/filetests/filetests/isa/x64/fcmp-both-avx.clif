@@ -1,0 +1,101 @@
+test compile precise-output
+set opt_level=speed
+target x86_64 has_avx
+
+; A load is the second operand, and there is no zero-extension.
+function %f0(i64, f32, f32, f32) -> i32 {
+block0(v0: i64, v1: f32, v2: f32, v3: f32):
+    v4 = load.f32 v0
+    v5 = fcmp lt v1, v4
+    v6 = fcmp gt v2, v3
+    v7 = band v5, v6
+    v8 = uextend.i32 v7
+    return v8
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   vcmpltss (%rdi), %xmm0, %xmm5
+;   vcmpltss %xmm1, %xmm2, %xmm7
+;   vandps %xmm7, %xmm5, %xmm0
+;   vmovd %xmm0, %eax
+;   andl $0x1, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   vcmpltss (%rdi), %xmm0, %xmm5 ; trap: heap_oob
+;   vcmpltss %xmm1, %xmm2, %xmm7
+;   vandps %xmm7, %xmm5, %xmm0
+;   vmovd %xmm0, %eax
+;   andl $1, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %f1(f64, f64, f64, f64) -> i32 {
+block0(v0: f64, v1: f64, v2: f64, v3: f64):
+    v4 = fcmp lt v0, v1
+    v5 = fcmp lt v2, v3
+    v6 = band v4, v5
+    brif v6, block1, block2
+
+block1:
+    v7 = iconst.i32 1
+    return v7
+
+block2:
+    v8 = iconst.i32 2
+    return v8
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   vucomisd %xmm0, %xmm1
+;   seta %r9b
+;   vucomisd %xmm2, %xmm3
+;   seta %r10b
+;   testb %r9b, %r10b
+;   jnz     label2; j label1
+; block1:
+;   movl $0x2, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+; block2:
+;   movl $0x1, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   vucomisd %xmm0, %xmm1
+;   seta %r9b
+;   vucomisd %xmm2, %xmm3
+;   seta %r10b
+;   testb %r9b, %r10b
+;   jne 0x23
+; block2: ; offset 0x19
+;   movl $2, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+; block3: ; offset 0x23
+;   movl $1, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
