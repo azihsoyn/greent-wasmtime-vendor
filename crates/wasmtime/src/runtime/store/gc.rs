@@ -1622,8 +1622,13 @@ where
                 let gc_store = store.unwrap_gc_store();
                 let allocatable_bytes = gc_store.gc_heap_allocatable_bytes();
                 let last_gc_heap_usage = gc_store.last_post_gc_allocated_bytes.unwrap_or(0);
+                // greent patch: a shared heap cannot grow: keep collecting
+                // first, as upstream does, and retry after a failed growth.
+                let steady = gc_store.collections_at_capacity >= STEADY_COLLECTIONS
+                    && !gc_store.gc_heap.get().is_shared();
 
-                if should_collect_first(bytes_needed, allocatable_bytes, last_gc_heap_usage) {
+                if should_collect_first(bytes_needed, allocatable_bytes, last_gc_heap_usage, steady)
+                {
                     log::trace!(
                         "Collecting first, then retrying; growing GC heap if collecting didn't \
                          free up enough space, then retrying again"
@@ -1675,6 +1680,13 @@ where
     }
 }
 
+/// greent patch: collections in a row at one heap size that make the
+/// grow-or-collect heuristic prefer growing earlier.
+const STEADY_COLLECTIONS: u32 = 2;
+/// greent patch: with that many, grow first once the predicted usage
+/// reaches this fraction of the allocatable bytes.
+const STEADY_GROWTH_DIVISOR: usize = 3;
+
 /// Given that we've hit a `GcHeapOutOfMemory` error, should we try freeing up
 /// space by collecting first or by growing the GC heap first?
 ///
@@ -1689,6 +1701,7 @@ fn should_collect_first(
     bytes_needed: u64,
     allocatable_bytes: usize,
     last_gc_heap_usage: usize,
+    steady: bool,
 ) -> bool {
     debug_assert!(last_gc_heap_usage <= allocatable_bytes);
 
@@ -1721,7 +1734,13 @@ fn should_collect_first(
     // GC heap growth (and its space overhead), only prefer growing first if the
     // predicted GC heap utilization is greater than half of the bytes that can
     // be allocated into the heap before a collection is required.
-    predicted_usage < allocatable_bytes / 2
+    //
+    // greent patch: once collections keep finding the heap at the same size
+    // (`steady`), prefer growing from a third: a program that keeps much
+    // alive would otherwise copy it again at every collection. Growing that
+    // early from the start would make short runs touch more fresh pages.
+    let divisor = if steady { STEADY_GROWTH_DIVISOR } else { 2 };
+    predicted_usage < allocatable_bytes / divisor
 }
 
 #[cfg(test)]
@@ -1733,7 +1752,7 @@ mod tests {
     fn test_should_collect_first() {
         // No GC heap yet special case.
         for bytes_needed in 0..256 {
-            assert_eq!(should_collect_first(bytes_needed, 0, 0), false);
+            assert_eq!(should_collect_first(bytes_needed, 0, 0, false), false);
         }
 
         let max_alloc_usize = isize::MAX.cast_unsigned();
@@ -1742,21 +1761,27 @@ mod tests {
         // Allocation size larger than `isize::MAX` --> will never succeed, do
         // not bother collecting.
         assert_eq!(
-            should_collect_first(max_alloc_u64 + 1, max_alloc_usize, 0),
+            should_collect_first(max_alloc_u64 + 1, max_alloc_usize, 0, false),
             false,
         );
 
         // Predicted usage overflow --> growth will likely fail, collect first.
-        assert_eq!(should_collect_first(1, usize::MAX, usize::MAX), true);
+        assert_eq!(should_collect_first(1, usize::MAX, usize::MAX, false), true);
 
         // Common case: predicted usage is low --> we likely have more than
         // enough space already, so collect first.
-        assert_eq!(should_collect_first(16, 1024, 64), true);
+        assert_eq!(should_collect_first(16, 1024, 64, false), true);
 
         // Common case: predicted usage is high --> plausible we may not have
         // enough space, and we want to amortize the cost of collections, so
         // grow first.
-        assert_eq!(should_collect_first(16, 1024, 512), false);
+        assert_eq!(should_collect_first(16, 1024, 512, false), false);
+
+        // greent patch: after repeated collections at one size, grow first
+        // from a third of the heap.
+        assert_eq!(should_collect_first(16, 1024, 400, false), true);
+        assert_eq!(should_collect_first(16, 1024, 400, true), false);
+        assert_eq!(should_collect_first(16, 1024, 64, true), true);
     }
 
     #[test]
