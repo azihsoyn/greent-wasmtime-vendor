@@ -132,6 +132,8 @@ impl IsaFlags for aarch64_settings::Flags {
 }
 
 impl ABIMachineSpec for AArch64MachineDeps {
+    const STACK_SLACK_CHECK: bool = true;
+
     type I = Inst;
 
     type F = aarch64_settings::Flags;
