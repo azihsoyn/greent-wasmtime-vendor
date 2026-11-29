@@ -374,7 +374,7 @@ impl GcCompiler for CopyingCompiler {
         let (reference_type, _) = func_env.reference_type(ty.heap_type);
 
         // Special case for references to uninhabited bottom types.
-        if let WasmHeapType::None = ty.heap_type {
+        if let WasmHeapType::None = ty.heap_type.unshared() {
             let null = builder.ins().iconst(reference_type, 0);
             if flags.trap_code().is_some() {
                 let _ = builder.ins().load(reference_type, flags, src, 0);
@@ -387,7 +387,7 @@ impl GcCompiler for CopyingCompiler {
         };
 
         // Special case for `i31` references: they don't need stack maps.
-        if let WasmHeapType::I31 = ty.heap_type {
+        if let WasmHeapType::I31 = ty.heap_type.unshared() {
             return unbarriered_load_gc_ref(builder, ty.heap_type, src, flags);
         }
 
