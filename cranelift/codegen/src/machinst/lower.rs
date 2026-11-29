@@ -11,8 +11,8 @@ use crate::inst_predicates::{
 };
 use crate::ir::{
     ArgumentPurpose, Block, BlockArg, Constant, ConstantData, DataFlowGraph, ExternalName,
-    Function, GlobalValue, GlobalValueData, Immediate, Inst, InstructionData, RelSourceLoc, SigRef,
-    Signature, Type, Value, ValueDef, ValueLabelAssignments, ValueLabelStart,
+    Function, GlobalValue, GlobalValueData, Immediate, Inst, InstructionData, Opcode, RelSourceLoc,
+    SigRef, Signature, Type, Value, ValueDef, ValueLabelAssignments, ValueLabelStart,
 };
 use crate::machinst::valueregs::InvalidSentinel;
 use crate::machinst::{
@@ -899,6 +899,17 @@ impl<'func, I: VCodeInst> Lower<'func, I> {
             self.cur_inst = Some(inst);
             if has_side_effect {
                 self.cur_scan_entry_color = Some(entry_color);
+            }
+
+            // greent patch: these see the frame of a leaf that uses no stack.
+            if matches!(
+                self.f.dfg.insts[inst].opcode(),
+                Opcode::GetFramePointer
+                    | Opcode::GetReturnAddress
+                    | Opcode::GetStackPointer
+                    | Opcode::StackSwitch
+            ) {
+                self.vcode.vcode.abi.keep_frame();
             }
 
             // Skip lowering branches; these are handled separately

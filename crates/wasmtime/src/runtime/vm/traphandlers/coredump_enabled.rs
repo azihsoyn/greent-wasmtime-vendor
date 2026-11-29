@@ -25,6 +25,7 @@ impl CallThreadState {
         &self,
         vm_store_context: *const VMStoreContext,
         trap_pc_and_fp: Option<(usize, usize)>,
+        leaf_pc: Option<usize>,
     ) -> Option<CoreDumpStack> {
         if !self.capture_coredump {
             return None;
@@ -35,6 +36,7 @@ impl CallThreadState {
                 self.unwinder,
                 Some(self),
                 trap_pc_and_fp,
+                leaf_pc,
             )
         };
 

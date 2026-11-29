@@ -310,9 +310,9 @@ block0(v0: i8, v1: i16, v2: i32, v3: i64):
 ;   movl %edx, %eax
 ;   cvtsi2ssq %rax, %xmm2
 ;   testq %rcx, %rcx
-;   jl 0x39
+;   jl 0x32
 ;   cvtsi2ssq %rcx, %xmm3
-;   jmp 0x53
+;   jmp 0x4c
 ;   movq %rcx, %rdx
 ;   shrq $1, %rdx
 ;   movq %rcx, %rax
@@ -475,17 +475,17 @@ block0(v0: f32):
 ;   movl $0x5f000000, %esi
 ;   movd %esi, %xmm3
 ;   ucomiss %xmm3, %xmm0
-;   jae 0x2c
-;   jp 0x53
+;   jae 0x24
+;   jp 0x4b
 ;   cvttss2si %xmm0, %rax
 ;   testq %rax, %rax
-;   jge 0x4e
+;   jge 0x46
 ;   ud2 ; trap: int_ovf
 ;   movaps %xmm0, %xmm4
 ;   subss %xmm3, %xmm4
 ;   cvttss2si %xmm4, %rax
 ;   testq %rax, %rax
-;   jl 0x55
+;   jl 0x4d
 ;   movabsq $9223372036854775808, %rsi
 ;   addq %rsi, %rax
 ;   movq %rbp, %rsp
@@ -554,17 +554,17 @@ block0(v0: f64):
 ;   movabsq $0x43e0000000000000, %rsi
 ;   movq %rsi, %xmm3
 ;   ucomisd %xmm3, %xmm0
-;   jae 0x33
-;   jp 0x5a
+;   jae 0x2b
+;   jp 0x52
 ;   cvttsd2si %xmm0, %rax
 ;   testq %rax, %rax
-;   jge 0x55
+;   jge 0x4d
 ;   ud2 ; trap: int_ovf
 ;   movaps %xmm0, %xmm4
 ;   subsd %xmm3, %xmm4
 ;   cvttsd2si %xmm4, %rax
 ;   testq %rax, %rax
-;   jl 0x5c
+;   jl 0x54
 ;   movabsq $9223372036854775808, %rsi
 ;   addq %rsi, %rax
 ;   movq %rbp, %rsp
@@ -632,22 +632,22 @@ block0(v0: f32):
 ;   movl $0x5f000000, %esi
 ;   movd %esi, %xmm3
 ;   ucomiss %xmm3, %xmm0
-;   jae 0x39
-;   jnp 0x24
+;   jae 0x27
+;   jnp 0x19
 ;   xorq %rax, %rax
-;   jmp 0x67
+;   jmp 0x4e
 ;   cvttss2si %xmm0, %rax
 ;   testq %rax, %rax
-;   jge 0x67
+;   jge 0x4e
 ;   xorl %eax, %eax
-;   jmp 0x67
+;   jmp 0x4e
 ;   movaps %xmm0, %xmm4
 ;   subss %xmm3, %xmm4
 ;   cvttss2si %xmm4, %rax
 ;   testq %rax, %rax
-;   jge 0x5a
+;   jge 0x41
 ;   movq $18446744073709551615, %rax
-;   jmp 0x67
+;   jmp 0x4e
 ;   movabsq $9223372036854775808, %rsi
 ;   addq %rsi, %rax
 ;   movq %rbp, %rsp
@@ -713,22 +713,22 @@ block0(v0: f64):
 ;   movabsq $0x43e0000000000000, %rsi
 ;   movq %rsi, %xmm3
 ;   ucomisd %xmm3, %xmm0
-;   jae 0x40
-;   jnp 0x2b
+;   jae 0x2e
+;   jnp 0x20
 ;   xorq %rax, %rax
-;   jmp 0x6e
+;   jmp 0x55
 ;   cvttsd2si %xmm0, %rax
 ;   testq %rax, %rax
-;   jge 0x6e
+;   jge 0x55
 ;   xorl %eax, %eax
-;   jmp 0x6e
+;   jmp 0x55
 ;   movaps %xmm0, %xmm4
 ;   subsd %xmm3, %xmm4
 ;   cvttsd2si %xmm4, %rax
 ;   testq %rax, %rax
-;   jge 0x61
+;   jge 0x48
 ;   movq $18446744073709551615, %rax
-;   jmp 0x6e
+;   jmp 0x55
 ;   movabsq $9223372036854775808, %rsi
 ;   addq %rsi, %rax
 ;   movq %rbp, %rsp
@@ -757,16 +757,16 @@ block0(v0: f32):
 ; block1: ; offset 0x4
 ;   cvttss2si %xmm0, %eax
 ;   cmpl $1, %eax
-;   jno 0x39
+;   jno 0x35
 ;   ucomiss %xmm0, %xmm0
-;   jp 0x3e
+;   jp 0x3a
 ;   movl $0xcf000000, %esi
 ;   movd %esi, %xmm3
 ;   ucomiss %xmm3, %xmm0
-;   jb 0x40
+;   jb 0x3c
 ;   xorpd %xmm3, %xmm3
 ;   ucomiss %xmm0, %xmm3
-;   jb 0x42
+;   jb 0x3e
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
@@ -796,16 +796,16 @@ block0(v0: f32):
 ; block1: ; offset 0x4
 ;   cvttss2si %xmm0, %rax
 ;   cmpq $1, %rax
-;   jno 0x3b
+;   jno 0x37
 ;   ucomiss %xmm0, %xmm0
-;   jp 0x40
+;   jp 0x3c
 ;   movl $0xdf000000, %esi
 ;   movd %esi, %xmm3
 ;   ucomiss %xmm3, %xmm0
-;   jb 0x42
+;   jb 0x3e
 ;   xorpd %xmm3, %xmm3
 ;   ucomiss %xmm0, %xmm3
-;   jb 0x44
+;   jb 0x40
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
@@ -835,16 +835,16 @@ block0(v0: f64):
 ; block1: ; offset 0x4
 ;   cvttsd2si %xmm0, %eax
 ;   cmpl $1, %eax
-;   jno 0x42
+;   jno 0x3e
 ;   ucomisd %xmm0, %xmm0
-;   jp 0x47
+;   jp 0x43
 ;   movabsq $13970166044105375744, %rsi
 ;   movq %rsi, %xmm3
 ;   ucomisd %xmm3, %xmm0
-;   jbe 0x49
+;   jbe 0x45
 ;   xorpd %xmm3, %xmm3
 ;   ucomisd %xmm0, %xmm3
-;   jb 0x4b
+;   jb 0x47
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
@@ -874,16 +874,16 @@ block0(v0: f64):
 ; block1: ; offset 0x4
 ;   cvttsd2si %xmm0, %rax
 ;   cmpq $1, %rax
-;   jno 0x44
+;   jno 0x40
 ;   ucomisd %xmm0, %xmm0
-;   jp 0x49
+;   jp 0x45
 ;   movabsq $14114281232179134464, %rsi
 ;   movq %rsi, %xmm3
 ;   ucomisd %xmm3, %xmm0
-;   jb 0x4b
+;   jb 0x47
 ;   xorpd %xmm3, %xmm3
 ;   ucomisd %xmm0, %xmm3
-;   jb 0x4d
+;   jb 0x49
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
@@ -913,14 +913,14 @@ block0(v0: f32):
 ; block1: ; offset 0x4
 ;   cvttss2si %xmm0, %eax
 ;   cmpl $1, %eax
-;   jno 0x33
+;   jno 0x24
 ;   ucomiss %xmm0, %xmm0
-;   jnp 0x21
+;   jnp 0x16
 ;   xorl %eax, %eax
-;   jmp 0x33
+;   jmp 0x24
 ;   xorpd %xmm3, %xmm3
 ;   ucomiss %xmm0, %xmm3
-;   jae 0x33
+;   jae 0x24
 ;   movl $0x7fffffff, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
@@ -948,14 +948,14 @@ block0(v0: f32):
 ; block1: ; offset 0x4
 ;   cvttss2si %xmm0, %rax
 ;   cmpq $1, %rax
-;   jno 0x3a
+;   jno 0x2b
 ;   ucomiss %xmm0, %xmm0
-;   jnp 0x23
+;   jnp 0x18
 ;   xorl %eax, %eax
-;   jmp 0x3a
+;   jmp 0x2b
 ;   xorpd %xmm3, %xmm3
 ;   ucomiss %xmm0, %xmm3
-;   jae 0x3a
+;   jae 0x2b
 ;   movabsq $0x7fffffffffffffff, %rax
 ;   movq %rbp, %rsp
 ;   popq %rbp
@@ -983,14 +983,14 @@ block0(v0: f64):
 ; block1: ; offset 0x4
 ;   cvttsd2si %xmm0, %eax
 ;   cmpl $1, %eax
-;   jno 0x35
+;   jno 0x26
 ;   ucomisd %xmm0, %xmm0
-;   jnp 0x22
+;   jnp 0x17
 ;   xorl %eax, %eax
-;   jmp 0x35
+;   jmp 0x26
 ;   xorpd %xmm3, %xmm3
 ;   ucomisd %xmm0, %xmm3
-;   jae 0x35
+;   jae 0x26
 ;   movl $0x7fffffff, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
@@ -1018,14 +1018,14 @@ block0(v0: f64):
 ; block1: ; offset 0x4
 ;   cvttsd2si %xmm0, %rax
 ;   cmpq $1, %rax
-;   jno 0x3c
+;   jno 0x2d
 ;   ucomisd %xmm0, %xmm0
-;   jnp 0x24
+;   jnp 0x19
 ;   xorl %eax, %eax
-;   jmp 0x3c
+;   jmp 0x2d
 ;   xorpd %xmm3, %xmm3
 ;   ucomisd %xmm0, %xmm3
-;   jae 0x3c
+;   jae 0x2d
 ;   movabsq $0x7fffffffffffffff, %rax
 ;   movq %rbp, %rsp
 ;   popq %rbp

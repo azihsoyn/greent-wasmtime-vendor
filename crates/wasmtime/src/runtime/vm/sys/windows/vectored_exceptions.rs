@@ -85,7 +85,7 @@
 //! This is all... a bit... roundabout. Sorry.
 
 use crate::prelude::*;
-use crate::runtime::vm::traphandlers::{TrapRegisters, TrapTest, tls};
+use crate::runtime::vm::traphandlers::{LeafReturn, TrapRegisters, TrapTest, tls};
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::io;
@@ -212,6 +212,7 @@ unsafe extern "system" fn exception_handler(exception_info: *mut EXCEPTION_POINT
                     pc: context.Rip as usize,
                     fp: context.Rbp as usize,
                     lr: None,
+                    leaf_return: LeafReturn::Stack(context.Rsp as usize),
                 };
             }
             target_arch = "aarch64" => {
@@ -219,6 +220,9 @@ unsafe extern "system" fn exception_handler(exception_info: *mut EXCEPTION_POINT
                     pc: context.Pc as usize,
                     fp: unsafe { context.Anonymous.Anonymous.Fp as usize },
                     lr: None,
+                    leaf_return: LeafReturn::Register(unsafe {
+                        context.Anonymous.Anonymous.Lr as usize
+                    }),
                 };
             }
             _ => {

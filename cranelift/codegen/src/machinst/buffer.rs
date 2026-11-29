@@ -2677,6 +2677,10 @@ pub struct MachBufferFrameLayout {
     pub frame_to_fp_offset: u32,
     /// Offset from bottom of frame for each StackSlot,
     pub stackslots: SecondaryMap<ir::StackSlot, MachBufferStackSlot>,
+    /// greent patch: the function calls nothing and has no frame record
+    /// although `preserve_frame_pointers` is on, so the frame pointer is its
+    /// caller's and the return address is where the call left it.
+    pub leaf_without_frame: bool,
 }
 
 /// Descriptor for a single stack slot in the compiled function.

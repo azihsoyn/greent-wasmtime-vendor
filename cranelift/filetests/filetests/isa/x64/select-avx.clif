@@ -364,7 +364,7 @@ block0(v0: f64, v1: f64, v2: f64, v3: f64):
 ; block1: ; offset 0x4
 ;   vucomisd %xmm1, %xmm0
 ;   movdqa %xmm3, %xmm0
-;   je 0x15
+;   je 0x11
 ;   movaps %xmm2, %xmm0
 ;   movq %rbp, %rsp
 ;   popq %rbp
@@ -395,7 +395,7 @@ block0(v0: f32, v1: f32, v2: f32, v3: f32):
 ; block1: ; offset 0x4
 ;   vucomiss %xmm1, %xmm0
 ;   movdqa %xmm3, %xmm0
-;   jne 0x15
+;   jne 0x11
 ;   movaps %xmm2, %xmm0
 ;   movq %rbp, %rsp
 ;   popq %rbp
@@ -426,7 +426,7 @@ block0(v0: f32, v1: f32, v2: f64, v3: f64):
 ; block1: ; offset 0x4
 ;   vucomiss %xmm0, %xmm1
 ;   movdqa %xmm3, %xmm0
-;   jbe 0x15
+;   jbe 0x11
 ;   movaps %xmm2, %xmm0
 ;   movq %rbp, %rsp
 ;   popq %rbp

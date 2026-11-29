@@ -19,7 +19,7 @@ impl TrapHandler {
 
 #[cfg(has_native_signals)]
 extern "C" fn handle_trap(pc: usize, fp: usize, has_faulting_addr: bool, faulting_addr: usize) {
-    use crate::runtime::vm::traphandlers::{TrapRegisters, TrapTest, tls};
+    use crate::runtime::vm::traphandlers::{LeafReturn, TrapRegisters, TrapTest, tls};
 
     tls::with(|info| {
         let info = match info {
@@ -31,7 +31,12 @@ extern "C" fn handle_trap(pc: usize, fp: usize, has_faulting_addr: bool, faultin
         } else {
             None
         };
-        let regs = TrapRegisters { pc, fp, lr: None };
+        let regs = TrapRegisters {
+            pc,
+            fp,
+            lr: None,
+            leaf_return: LeafReturn::None,
+        };
         let test = info.test_if_trap(regs, faulting_addr, |_handler| {
             panic!("custom signal handlers are not supported on this platform");
         });

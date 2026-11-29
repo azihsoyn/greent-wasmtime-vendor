@@ -12,6 +12,11 @@ pub struct TrapInformation {
 
     /// Code of the trap.
     pub trap_code: CompiledTrap,
+
+    /// greent patch: the function has no frame record (a leaf that uses no
+    /// stack), so a backtrace needs the return address from its register or
+    /// the top of the stack.
+    pub leaf_without_frame: bool,
 }
 
 /// Possible traps that can be compiled into WebAssembly modules.
@@ -48,6 +53,30 @@ impl CompiledTrap {
             Some(CompiledTrap::GcHeapCorrupt)
         } else {
             Trap::from_u8(byte).map(CompiledTrap::Normal)
+        }
+    }
+
+    /// greent patch: `as_u8` with `TrapInformation::leaf_without_frame` in the
+    /// top bit. The two codes that have that bit set already get their own.
+    pub(crate) fn encode(&self, leaf_without_frame: bool) -> u8 {
+        match (self, leaf_without_frame) {
+            (_, false) => self.as_u8(),
+            (CompiledTrap::Normal(_), true) => {
+                debug_assert!(self.as_u8() < 0x70);
+                self.as_u8() | 0x80
+            }
+            (CompiledTrap::InternalAssert, true) => 0xFD,
+            (CompiledTrap::GcHeapCorrupt, true) => 0xFC,
+        }
+    }
+
+    /// greent patch: the inverse of `encode`.
+    fn decode(byte: u8) -> Option<(CompiledTrap, bool)> {
+        match byte {
+            0xFD => Some((CompiledTrap::InternalAssert, true)),
+            0xFC => Some((CompiledTrap::GcHeapCorrupt, true)),
+            0xFE | 0xFF => Some((CompiledTrap::from_u8(byte)?, false)),
+            _ => Some((CompiledTrap::from_u8(byte & 0x7F)?, byte & 0x80 != 0)),
         }
     }
 }
@@ -325,7 +354,9 @@ pub(crate) const TRAP_BLOCK_SIZE: usize = 128;
 /// `TrapEncodingBuilder` in `crate::compile`, whose documentation describes
 /// the format decoded here. Additionally the `offset` should be a relative
 /// offset within the text section of the compilation image.
-pub fn lookup_trap_code(section: &[u8], offset: usize) -> Option<CompiledTrap> {
+///
+/// greent patch: with the trap comes its `TrapInformation::leaf_without_frame`.
+pub fn lookup_trap_code(section: &[u8], offset: usize) -> Option<(CompiledTrap, bool)> {
     let section = parse(section)?;
     let offset = u32::try_from(offset).ok()?;
 
@@ -340,7 +371,7 @@ pub fn lookup_trap_code(section: &[u8], offset: usize) -> Option<CompiledTrap> {
 
     for (pc, byte) in section.block_entries(block)? {
         if pc == offset {
-            let trap = CompiledTrap::from_u8(byte);
+            let trap = CompiledTrap::decode(byte);
             debug_assert!(trap.is_some(), "missing mapping for {byte}");
             return trap;
         }
@@ -439,6 +470,6 @@ pub fn iterate_traps(section: &[u8]) -> Option<impl Iterator<Item = (u32, Compil
     Some(
         (0..section.block_index.len())
             .flat_map(move |block| section.block_entries(block).into_iter().flatten())
-            .map(|(pc, byte)| (pc, CompiledTrap::from_u8(byte).unwrap())),
+            .map(|(pc, byte)| (pc, CompiledTrap::decode(byte).unwrap().0)),
     )
 }

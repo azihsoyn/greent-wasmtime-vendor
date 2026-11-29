@@ -137,10 +137,8 @@ block2:
 ;   push rbp
 ;   mov rbp, rsp
 ;   mov r10, qword ptr [rdi+0x8]
-;   mov r10, qword ptr [r10+0x10]
-;   add r10, 0x10
-;   cmp r10, rsp
-;   jnbe #trap=stk_ovf
+;   cmp rsp, qword ptr [r10+0x10]
+;   jb #trap=stk_ovf
 ; block0:
 ;   test edx, edx
 ;   jz      label1; j label2
@@ -167,13 +165,16 @@ block2:
 ;   mov r8d, dword ptr [rax+rdx*1+0x4]
 ;   mov edx, 0xffffffff
 ;   jmp     label7
+; block14:
+;   lea r9d, ptr [rdi+rdx*4+0x10]
+;   add r10d, dword ptr [rax+r9*1]
+;   jmp     label7
 ; block7:
-;   lea r9d, ptr [rdx+0x1]
-;   cmp r8d, r9d
+;   lea edx, ptr [rdx+0x1]
+;   cmp r8d, edx
 ;   jbe     label9; j label8
 ; block8:
 ;   mov r9d, 0x1
-;   lea edx, ptr [rdx+0x1]
 ;   jmp     label10
 ; block9:
 ;   uninit  r9
@@ -185,17 +186,13 @@ block2:
 ;   jnz     label11; j label15
 ; block11:
 ;   cmp edx, r8d
-;   jnb     label24; j label12
+;   jnb     label23; j label12
 ; block12:
 ;   test edi, edi
-;   jz      label22; j label13
+;   jz      label21; j label13
 ; block13:
 ;   cmp edx, r8d
-;   jnb     label23; j label14
-; block14:
-;   lea r9d, ptr [rdi+rdx*4+0x10]
-;   add r10d, dword ptr [rax+r9*1]
-;   jmp     label7
+;   jnb     label22; j label14
 ; block15:
 ;   jmp     label16
 ; block16:
@@ -207,8 +204,6 @@ block2:
 ; block19:
 ;   jmp     label20
 ; block20:
-;   jmp     label21
-; block21:
 ;   mov rdx, r10
 ;   mov rsi, r11
 ;   mov rdi, rsi
@@ -218,28 +213,28 @@ block2:
 ;   ret
 ; block1:
 ;   mov rsi, rdi
-;   jmp     label25
+;   jmp     label24
 ; block3:
 ;   mov rsi, r11
-;   jmp     label25
+;   jmp     label24
 ; block18:
 ;   mov rsi, r11
-;   jmp     label25
-; block22:
+;   jmp     label24
+; block21:
 ;   mov rsi, r11
-;   jmp     label25
-; block23:
+;   jmp     label24
+; block22:
 ;   mov rsi, r11
 ;   mov edx, 0x2
 ;   mov rdi, rsi
 ;   call    User(userextname0)
 ;   ud2
-; block24:
+; block23:
 ;   mov rsi, r11
 ;   mov rdi, rsi
 ;   call    User(userextname1)
 ;   ud2
-; block25:
+; block24:
 ;   mov edx, 0x1
 ;   mov rdi, rsi
 ;   call    User(userextname0)
@@ -250,99 +245,97 @@ block2:
 ;   pushq %rbp
 ;   movq %rsp, %rbp
 ;   movq 8(%rdi), %r10
-;   movq 0x10(%r10), %r10
-;   addq $0x10, %r10
-;   cmpq %rsp, %r10
-;   ja 0x11d
-; block1: ; offset 0x19
+;   cmpq 0x10(%r10), %rsp
+;   jb 0xdc
+; block1: ; offset 0x12
 ;   testl %edx, %edx
-;   je 0xcf
-; block2: ; offset 0x21
+;   je 0x9a
+; block2: ; offset 0x1a
 ;   movq 0x38(%rdi), %rax
 ;   movq %rdi, %r11
 ;   movl %edx, %ecx
 ;   movl 4(%rax, %rcx), %ecx ; trap: heap_oob
 ;   testl %ecx, %ecx
-;   je 0xd7
-; block3: ; offset 0x36
+;   je 0x9f
+; block3: ; offset 0x2b
 ;   xorl %edx, %edx
 ;   movq %rdx, %r10
 ;   movl %ecx, %ecx
 ;   movq %r10, %rsi
-; block4: ; offset 0x40
+; block4: ; offset 0x35
 ;   movl 4(%rax, %rcx), %edi ; trap: heap_oob
 ;   testl %edi, %edi
-;   je 0xdf
-; block5: ; offset 0x4c
+;   je 0xa4
+; block5: ; offset 0x3d
 ;   movl %edi, %edx
 ;   movl 4(%rax, %rdx), %r8d ; trap: heap_oob
 ;   movl $0xffffffff, %edx
-; block6: ; offset 0x58
-;   leal 1(%rdx), %r9d
-;   cmpl %r9d, %r8d
-;   jbe 0x76
-; block7: ; offset 0x65
-;   movl $1, %r9d
-;   addl $1, %edx
-;   jmp 0x7c
-; block8: ; offset 0x76
-;   xorl %r9d, %r9d
-;   movq %r8, %rdx
-; block9: ; offset 0x7c
-;   testl %r9d, %r9d
-;   je 0xad
-; block10: ; offset 0x85
-;   cmpl %r8d, %edx
-;   jae 0x101
-; block11: ; offset 0x8e
-;   testl %edi, %edi
-;   je 0xe7
-; block12: ; offset 0x96
-;   cmpl %r8d, %edx
-;   jae 0xef
-; block13: ; offset 0x9f
+;   jmp 0x54
+; block6: ; offset 0x4b
 ;   leal 0x10(%rdi, %rdx, 4), %r9d
 ;   addl (%rax, %r9), %r10d ; trap: heap_oob
-;   jmp 0x58
-; block14: ; offset 0xad
+; block7: ; offset 0x54
+;   addl $1, %edx
+;   cmpl %edx, %r8d
+;   jbe 0x64
+; block8: ; offset 0x5c
+;   movl $1, %r9d
+;   jmp 0x6a
+; block9: ; offset 0x64
+;   xorl %r9d, %r9d
+;   movq %r8, %rdx
+; block10: ; offset 0x6a
+;   testl %r9d, %r9d
+;   je 0x7f
+; block11: ; offset 0x6f
+;   cmpl %r8d, %edx
+;   jae 0xc0
+; block12: ; offset 0x74
+;   testl %edi, %edi
+;   je 0xa9
+; block13: ; offset 0x78
+;   cmpl %r8d, %edx
+;   jae 0xae
+;   jmp 0x4b
+; block14: ; offset 0x7f
 ;   addl $1, %esi
 ;   cmpl $0x10, %esi
-;   jl 0x40
-; block15: ; offset 0xbc
+;   jl 0x35
+; block15: ; offset 0x87
 ;   movq %r10, %rdx
 ;   movq %r11, %rsi
 ;   movq %rsi, %rdi
-;   callq 0xca ; reloc_external CallPCRel4 u0:1 -4
+;   callq 0x95 ; reloc_external CallPCRel4 u0:1 -4
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
-; block16: ; offset 0xcf
+; block16: ; offset 0x9a
 ;   movq %rdi, %rsi
-;   jmp 0x10e
-; block17: ; offset 0xd7
+;   jmp 0xcd
+; block17: ; offset 0x9f
 ;   movq %r11, %rsi
-;   jmp 0x10e
-; block18: ; offset 0xdf
+;   jmp 0xcd
+; block18: ; offset 0xa4
 ;   movq %r11, %rsi
-;   jmp 0x10e
-; block19: ; offset 0xe7
+;   jmp 0xcd
+; block19: ; offset 0xa9
 ;   movq %r11, %rsi
-;   jmp 0x10e
-; block20: ; offset 0xef
+;   jmp 0xcd
+; block20: ; offset 0xae
 ;   movq %r11, %rsi
 ;   movl $2, %edx
 ;   movq %rsi, %rdi
-;   callq 0xff ; reloc_external CallPCRel4 u0:2 -4
+;   callq 0xbe ; reloc_external CallPCRel4 u0:2 -4
 ;   ud2 ; trap: user12
-; block21: ; offset 0x101
+; block21: ; offset 0xc0
 ;   movq %r11, %rsi
 ;   movq %rsi, %rdi
-;   callq 0x10c ; reloc_external CallPCRel4 u0:0 -4
+;   callq 0xcb ; reloc_external CallPCRel4 u0:0 -4
 ;   ud2 ; trap: user12
-; block22: ; offset 0x10e
+; block22: ; offset 0xcd
 ;   movl $1, %edx
 ;   movq %rsi, %rdi
-;   callq 0x11b ; reloc_external CallPCRel4 u0:2 -4
+;   callq 0xda ; reloc_external CallPCRel4 u0:2 -4
 ;   ud2 ; trap: user12
 ;   ud2 ; trap: stk_ovf
 

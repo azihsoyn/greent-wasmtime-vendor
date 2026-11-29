@@ -125,7 +125,8 @@ impl TrapEncodingBuilder {
         for info in traps {
             let pos = func_start + info.code_offset;
             assert!(pos >= self.last_offset);
-            self.pending.push((pos, info.trap_code.as_u8()));
+            self.pending
+                .push((pos, info.trap_code.encode(info.leaf_without_frame)));
             self.entries += 1;
             self.last_offset = pos;
             if self.pending.len() == TRAP_BLOCK_SIZE {
@@ -225,6 +226,7 @@ mod tests {
         TrapInformation {
             code_offset,
             trap_code: trap.into(),
+            leaf_without_frame: false,
         }
     }
 
@@ -248,11 +250,40 @@ mod tests {
         assert_eq!(lookup_trap_code(&section, 0x50), None);
         assert_eq!(
             lookup_trap_code(&section, 10),
-            Some(Trap::MemoryOutOfBounds.into())
+            Some((Trap::MemoryOutOfBounds.into(), false))
         );
         assert_eq!(
             lookup_trap_code(&section, 20),
-            Some(Trap::StackOverflow.into())
+            Some((Trap::StackOverflow.into(), false))
         );
+    }
+
+    /// greent patch: the flag shares a byte with the trap code.
+    #[test]
+    fn leaf_without_frame() {
+        use crate::CompiledTrap;
+        let codes: [fn() -> CompiledTrap; 4] = [
+            || CompiledTrap::Normal(Trap::StackOverflow),
+            || CompiledTrap::Normal(Trap::MemoryOutOfBounds),
+            || CompiledTrap::InternalAssert,
+            || CompiledTrap::GcHeapCorrupt,
+        ];
+        let mut traps = Vec::new();
+        for trap_code in codes {
+            for leaf_without_frame in [false, true] {
+                traps.push(TrapInformation {
+                    code_offset: 4 * traps.len() as u32,
+                    trap_code: trap_code(),
+                    leaf_without_frame,
+                });
+            }
+        }
+        let section = encode(&[(0..0x100, &traps)]);
+        assert_eq!(iterate_traps(&section).unwrap().count(), traps.len());
+        for ((pc, trap), t) in iterate_traps(&section).unwrap().zip(traps) {
+            assert_eq!((pc, &trap), (t.code_offset, &t.trap_code));
+            let found = lookup_trap_code(&section, pc as usize);
+            assert_eq!(found, Some((trap, t.leaf_without_frame)));
+        }
     }
 }

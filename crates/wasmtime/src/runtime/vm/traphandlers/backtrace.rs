@@ -115,7 +115,7 @@ impl Backtrace {
         let vm_store_context = store.vm_store_context();
         let unwind = store.unwinder();
         tls::with(|state| unsafe {
-            Self::new_with_trap_state(vm_store_context, unwind, state, None)
+            Self::new_with_trap_state(vm_store_context, unwind, state, None, None)
         })
     }
 
@@ -127,13 +127,22 @@ impl Backtrace {
     ///
     /// If some of the store's activations are on another thread's stack, then
     /// this only contains the frames on the current thread's stack.
+    ///
+    /// greent patch: `leaf_pc` is a PC in a function without a frame record that
+    /// the function at `trap_pc_and_fp` called.
     pub(crate) unsafe fn new_with_trap_state(
         vm_store_context: *const VMStoreContext,
         unwind: &dyn Unwind,
         state: Option<&CallThreadState>,
         trap_pc_and_fp: Option<(usize, usize)>,
+        leaf_pc: Option<usize>,
     ) -> Backtrace {
         let mut frames = TryVec::new();
+        if let (Some(pc), Some((_, fp))) = (leaf_pc, trap_pc_and_fp) {
+            if frames.push(Frame::new(pc, fp)).is_err() {
+                return Backtrace(frames);
+            }
+        }
         let f = |activation: Activation| unsafe {
             wasmtime_unwinder::visit_frames(
                 unwind,

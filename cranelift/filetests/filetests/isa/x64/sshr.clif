@@ -21,9 +21,8 @@ block0(v0: i128, v1: i8):
 ;   shr rdi, cl
 ;   mov r8, rsi
 ;   sar r8, cl
-;   mov rax, rcx
+;   mov r9, rcx
 ;   mov ecx, 0x40
-;   mov r9, rax
 ;   sub rcx, r9
 ;   mov rax, rsi
 ;   shl rax, cl
@@ -51,9 +50,8 @@ block0(v0: i128, v1: i8):
 ;   shrq %cl, %rdi
 ;   movq %rsi, %r8
 ;   sarq %cl, %r8
-;   movq %rcx, %rax
+;   movq %rcx, %r9
 ;   movl $0x40, %ecx
-;   movq %rax, %r9
 ;   subq %r9, %rcx
 ;   movq %rsi, %rax
 ;   shlq %cl, %rax
@@ -81,14 +79,12 @@ block0(v0: i128, v1: i64):
 ;   push rbp
 ;   mov rbp, rsp
 ; block0:
-;   mov rax, rdx
 ;   mov rcx, rdx
 ;   shr rdi, cl
 ;   mov r8, rsi
 ;   sar r8, cl
-;   mov rax, rcx
+;   mov r9, rcx
 ;   mov ecx, 0x40
-;   mov r9, rax
 ;   sub rcx, r9
 ;   mov rax, rsi
 ;   shl rax, cl
@@ -112,14 +108,12 @@ block0(v0: i128, v1: i64):
 ;   pushq %rbp
 ;   movq %rsp, %rbp
 ; block1: ; offset 0x4
-;   movq %rdx, %rax
 ;   movq %rdx, %rcx
 ;   shrq %cl, %rdi
 ;   movq %rsi, %r8
 ;   sarq %cl, %r8
-;   movq %rcx, %rax
+;   movq %rcx, %r9
 ;   movl $0x40, %ecx
-;   movq %rax, %r9
 ;   subq %r9, %rcx
 ;   movq %rsi, %rax
 ;   shlq %cl, %rax
@@ -147,14 +141,12 @@ block0(v0: i128, v1: i32):
 ;   push rbp
 ;   mov rbp, rsp
 ; block0:
-;   mov rax, rdx
 ;   mov rcx, rdx
 ;   shr rdi, cl
 ;   mov r8, rsi
 ;   sar r8, cl
-;   mov rax, rcx
+;   mov r9, rcx
 ;   mov ecx, 0x40
-;   mov r9, rax
 ;   sub rcx, r9
 ;   mov rax, rsi
 ;   shl rax, cl
@@ -178,14 +170,12 @@ block0(v0: i128, v1: i32):
 ;   pushq %rbp
 ;   movq %rsp, %rbp
 ; block1: ; offset 0x4
-;   movq %rdx, %rax
 ;   movq %rdx, %rcx
 ;   shrq %cl, %rdi
 ;   movq %rsi, %r8
 ;   sarq %cl, %r8
-;   movq %rcx, %rax
+;   movq %rcx, %r9
 ;   movl $0x40, %ecx
-;   movq %rax, %r9
 ;   subq %r9, %rcx
 ;   movq %rsi, %rax
 ;   shlq %cl, %rax
@@ -213,14 +203,12 @@ block0(v0: i128, v1: i16):
 ;   push rbp
 ;   mov rbp, rsp
 ; block0:
-;   mov rax, rdx
 ;   mov rcx, rdx
 ;   shr rdi, cl
 ;   mov r8, rsi
 ;   sar r8, cl
-;   mov rax, rcx
+;   mov r9, rcx
 ;   mov ecx, 0x40
-;   mov r9, rax
 ;   sub rcx, r9
 ;   mov rax, rsi
 ;   shl rax, cl
@@ -244,14 +232,12 @@ block0(v0: i128, v1: i16):
 ;   pushq %rbp
 ;   movq %rsp, %rbp
 ; block1: ; offset 0x4
-;   movq %rdx, %rax
 ;   movq %rdx, %rcx
 ;   shrq %cl, %rdi
 ;   movq %rsi, %r8
 ;   sarq %cl, %r8
-;   movq %rcx, %rax
+;   movq %rcx, %r9
 ;   movl $0x40, %ecx
-;   movq %rax, %r9
 ;   subq %r9, %rcx
 ;   movq %rsi, %rax
 ;   shlq %cl, %rax
@@ -279,14 +265,12 @@ block0(v0: i128, v1: i8):
 ;   push rbp
 ;   mov rbp, rsp
 ; block0:
-;   mov rax, rdx
 ;   mov rcx, rdx
 ;   shr rdi, cl
 ;   mov r8, rsi
 ;   sar r8, cl
-;   mov rax, rcx
+;   mov r9, rcx
 ;   mov ecx, 0x40
-;   mov r9, rax
 ;   sub rcx, r9
 ;   mov rax, rsi
 ;   shl rax, cl
@@ -310,14 +294,12 @@ block0(v0: i128, v1: i8):
 ;   pushq %rbp
 ;   movq %rsp, %rbp
 ; block1: ; offset 0x4
-;   movq %rdx, %rax
 ;   movq %rdx, %rcx
 ;   shrq %cl, %rdi
 ;   movq %rsi, %r8
 ;   sarq %cl, %r8
-;   movq %rcx, %rax
+;   movq %rcx, %r9
 ;   movl $0x40, %ecx
-;   movq %rax, %r9
 ;   subq %r9, %rcx
 ;   movq %rsi, %rax
 ;   shlq %cl, %rax

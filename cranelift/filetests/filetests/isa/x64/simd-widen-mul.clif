@@ -739,12 +739,10 @@ block0(v0: i32x4, v1: i64):
 ;   movdqa xmm3, xmm0
 ;   movq xmm0, rdi
 ;   pshufd xmm1, xmm0, 0x44
-;   movdqa xmm2, xmm3
-;   pshufd xmm0, xmm2, 0x50
+;   pshufd xmm0, xmm3, 0x50
 ;   pshufd xmm2, xmm1, 0x50
 ;   pmuludq xmm0, xmm2
-;   movdqa xmm2, xmm3
-;   pshufd xmm2, xmm2, 0xfa
+;   pshufd xmm2, xmm3, 0xfa
 ;   pshufd xmm1, xmm1, 0xfa
 ;   pmuludq xmm2, xmm1
 ;   paddq xmm0, xmm2
@@ -760,12 +758,10 @@ block0(v0: i32x4, v1: i64):
 ;   movdqa %xmm0, %xmm3
 ;   movq %rdi, %xmm0
 ;   pshufd $0x44, %xmm0, %xmm1
-;   movdqa %xmm3, %xmm2
-;   pshufd $0x50, %xmm2, %xmm0
+;   pshufd $0x50, %xmm3, %xmm0
 ;   pshufd $0x50, %xmm1, %xmm2
 ;   pmuludq %xmm2, %xmm0
-;   movdqa %xmm3, %xmm2
-;   pshufd $0xfa, %xmm2, %xmm2
+;   pshufd $0xfa, %xmm3, %xmm2
 ;   pshufd $0xfa, %xmm1, %xmm1
 ;   pmuludq %xmm1, %xmm2
 ;   paddq %xmm2, %xmm0
