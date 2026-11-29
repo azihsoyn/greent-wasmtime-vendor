@@ -343,6 +343,35 @@ unsafe impl HostResultHasUnwindSentinel for TableGrowResult {
     }
 }
 
+/// greent patch: lets the store running wasm on this thread act on an epoch
+/// tick, as the `new_epoch` builtin would (greent's callback suspends the
+/// fiber). For `Config::async_preemption`: the caller interrupted that wasm at
+/// an arbitrary instruction and saved every register, and resumes it after
+/// this returns. With the wasm's frames possibly half built, a trap cannot be
+/// raised from here, so an error or a panic aborts the process.
+///
+/// # Safety
+///
+/// Only on the fiber of a store whose wasm (compiled with `async_preemption`)
+/// was interrupted on this thread, with every register saved, in a wasm
+/// function body (where that store's activation is the innermost).
+pub unsafe fn preempt_running_wasm() {
+    // SAFETY: per this function's contract, wasm of that store is running.
+    let Some(opaque) = (unsafe { StoreOpaque::running_store() }) else {
+        std::process::abort();
+    };
+    // SAFETY: the interrupted wasm holds no reference to the store.
+    let store = unsafe { &mut *opaque.as_ref().traitobj().as_ptr() };
+    store.on_wasm_to_host_transition();
+    let result = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
+        new_epoch(store, InstanceId::from_u32(u32::MAX - 1))
+    }));
+    if !matches!(result, Ok(Ok(_))) {
+        eprintln!("wasmtime: an asynchronous epoch interruption failed; aborting");
+        std::process::abort();
+    }
+}
+
 /// greent patch: the id `enter_host_from_wasm` gives another store's
 /// (shared) instance; its per-thread state is the calling store's own.
 fn is_foreign(instance: InstanceId) -> bool {
