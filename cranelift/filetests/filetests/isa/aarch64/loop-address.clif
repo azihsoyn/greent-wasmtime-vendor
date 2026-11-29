@@ -1,0 +1,59 @@
+test compile precise-output
+set opt_level=speed
+target aarch64
+
+function %copy(i64) {
+block0(v0: i64):
+    v1 = iconst.i32 -4096
+    jump block1(v1)
+
+block1(v2: i32):
+    v3 = iconst.i32 0x17000
+    v4 = iadd v2, v3
+    v5 = uextend.i64 v4
+    v6 = iadd v0, v5
+    v7 = load.i32 v6
+    v8 = iconst.i32 0x15000
+    v9 = iadd v2, v8
+    v10 = uextend.i64 v9
+    v11 = iadd v0, v10
+    store v7, v11+8
+    v12 = iconst.i32 4
+    v13 = iadd v2, v12
+    brif v13, block1(v13), block2
+
+block2:
+    return
+}
+
+; VCode:
+; block0:
+;   movn w2, #4095
+;   add x8, x0, #94208
+;   add x7, x0, #86016
+;   add x9, x7, #8
+;   b label1
+; block1:
+;   ldr w10, [x8, w2, SXTW]
+;   str w10, [x9, w2, SXTW]
+;   add w2, w2, #4
+;   cbnz w2, label2 ; b label3
+; block2:
+;   b label1
+; block3:
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mov w2, #-0x1000
+;   add x8, x0, #0x17, lsl #12
+;   add x7, x0, #0x15, lsl #12
+;   add x9, x7, #8
+; block1: ; offset 0x10
+;   ldr w10, [x8, w2, sxtw] ; trap: heap_oob
+;   str w10, [x9, w2, sxtw] ; trap: heap_oob
+;   add w2, w2, #4
+;   cbnz w2, #0x10
+; block2: ; offset 0x20
+;   ret
+

@@ -89,6 +89,7 @@ mod ctxhash;
 mod egraph;
 mod inst_predicates;
 mod jump_thread;
+mod loop_address;
 mod schedule;
 mod share_addend;
 mod isle_prelude;
