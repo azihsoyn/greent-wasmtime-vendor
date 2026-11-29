@@ -621,6 +621,20 @@
          (if-let (ishl _ (u64_from_iconst 1) index) (val_minus_one y))
          (x64_bzhi ty x (x64_and ty (lo_gpr index) (RegMemImm.Imm (u32_wrapping_sub (ty_bits ty) 1)))))
 
+;; greent patch (on unless `GREENT_CRANELIFT_MASK32=0`): take the low 32 bits of
+;; a 64-bit value with a 32-bit move, instead of an `and` with a constant loaded
+;; from memory. When the value is shifted left first, one 32-bit shift does both.
+(rule 17 (lower (band $I64 x (u64_from_iconst 0xffff_ffff)))
+      (if-let true (mask32_enabled))
+      (x64_movzx (ExtMode.LQ) (put_in_gpr x)))
+(rule 18 (lower (band $I64 (ishl _ x (u64_from_iconst k)) (u64_from_iconst mask)))
+      (if-let amt (shl32_amount k mask))
+      (x64_shl $I32 (put_in_gpr x) (Imm8Gpr.Imm8 amt)))
+(decl pure mask32_enabled () bool)
+(extern constructor mask32_enabled mask32_enabled)
+(decl pure partial shl32_amount (u64 u64) u8)
+(extern constructor shl32_amount shl32_amount)
+
 ;;;; Rules for `bor` ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ;; `{i,b}64` and smaller.

@@ -1535,6 +1535,22 @@
 (rule 10 (lower (band (fits_in_64 (ty_scalar_float ty)) (bnot _ y) x))
       (bic_vec x y (float_vector_size_in_64 ty)))
 
+;; greent patch (on unless `GREENT_CRANELIFT_MASK32=0`): a shift and a mask in
+;; one instruction. The low 32 bits of a 64-bit value shifted left are a 32-bit
+;; shift, and the low bits of a value shifted right are a bitfield extract.
+(rule 11 (lower (band $I64 (ishl _ x (u64_from_iconst k)) (u64_from_iconst mask)))
+      (if-let amt (shl32_amount k mask))
+      (lsl_imm $I32 x (imm_shift_from_u8 amt)))
+(rule 11 (lower (band (ty_32_or_64 ty) (ushr _ x (u64_from_iconst k)) (u64_from_iconst mask)))
+      (if-let last (field_last_bit ty k mask))
+      (bitfield_move ty (BfmOp.UBfm) x (field_first_bit k) last))
+(decl pure partial shl32_amount (u64 u64) u8)
+(extern constructor shl32_amount shl32_amount)
+(decl pure partial field_last_bit (Type u64 u64) UImm6)
+(extern constructor field_last_bit field_last_bit)
+(decl pure field_first_bit (u64) UImm6)
+(extern constructor field_first_bit field_first_bit)
+
 ;;;; Rules for `bor` ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (rule bor_fits_in_64 -4 (lower (bor (fits_in_64 (ty_int ty)) x y))

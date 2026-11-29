@@ -285,9 +285,32 @@ pub(crate) fn lower_branch(
     generated_code::constructor_lower_branch(&mut isle_ctx, branch, &targets)
 }
 
+#[cfg(feature = "std")]
+fn mask32_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_MASK32").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn mask32_enabled() -> bool {
+    true
+}
+
 impl Context for IsleContext<'_, '_, MInst, X64Backend> {
     isle_lower_prelude_methods!();
     isle_assembler_methods!();
+
+    fn mask32_enabled(&mut self) -> bool {
+        mask32_enabled()
+    }
+
+    /// greent patch: `k`, when `(x << k) & mask` is the low 32 bits of `x << k`.
+    fn shl32_amount(&mut self, k: u64, mask: u64) -> Option<u8> {
+        if !mask32_enabled() || !(1..32).contains(&k) {
+            return None;
+        }
+        (mask | ((1 << k) - 1) == 0xffff_ffff).then_some(k as u8)
+    }
 
     fn gen_call_info(
         &mut self,

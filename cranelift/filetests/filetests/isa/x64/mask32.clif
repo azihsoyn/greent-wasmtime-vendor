@@ -1,0 +1,129 @@
+;; greent patch: masks of 32 bits and bit fields, in one instruction.
+test compile precise-output
+set unwind_info=false
+set opt_level=speed
+target x86_64
+
+function %low32(i64) -> i64 {
+block0(v0: i64):
+    v7 = iadd v0, v0
+    v8 = iconst.i64 0xffffffff
+    v9 = band v7, v8
+    return v9
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   leaq (%rdi, %rdi), %rsi
+;   movl %esi, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   leaq (%rdi, %rdi), %rsi
+;   movl %esi, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %shl7(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 7
+    v7 = ishl v0, v1
+    v8 = iconst.i64 0xffffff80
+    v9 = band v7, v8
+    return v9
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   movq %rdi, %rax
+;   shll $0x7, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movq %rdi, %rax
+;   shll $7, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %shl7_full(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 7
+    v7 = ishl v0, v1
+    v8 = iconst.i64 0xffffffff
+    v9 = band v7, v8
+    return v9
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   movq %rdi, %rax
+;   shll $0x7, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movq %rdi, %rax
+;   shll $7, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %shl7_other(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 7
+    v7 = ishl v0, v1
+    v8 = iconst.i64 0xffffff00
+    v9 = band v7, v8
+    return v9
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   shlq $0x7, %rdi
+;   movq %rdi, %rax
+;   andq (%rip), %rax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   shlq $7, %rdi
+;   movq %rdi, %rax
+;   andq 6(%rip), %rax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;   addb %al, (%rax)
+;   .byte 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00
+
