@@ -856,7 +856,11 @@ impl StoreOpaque {
         // SAFETY: the stop-the-world keeps every other store of the heap at a
         // safepoint, and this one is in this call.
         let result = unsafe { Self::collect_shared(&shared, requester) };
+        let collections = shared.collections();
         stop_the_world.resume(blocking).await;
+        // Another store's collection since then dropped the reserved chunk.
+        self.gc_store.as_deref_mut().unwrap().waited_for_shared_collection =
+            shared.collections() != collections;
         result
     }
 
@@ -923,6 +927,10 @@ impl StoreOpaque {
         }
         log::trace!("shared GC heap now allocates from {next:#x} in {active:#x?}");
         shared.activate(active, next);
+        // Before the others go on: they could fill the heap before this store
+        // retries its allocation, which would then look like a full heap.
+        let gc_store = requester.gc_store.as_deref_mut().unwrap();
+        gc_store.gc_heap.get_mut().reserve_shared_chunk();
         Ok(())
     }
 

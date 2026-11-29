@@ -783,6 +783,10 @@ unsafe impl GcHeap for CopyingHeap {
         self.idle_space_end = 0;
     }
 
+    fn reserve_shared_chunk(&mut self) {
+        self.take_shared_chunk(ALIGN);
+    }
+
     fn attach(&mut self, memory: crate::vm::Memory) {
         assert!(!self.is_attached());
         assert!(!memory.is_shared_memory());
