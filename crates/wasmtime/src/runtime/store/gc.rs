@@ -45,7 +45,47 @@ pub(crate) struct StoreGcData {
     pending_exception: Option<VMGcRef>,
 }
 
+/// greent patch: a GC heap that several stores of one engine share, so that GC
+/// objects (shared structs and arrays) can pass between the threads running
+/// them. It needs the copying collector, never moves or grows, and is not
+/// collected: allocation fails once it is full.
+#[cfg(feature = "gc-copying")]
+#[derive(Clone)]
+pub struct SharedGcHeap {
+    engine: Engine,
+    inner: alloc::sync::Arc<vm::SharedGcHeapInner>,
+}
+
+#[cfg(feature = "gc-copying")]
+impl SharedGcHeap {
+    /// Map a heap of `size` bytes (rounded up to pages, at most 4 GiB) for
+    /// stores of `engine`. Untouched pages take no memory.
+    pub fn new(engine: &Engine, size: usize) -> Result<Self> {
+        ensure!(
+            engine.tunables().collector == Some(wasmtime_environ::Collector::Copying),
+            "a shared GC heap needs the copying collector"
+        );
+        Ok(Self {
+            engine: engine.clone(),
+            inner: vm::SharedGcHeapInner::new(size)?,
+        })
+    }
+
+    /// The heap's size in bytes.
+    pub fn size(&self) -> usize {
+        self.inner.len()
+    }
+}
+
 impl<T> Store<T> {
+    /// greent patch: make `heap` this store's GC heap. The store must not
+    /// have a GC heap yet (it gets one when it instantiates a module that
+    /// uses GC, or allocates a GC object).
+    #[cfg(feature = "gc-copying")]
+    pub fn set_shared_gc_heap(&mut self, heap: &SharedGcHeap) -> Result<()> {
+        self.inner.set_shared_gc_heap(heap)
+    }
+
     /// Perform garbage collection.
     ///
     /// Note that it is not required to actively call this function. GC will
@@ -302,6 +342,13 @@ impl StoreOpaque {
 
         if bytes_needed == 0 {
             return Ok(());
+        }
+        if self
+            .gc_store
+            .as_deref()
+            .is_some_and(|gc| gc.gc_heap.get().is_shared())
+        {
+            return Err(GcHeapGrowthFailed.into());
         }
 
         // If the GC heap needs a collection before growth (e.g. the copying
@@ -577,7 +624,17 @@ impl StoreOpaque {
         // Validate the heap-derived indices: handler lookup only compares them
         // against live tags, so an unvalidated pair can match the wrong
         // handler, which then decodes the payload at the wrong types.
-        Some(Tag::from_raw_indices(&store, instance, index)?.to_raw_indices())
+        if let Some(tag) = Tag::from_raw_indices(&store, instance, index) {
+            return Some(tag.to_raw_indices());
+        }
+        // greent patch: a store running another store's (shared) instance
+        // sees that instance's tags under its own store's id; validate them
+        // against the running instance instead.
+        let vmctx = store.pinned_host_vmctx?;
+        // SAFETY: the vmctx of the wasm running on this store right now.
+        let running = unsafe { vm::Instance::from_vmctx(vmctx.as_non_null()).as_ref() };
+        (running.id() == instance && (index.as_u32() as usize) < running.env_module().num_defined_tags())
+            .then_some((instance, index))
     }
 
     /// Get an owned rooted reference to the pending exception,
@@ -643,9 +700,51 @@ impl StoreOpaque {
         }
     }
 
+    #[cfg(feature = "gc-copying")]
+    fn set_shared_gc_heap(&mut self, heap: &SharedGcHeap) -> Result<()> {
+        ensure!(
+            Engine::same(self.engine(), &heap.engine),
+            "the shared GC heap belongs to another engine"
+        );
+        ensure!(self.gc_store.is_none(), "the store already has a GC heap");
+        let engine = self.engine().clone();
+        let gc_runtime = engine
+            .gc_runtime()
+            .context("no GC runtime: GC disabled at compile time or configuration time")?;
+        let mem_ty = engine.tunables().gc_heap_memory_type();
+        let tunables =
+            wasmtime_environ::MemoryTunables::new(engine.tunables(), wasmtime_environ::MemoryKind::GcHeap);
+        let memory = vm::Memory::Local(vm::LocalMemory::new(
+            &mem_ty,
+            &tunables,
+            heap.inner.view(),
+            None,
+        )?);
+        let mut gc_heap = gc_runtime.new_gc_heap(&engine)?;
+        gc_heap.attach_shared(memory, heap.inner.clone())?;
+        let mut gc_store = GcStore::new(
+            self.id(),
+            Default::default(),
+            gc_heap,
+            engine.tunables().gc_zeal_alloc_counter,
+        );
+        gc_store.func_ref_table.share(heap.inner.func_refs.clone());
+        *self.vm_store_context.gc_heap.get_mut() = gc_store.vmmemory_definition();
+        // SAFETY: as in `allocate_gc_store`.
+        self.vm_store_context.gc_heap_data =
+            unsafe { gc_store.gc_heap.get().vmctx_gc_heap_data() }.as_ptr() as usize;
+        self.gc_store = Some(alloc::boxed::Box::new(gc_store));
+        Ok(())
+    }
+
     async fn do_gc(&mut self, asyncness: Asyncness) -> Result<()> {
         // If the GC heap hasn't been initialized, there is nothing to collect.
         if self.gc_store.is_none() {
+            return Ok(());
+        }
+        // greent patch: other stores' roots point into a shared heap too.
+        if self.gc_store.as_deref().unwrap().gc_heap.get().is_shared() {
+            log::trace!("not collecting a shared GC heap");
             return Ok(());
         }
 
@@ -1039,6 +1138,10 @@ impl StoreOpaque {
             engine.tunables().gc_zeal_alloc_counter,
         );
         *self.vm_store_context.gc_heap.get_mut() = gc_store.vmmemory_definition();
+        // SAFETY: the heap data lives as long as the heap, which the store keeps
+        // until it drops.
+        self.vm_store_context.gc_heap_data =
+            unsafe { gc_store.gc_heap.get().vmctx_gc_heap_data() }.as_ptr() as usize;
         Ok(self.gc_store.insert(alloc::boxed::Box::new(gc_store)))
     }
 

@@ -132,6 +132,8 @@ pub use self::async_::CallHookHandler;
 
 #[cfg(feature = "gc")]
 mod gc;
+#[cfg(feature = "gc-copying")]
+pub use gc::SharedGcHeap;
 #[cfg(not(feature = "gc"))]
 mod gc_disabled;
 
@@ -3049,10 +3051,14 @@ impl Drop for StoreOpaque {
                 let gc_alloc_index = gc_store.allocation_index;
                 log::trace!("store {store_id:?} is deallocating GC heap {gc_alloc_index:?}");
                 debug_assert!(self.engine.features().gc_types());
+                // greent patch: a shared heap's storage is not the allocator's.
+                let shared = gc_store.gc_heap.get().is_shared();
                 let mem = gc_store.gc_heap.get_mut().detach();
-                let mem_alloc_index =
-                    allocator.deallocate_gc_heap(gc_alloc_index, gc_store.gc_heap.into_inner());
-                allocator.deallocate_memory(None, mem_alloc_index, mem);
+                if !shared {
+                    let mem_alloc_index = allocator
+                        .deallocate_gc_heap(gc_alloc_index, gc_store.gc_heap.into_inner());
+                    allocator.deallocate_memory(None, mem_alloc_index, mem);
+                }
             }
 
             for (id, instance) in self.instances.iter_mut() {

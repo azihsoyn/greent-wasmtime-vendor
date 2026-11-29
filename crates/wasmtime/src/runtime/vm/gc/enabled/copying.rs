@@ -19,6 +19,7 @@ use crate::runtime::vm::{
     VMCopyingHeapData, VMExternRef, VMGcHeader, VMGcRef, VMMemoryDefinition,
 };
 use crate::{Engine, bail_bug, prelude::*};
+use alloc::sync::Arc;
 use core::{
     alloc::Layout, any::Any, mem, num::NonZeroU32, ptr::NonNull, sync::atomic::AtomicUsize,
 };
@@ -286,6 +287,10 @@ struct CopyingHeap {
 
     /// Like `active_extern_ref_set_head` but for the idle semi-space.
     idle_extern_ref_set_head: Option<VMExternRef>,
+
+    /// greent patch: the heap this one shares with other stores. Its "active
+    /// space" is then the chunk it bump-allocates in, and it never collects.
+    shared: Option<Arc<super::SharedGcHeapInner>>,
 }
 
 impl CopyingHeap {
@@ -303,7 +308,20 @@ impl CopyingHeap {
             worklist_ptr: 0,
             active_extern_ref_set_head: None,
             idle_extern_ref_set_head: None,
+            shared: None,
         })
+    }
+
+    /// greent patch: take a new chunk of the shared heap to allocate `size`
+    /// bytes in, if there is room.
+    fn take_shared_chunk(&mut self, size: u32) -> bool {
+        let Some(chunk) = self.shared.as_ref().and_then(|s| s.take_chunk(size)) else {
+            return false;
+        };
+        self.active_space_start = chunk.start;
+        self.set_active_space_end(chunk.end);
+        self.set_bump_ptr(chunk.start);
+        true
     }
 
     fn bump_ptr(&self) -> u32 {
@@ -680,6 +698,23 @@ unsafe impl GcHeap for CopyingHeap {
         self.memory.is_some()
     }
 
+    fn attach_shared(
+        &mut self,
+        memory: crate::vm::Memory,
+        shared: Arc<super::SharedGcHeapInner>,
+    ) -> Result<()> {
+        assert!(!self.is_attached());
+        // Allocation takes the first chunk: the active space starts empty.
+        self.vmmemory = Some(memory.vmmemory());
+        self.memory = Some(memory);
+        self.shared = Some(shared);
+        Ok(())
+    }
+
+    fn is_shared(&self) -> bool {
+        self.shared.is_some()
+    }
+
     fn attach(&mut self, memory: crate::vm::Memory) {
         assert!(!self.is_attached());
         assert!(!memory.is_shared_memory());
@@ -710,7 +745,9 @@ unsafe impl GcHeap for CopyingHeap {
             active_extern_ref_set_head,
             idle_extern_ref_set_head,
             trace_infos,
+            shared,
         } = self;
+        *shared = None;
 
         *no_gc_count = 0;
         *vmmemory = None;
@@ -846,7 +883,11 @@ unsafe impl GcHeap for CopyingHeap {
             .checked_next_multiple_of(ALIGN)
             .ok_or_else(|| crate::Trap::AllocationTooLarge)?;
 
-        let gc_ref = match self.allocate(size) {
+        let mut index = self.allocate(size);
+        if index.is_none() && self.take_shared_chunk(size) {
+            index = self.allocate(size);
+        }
+        let gc_ref = match index {
             None => {
                 // Multiply by two because we need capacity in both semi-spaces.
                 let bytes_needed = (u64::from(size) + u64::from(ALIGN)).saturating_mul(2);
@@ -976,6 +1017,9 @@ unsafe impl GcHeap for CopyingHeap {
     }
 
     fn needs_gc_before_next_growth(&self) -> bool {
+        if self.shared.is_some() {
+            return false;
+        }
         // We need a GC before growth when the active space is the second half
         // of the GC heap, because we cannot safely extend the active space in
         // that configuration without making it larger than the idle space.

@@ -624,6 +624,17 @@ impl<'module_environment> FuncEnvironment<'module_environment> {
             .load(&mut builder.cursor(), vmctx)
     }
 
+    /// greent patch: the store's GC heap data (`VMStoreContext::gc_heap_data`),
+    /// not the instance's, so that stores running one shared instance each
+    /// allocate from their own buffer.
+    fn get_gc_heap_data_ptr(&mut self, builder: &mut FunctionBuilder) -> ir::Value {
+        let ctx = self.get_vmstore_context_ptr(builder);
+        self.alias_regions
+            .vm_store_context()
+            .gc_heap_data()
+            .load(&mut builder.cursor(), ctx)
+    }
+
     fn fuel_function_entry(&mut self, builder: &mut FunctionBuilder<'_>) {
         // On function entry we load the amount of fuel into a function-local
         // `self.fuel_var` to make fuel modifications fast locally. This cache
@@ -4028,6 +4039,7 @@ impl FuncEnvironment<'_> {
         let ty = match global.wasm_ty {
             WasmValType::I32 => ir::types::I32,
             WasmValType::I64 => ir::types::I64,
+            WasmValType::Ref(r) if self.direct_ref_atomics(r) => ir::types::I32,
             _ => return None,
         };
         if !global.mutability {
@@ -5934,6 +5946,45 @@ impl FuncEnvironment<'_> {
     }
 
     /// The native address of a global, for `global.wait`.
+    /// greent patch: whether atomics on a reference of type `ty` can be
+    /// machine atomics on its raw 32-bit value, which they can when the
+    /// collector has no barriers. Function references are pointers instead.
+    pub(crate) fn direct_ref_atomics(&self, ty: WasmRefType) -> bool {
+        ty.heap_type.is_vmgcref_type()
+            && (!ty.heap_type.is_vmgcref_type_and_not_i31()
+                || matches!(
+                    self.tunables.collector,
+                    Some(wasmtime_environ::Collector::Copying | wasmtime_environ::Collector::Null)
+                ))
+    }
+
+    /// greent patch: a GC reference that an atomic read must be in stack
+    /// maps, as one a plain read is.
+    pub(crate) fn note_atomic_ref(
+        &self,
+        builder: &mut FunctionBuilder<'_>,
+        ty: WasmValType,
+        value: ir::Value,
+    ) {
+        if let WasmValType::Ref(r) = ty
+            && r.heap_type.is_vmgcref_type_and_not_i31()
+        {
+            builder.declare_value_needs_stack_map(value);
+        }
+    }
+
+    /// greent patch: the type of global `index`.
+    pub(crate) fn global_wasm_ty(&self, index: GlobalIndex) -> WasmValType {
+        self.module.globals[index].wasm_ty
+    }
+
+    /// greent patch: the element type of table `index`, when atomics on its
+    /// elements can be machine atomics.
+    pub(crate) fn direct_table_atomics(&self, index: TableIndex) -> Option<WasmRefType> {
+        let ty = self.module.tables[index].ref_type;
+        self.direct_ref_atomics(ty).then_some(ty)
+    }
+
     pub fn global_addr(
         &mut self,
         builder: &mut FunctionBuilder<'_>,

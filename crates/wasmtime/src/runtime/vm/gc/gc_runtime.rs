@@ -110,6 +110,24 @@ pub unsafe trait GcHeap: 'static + Send + Sync {
     /// any virtual memory mappings.
     fn detach(&mut self) -> crate::vm::Memory;
 
+    /// greent patch: attach `memory`, the storage of the heap `shared` that
+    /// other stores attach too.
+    #[cfg(feature = "gc-copying")]
+    fn attach_shared(
+        &mut self,
+        memory: crate::vm::Memory,
+        shared: alloc::sync::Arc<crate::vm::SharedGcHeapInner>,
+    ) -> Result<()> {
+        let _ = (memory, shared);
+        bail!("only the copying collector supports shared GC heaps")
+    }
+
+    /// greent patch: whether this heap is shared with other stores, and so
+    /// cannot be collected or grown.
+    fn is_shared(&self) -> bool {
+        false
+    }
+
     ////////////////////////////////////////////////////////////////////////////
     // `Any` methods
 
