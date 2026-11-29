@@ -300,7 +300,8 @@ impl<T> Slab<T> {
         // Double our capacity to amortize the cost of resizing. But make sure
         // we add some amount of minimum additional capacity, since doubling
         // zero capacity isn't useful.
-        const MIN_CAPACITY: usize = 16;
+        // Small: many stores hold slabs with a single entry.
+        const MIN_CAPACITY: usize = 1;
         let additional = core::cmp::max(self.entries.capacity(), MIN_CAPACITY);
         self.reserve(additional)
     }
