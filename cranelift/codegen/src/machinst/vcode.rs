@@ -915,6 +915,20 @@ impl<I: VCodeInst> VCode<I> {
         let mut moves = 0;
         for l in done {
             let latch = order[l.last];
+            // A copied dispatch has already replaced the jump to the header.
+            if l.jumps_back <= MAX_JUMPS_BACK
+                && order[l.header] != self.entry
+                && !dispatch_jumps.contains_key(&latch)
+            {
+                if let Some(tail) = self.shared_tail(order, l.header, l.last, l.new_last) {
+                    moves += l.last - l.header + 1;
+                    if moves > MAX_MOVES * order.len() {
+                        return;
+                    }
+                    order[l.header..=l.last].rotate_left(tail - l.header);
+                    continue;
+                }
+            }
             let Some(new_last) = l.new_last else {
                 continue;
             };
@@ -938,6 +952,35 @@ impl<I: VCodeInst> VCode<I> {
             // start before them and end no earlier, so theirs remain right.
             order[l.header..=l.last].rotate_left(new_last + 1 - l.header);
         }
+    }
+
+    /// greent patch (on unless `GREENT_CRANELIFT_TAIL_FIRST=0`): the position of
+    /// the block that ends the loop's iterations by leaving it or going on to
+    /// the header, when several blocks of the loop go there. In front of the
+    /// header it falls through to it, so an iteration that jumps to it takes
+    /// one jump instead of two. The block before it, which fell through to it,
+    /// then needs a jump, but the one back to the header is gone.
+    fn shared_tail(
+        &self,
+        order: &[BlockIndex],
+        header: usize,
+        last: usize,
+        new_last: Option<usize>,
+    ) -> Option<usize> {
+        if !tail_first_enabled() {
+            return None;
+        }
+        let succs = |i: usize| RegallocFunction::block_succs(self, order[i]);
+        let goes_to = |i: usize, to: usize| succs(i).contains(&order[to]);
+        let tail = match succs(last) {
+            [_, _] if goes_to(last, header) => last,
+            // Only the edge to the header may come after it.
+            [_] if goes_to(last, header) && new_last? + 1 == last => new_last?,
+            _ => return None,
+        };
+        // Compare blocks, not positions: inner loops may have been rotated.
+        let shared = (header..tail.saturating_sub(1)).any(|i| goes_to(i, tail));
+        (tail > header && shared).then_some(tail)
     }
 
     /// Emit the instructions to a `MachBuffer`, containing fixed-up
@@ -2396,6 +2439,17 @@ fn loop_rotate_enabled() -> bool {
 
 #[cfg(not(feature = "std"))]
 fn loop_rotate_enabled() -> bool {
+    true
+}
+
+#[cfg(feature = "std")]
+fn tail_first_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_TAIL_FIRST").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn tail_first_enabled() -> bool {
     true
 }
 

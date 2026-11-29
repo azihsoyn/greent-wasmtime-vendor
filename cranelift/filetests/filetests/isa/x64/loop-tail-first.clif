@@ -1,0 +1,91 @@
+;; greent patch: two blocks of the loop go to the block that ends an iteration,
+;; which is emitted in front of the header and falls through to it.
+test compile precise-output
+set unwind_info=false
+set opt_level=speed
+target x86_64
+
+function %count(i64, i32) -> i32 {
+block0(v0: i64, v1: i32):
+    v2 = iconst.i32 0
+    jump block1(v2, v2)
+
+block1(v3: i32, v4: i32):
+    v5 = uextend.i64 v3
+    v6 = iadd v0, v5
+    v7 = load.i8 v6
+    brif v7, block2, block3(v4)
+
+block2:
+    v8 = iconst.i8 0
+    store v8, v6
+    v13 = iconst.i32 1
+    v9 = iadd v4, v13
+    jump block3(v9)
+
+block3(v10: i32):
+    v14 = iconst.i32 1
+    v11 = iadd v3, v14
+    v12 = icmp ult v11, v1
+    brif v12, block1(v11, v10), block4
+
+block4:
+    return v10
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   uninit  %r8
+;   xorl %r8d, %r8d
+;   movq %r8, %rax
+;   jmp     label1
+; block4:
+;   leal 1(%r8), %r8d
+;   cmpl %esi, %r8d
+;   jb      label5; j label6
+; block5:
+;   jmp     label1
+; block1:
+;   movl %r8d, %ecx
+;   movzbq (%rdi, %rcx), %rdx
+;   testb %dl, %dl
+;   jnz     label3; j label2
+; block2:
+;   jmp     label4
+; block3:
+;   movb $0x0, (%rdi, %rcx)
+;   leal 1(%rax), %eax
+;   jmp     label4
+; block6:
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   xorl %r8d, %r8d
+;   movq %r8, %rax
+;   jmp 0x1f
+; block2: ; offset 0xf
+;   addl $1, %r8d
+;   cmpl %esi, %r8d
+;   jae 0x3e
+; block3: ; offset 0x1f
+;   movl %r8d, %ecx
+;   movzbq (%rdi, %rcx), %rdx ; trap: heap_oob
+;   testb %dl, %dl
+;   je 0xf
+; block4: ; offset 0x2f
+;   movb $0, (%rdi, %rcx) ; trap: heap_oob
+;   addl $1, %eax
+;   jmp 0xf
+; block5: ; offset 0x3e
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
