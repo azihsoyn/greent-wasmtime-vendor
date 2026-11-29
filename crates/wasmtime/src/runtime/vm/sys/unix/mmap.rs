@@ -3,6 +3,28 @@ use crate::runtime::vm::{HostAlignedByteCount, SendSyncPtr};
 use rustix::mm::{MprotectFlags, mprotect};
 use std::ops::Range;
 use std::ptr::{self, NonNull};
+
+// greent patch: an address the next reservation on this thread asks for (a
+// hint, not MAP_FIXED: the kernel may place it elsewhere), or 0.
+#[cfg(feature = "std")]
+std::thread_local! {
+    static RESERVE_HINT: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+/// greent patch: see `SharedMemory::new_with_address_hint`.
+pub fn set_reserve_hint(addr: usize) {
+    #[cfg(feature = "std")]
+    RESERVE_HINT.with(|h| h.set(addr));
+    #[cfg(not(feature = "std"))]
+    let _ = addr;
+}
+
+fn take_reserve_hint() -> usize {
+    #[cfg(feature = "std")]
+    return RESERVE_HINT.with(|h| h.replace(0));
+    #[cfg(not(feature = "std"))]
+    0
+}
 #[cfg(feature = "std")]
 use std::{fs::File, path::Path};
 
@@ -57,9 +79,10 @@ impl Mmap {
     }
 
     pub fn reserve(size: HostAlignedByteCount) -> Result<Self> {
+        let hint = take_reserve_hint();
         let ptr = unsafe {
             rustix::mm::mmap_anonymous(
-                ptr::null_mut(),
+                hint as *mut core::ffi::c_void,
                 size.byte_count(),
                 rustix::mm::ProtFlags::empty(),
                 // Astute readers might be wondering why a function called "reserve" passes in a

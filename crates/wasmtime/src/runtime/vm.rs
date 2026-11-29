@@ -71,6 +71,15 @@ mod send_sync_ptr;
 mod stack_switching;
 mod store_box;
 mod sys;
+
+/// greent patch: the next memory reservation on this thread asks the kernel
+/// for `addr` (see `SharedMemory::new_with_address_hint`). Unix only.
+pub fn set_reserve_hint(addr: usize) {
+    #[cfg(all(unix, not(miri)))]
+    sys::mmap::set_reserve_hint(addr);
+    #[cfg(not(all(unix, not(miri))))]
+    let _ = addr;
+}
 mod table;
 #[cfg(feature = "gc")]
 mod throw;
