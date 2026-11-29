@@ -3588,6 +3588,11 @@
         (side_effect
          (x64_xor_mem ty (to_amode flags addr offset) src2))))
 
+;; Rules for `prefetch` ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(rule (lower (prefetch (mem_flags_data flags) address offset))
+      (side_effect (x64_prefetcht0_m (to_amode flags address offset))))
+
 ;; Rules for `fence` ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (rule (lower (fence))

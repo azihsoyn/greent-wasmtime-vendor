@@ -3474,6 +3474,25 @@ pub(crate) fn define(
 
     ig.push(
         Inst::new(
+            "prefetch",
+            r#"
+        A hint that the memory at ``p + Offset`` will be read soon.
+
+        It loads nothing into a register and never traps, whatever the address:
+        a backend may emit a prefetch instruction or nothing at all.
+        "#,
+            &formats.load,
+        )
+        .operands_in(&[
+            Operand::new("MemFlags", &imm.memflags),
+            Operand::new("p", iAddr),
+            Operand::new("Offset", &imm.offset32).with_doc("Byte offset from base address"),
+        ])
+        .other_side_effects(),
+    );
+
+    ig.push(
+        Inst::new(
             "fence",
             r#"
         A memory fence.  This must provide ordering to ensure that, at a minimum, neither loads

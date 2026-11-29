@@ -2348,13 +2348,32 @@ impl<'a, 'func, 'module_env> Call<'a, 'func, 'module_env> {
             .special_param(ArgumentPurpose::VMContext)
             .unwrap();
 
-        // greent patch: Cranelift has no prefetch instruction, so the hint
-        // compiles to nothing (see `Module::is_greent_prefetch`).
+        // greent patch: the hint becomes a prefetch of memory 0 at the address
+        // (see `Module::is_greent_prefetch`). A prefetch never faults, and the
+        // base plus a 32-bit address stays within 4 GiB of the base, so there
+        // is no bounds check.
         if self.env.module.is_greent_prefetch(callee_index)
             && self.builder.func.dfg.signatures[sig_ref].returns.is_empty()
             && wasm_call_args.len() == 1
             && self.builder.func.dfg.value_type(wasm_call_args[0]) == ir::types::I32
         {
+            let memory = MemoryIndex::from_u32(0);
+            if self
+                .env
+                .module
+                .memories
+                .get(memory)
+                .is_some_and(|m| m.idx_type == IndexType::I32)
+            {
+                let heap = self.env.get_or_create_heap(self.builder.func, memory);
+                let base_chain = self.env.heaps()[heap].base.clone();
+                let pointer_type = self.env.pointer_type();
+                let mut pos = self.builder.cursor();
+                let base = base_chain.emit(&mut pos, caller_vmctx);
+                let index = pos.ins().uextend(pointer_type, wasm_call_args[0]);
+                let addr = pos.ins().iadd(base, index);
+                pos.ins().prefetch(ir::MemFlagsData::trusted(), addr, 0);
+            }
             return Ok(Reachability::Reachable(SmallVec::new()));
         }
 
