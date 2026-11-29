@@ -204,6 +204,11 @@ pub struct Lower<'func, I: VCodeInst> {
     /// Actual uses of each SSA value so far, incremented while lowering.
     value_lowered_uses: SecondaryMap<Value, u32>,
 
+    /// greent patch (on unless `GREENT_CRANELIFT_EDGE_SINK=0`): block-call arguments of the
+    /// critical-edge block being lowered whose definitions were lowered into
+    /// that edge block instead of the predecessor.
+    edge_sunk: FxHashMap<Value, ValueRegs<Reg>>,
+
     /// "Opportunistic defs" of values: when lowering an instruction that
     /// incidentally computes another value (e.g., a branch that directly
     /// consumes the flags of an `uadd_overflow` also computes the sum), we
@@ -506,6 +511,7 @@ impl<'func, I: VCodeInst> Lower<'func, I> {
             side_effect_inst_entry_colors,
             value_ir_uses,
             value_lowered_uses: SecondaryMap::default(),
+            edge_sunk: FxHashMap::default(),
             opportunistic_defs: FxHashMap::default(),
             inst_sunk: FxHashSet::default(),
             cur_scan_entry_color: None,
@@ -1163,6 +1169,75 @@ impl<'func, I: VCodeInst> Lower<'func, I> {
         }
     }
 
+    /// greent patch (on unless `GREENT_CRANELIFT_EDGE_SINK=0`): lower the definitions of
+    /// this critical-edge block's arguments here, when only this edge needs
+    /// them: constants (cheap to rematerialize), and single-use integer ALU
+    /// ops of the predecessor. Otherwise a `br_table` computes, and when the
+    /// target's parameter is spilled stores, every edge's arguments before
+    /// branching (e.g. an interpreter's dispatch for one opcode's target).
+    fn sink_into_edge<B: LowerBackend<MInst = I>>(
+        &mut self,
+        backend: &B,
+        bindex: BlockIndex,
+    ) -> CodegenResult<()> {
+        let LoweredBlock::CriticalEdge { pred, succ_idx, .. } =
+            self.vcode.block_order().lowered_order()[bindex.index()]
+        else {
+            return Ok(());
+        };
+        let branch_inst = self.f.layout.last_inst(pred).unwrap();
+        let block_call = self.f.dfg.insts[branch_inst]
+            .branch_destination(&self.f.dfg.jump_tables, &self.f.dfg.exception_tables)
+            [succ_idx as usize];
+        let args: SmallVec<[Value; 8]> = block_call
+            .args(&self.f.dfg.value_lists)
+            .filter_map(|arg| match arg {
+                BlockArg::Value(v) => Some(v),
+                _ => None,
+            })
+            .collect();
+        for arg in args {
+            if self.edge_sunk.contains_key(&arg) {
+                continue;
+            }
+            let ValueDef::Result(inst, 0) = self.f.dfg.value_def(arg) else {
+                continue;
+            };
+            if self.f.dfg.inst_results(inst).len() != 1
+                || has_lowering_side_effect(self.f, inst)
+                || self.inst_sunk.contains(&inst)
+            {
+                continue;
+            }
+            use crate::ir::Opcode::*;
+            let sink = match self.f.dfg.insts[inst].opcode() {
+                Iconst | F32const | F64const => true,
+                Iadd | Isub | Band | Bor | Bxor | Bnot | Ineg | Ishl | Ushr | Sshr | Uextend
+                | Sextend | Ireduce => {
+                    self.value_ir_uses[arg] == ValueUseState::Once
+                        && self.f.layout.inst_block(inst) == Some(pred)
+                }
+                _ => false,
+            };
+            if !sink {
+                continue;
+            }
+            // No current instruction: nothing may be recorded as an
+            // opportunistic def of the predecessor's values.
+            self.cur_inst = None;
+            let Some(out) = backend.lower(self, inst) else {
+                return Err(CodegenError::Unsupported(format!(
+                    "should be implemented in ISLE: inst = `{}`",
+                    self.f.dfg.display_inst(inst),
+                )));
+            };
+            self.edge_sunk.insert(arg, out[0]);
+            let loc = self.srcloc(inst);
+            self.finish_ir_inst(loc);
+        }
+        Ok(())
+    }
+
     fn collect_branch_and_targets(
         &self,
         bindex: BlockIndex,
@@ -1220,7 +1295,10 @@ impl<'func, I: VCodeInst> Lower<'func, I> {
             match arg {
                 BlockArg::Value(arg) => {
                     debug_assert!(self.f.dfg.value_is_real(arg));
-                    let regs = self.put_value_in_regs(arg);
+                    let regs = match self.edge_sunk.get(&arg) {
+                        Some(&regs) => regs,
+                        None => self.put_value_in_regs(arg),
+                    };
                     buffer.extend_from_slice(regs.regs());
                 }
                 BlockArg::TryCallRet(i) => {
@@ -1326,7 +1404,11 @@ impl<'func, I: VCodeInst> Lower<'func, I> {
                 let succ = self.vcode.block_order().succ_indices(bindex).1[0];
                 self.emit(I::gen_jump(MachLabel::from_block(succ)));
                 self.finish_ir_inst(Default::default());
+                if edge_sink_enabled() {
+                    self.sink_into_edge(backend, bindex)?;
+                }
                 self.lower_branch_blockparam_args(bindex);
+                self.edge_sunk.clear();
             }
 
             // Original block body.
@@ -1856,4 +1938,15 @@ mod tests {
         assert_eq!(uses[v5], ValueUseState::Unused); // use counted against first def.
         assert_eq!(uses[v6], ValueUseState::Once);
     }
+}
+
+#[cfg(feature = "std")]
+fn edge_sink_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_EDGE_SINK").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn edge_sink_enabled() -> bool {
+    true
 }

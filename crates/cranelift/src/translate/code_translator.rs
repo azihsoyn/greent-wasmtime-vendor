@@ -582,7 +582,7 @@ pub fn translate_operator(
                         frame.set_branched_to_exit();
                         frame.br_destination()
                     };
-                    data.push(builder.func.dfg.block_call(block, &[]));
+                    data.push(block);
                 }
                 let block = {
                     let i = environ.stacks.control_stack.len() - 1 - (default as usize);
@@ -590,9 +590,7 @@ pub fn translate_operator(
                     frame.set_branched_to_exit();
                     frame.br_destination()
                 };
-                let block = builder.func.dfg.block_call(block, &[]);
-                let jt = builder.create_jump_table(JumpTableData::new(block, &data));
-                builder.ins().br_table(val, jt);
+                emit_br_table(builder, val, &data, block);
             } else {
                 // Here we have jump arguments, but Cranelift's br_table doesn't support them
                 // We then proceed to split the edges going out of the br_table
@@ -609,7 +607,7 @@ pub fn translate_operator(
                             *entry.insert(block)
                         }
                     };
-                    data.push(builder.func.dfg.block_call(branch_block, &[]));
+                    data.push(branch_block);
                 }
                 let default_branch_block = match dest_block_map.entry(default as usize) {
                     hash_map::Entry::Occupied(entry) => *entry.get(),
@@ -619,9 +617,7 @@ pub fn translate_operator(
                         *entry.insert(block)
                     }
                 };
-                let default_branch_block = builder.func.dfg.block_call(default_branch_block, &[]);
-                let jt = builder.create_jump_table(JumpTableData::new(default_branch_block, &data));
-                builder.ins().br_table(val, jt);
+                emit_br_table(builder, val, &data, default_branch_block);
                 for (depth, dest_block) in dest_block_sequence {
                     builder.switch_to_block(dest_block);
                     builder.seal_block(dest_block);
@@ -4770,4 +4766,61 @@ fn create_catch_block(
     canonicalise_then_jump(environ, builder, br_destination, &params);
 
     Ok(block)
+}
+
+/// greent patch (on unless `GREENT_CRANELIFT_SMALL_BR_TABLE=0`): the most compares a
+/// `br_table` becomes instead of a jump table.
+const SMALL_BR_TABLE_MAX_COMPARES: usize = 3;
+
+fn small_br_table_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("GREENT_CRANELIFT_SMALL_BR_TABLE").is_none_or(|v| v != "0")
+    })
+}
+
+/// Emits `br_table val, default, targets`, or, when the targets form at most
+/// `SMALL_BR_TABLE_MAX_COMPARES` runs of equal blocks before the default's,
+/// one unsigned compare and conditional branch per run (greent patch): a
+/// jump table's indirect branch predicts worse than a few conditional
+/// branches (a `switch` over a state variable in a loop).
+fn emit_br_table(builder: &mut FunctionBuilder, val: Value, targets: &[ir::Block], default: ir::Block) {
+    if small_br_table_enabled() {
+        // (end, block): indices below `end` and at or above the previous end
+        // go to `block`.
+        let mut runs: SmallVec<[(usize, ir::Block); 4]> = SmallVec::new();
+        for (i, &block) in targets.iter().enumerate() {
+            match runs.last_mut() {
+                Some((end, last)) if *last == block => *end = i + 1,
+                _ => runs.push((i + 1, block)),
+            }
+            // Too many already: popping the default's run below (adjacent
+            // runs differ, so at most one) still leaves too many.
+            if runs.len() > SMALL_BR_TABLE_MAX_COMPARES + 1 {
+                break;
+            }
+        }
+        while runs.last().is_some_and(|&(_, block)| block == default) {
+            runs.pop();
+        }
+        if runs.len() <= SMALL_BR_TABLE_MAX_COMPARES {
+            for (end, block) in runs {
+                let end = i64::try_from(end).unwrap();
+                let below = builder.ins().icmp_imm_u(IntCC::UnsignedLessThan, val, end);
+                let next = builder.create_block();
+                builder.ins().brif(below, block, &[], next, &[]);
+                builder.seal_block(next);
+                builder.switch_to_block(next);
+            }
+            builder.ins().jump(default, &[]);
+            return;
+        }
+    }
+    let data: Vec<_> = targets
+        .iter()
+        .map(|&block| builder.func.dfg.block_call(block, &[]))
+        .collect();
+    let default = builder.func.dfg.block_call(default, &[]);
+    let jt = builder.create_jump_table(JumpTableData::new(default, &data));
+    builder.ins().br_table(val, jt);
 }
