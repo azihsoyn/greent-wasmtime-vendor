@@ -16,6 +16,7 @@ use alloc::vec::Vec;
 ///         val_type: ValType::I32,
 ///         mutable: false,
 ///         shared: false,
+///         thread_local: false,
 ///     },
 ///     &ConstExpr::i32_const(42),
 /// );
@@ -84,6 +85,8 @@ pub struct GlobalType {
     pub mutable: bool,
     /// Whether this global is shared or not.
     pub shared: bool,
+    /// Whether this global is thread-local (shared-everything-threads).
+    pub thread_local: bool,
 }
 
 impl Encode for GlobalType {
@@ -95,6 +98,9 @@ impl Encode for GlobalType {
         }
         if self.shared {
             flag |= 0b10;
+        }
+        if self.thread_local {
+            flag |= 0b100;
         }
         sink.push(flag);
     }

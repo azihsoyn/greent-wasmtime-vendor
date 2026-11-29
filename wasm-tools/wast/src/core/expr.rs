@@ -1044,6 +1044,20 @@ instructions! {
         #[custom_encode]
         array_atomic_rmw_cmpxchg(Ordered<Index<'a>>) : "array.atomic.rmw.cmpxchg",
         ref_i31_shared : "ref.i31_shared",
+        #[custom_encode]
+        struct_wait(StructAccess<'a>) : "struct.wait",
+        waitqueue_notify : "waitqueue.notify",
+        waitqueue_new : "waitqueue.new",
+        #[custom_encode]
+        array_wait(Index<'a>) : "array.wait",
+        #[custom_encode]
+        global_wait(Index<'a>) : "global.wait",
+        #[custom_encode]
+        table_wait(Index<'a>) : "table.wait",
+        #[custom_encode]
+        memory_wait32(MemoryArg<'a>) : "memory.wait32",
+        #[custom_encode]
+        memory_wait64(MemoryArg<'a>) : "memory.wait64",
 
         // proposal: simd
         //

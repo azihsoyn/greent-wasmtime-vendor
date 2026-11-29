@@ -906,7 +906,10 @@ impl Module {
                     Extern => {
                         add_abstract(&mut choices, &[NoExtern]);
                     }
-                    Exn | NoExn | None | NoExtern | NoFunc | Cont | NoCont => {}
+                    Waitqueue => {
+                        add_abstract(&mut choices, &[NoWaitqueue]);
+                    }
+                    Exn | NoExn | None | NoExtern | NoFunc | Cont | NoCont | NoWaitqueue => {}
                 }
             }
             HT::Concrete(idx) => {
@@ -1048,7 +1051,10 @@ impl Module {
                     NoCont => {
                         add_abstract(&mut choices, &[Cont]);
                     }
-                    Exn | Any | Func | Extern | Cont => {}
+                    NoWaitqueue => {
+                        add_abstract(&mut choices, &[Waitqueue]);
+                    }
+                    Exn | Any | Func | Extern | Cont | Waitqueue => {}
                 }
             }
             HT::Concrete(mut idx) => {
@@ -2119,6 +2125,7 @@ impl Module {
             val_type,
             mutable: u.arbitrary()?,
             shared,
+            thread_local: false,
         })
     }
 
