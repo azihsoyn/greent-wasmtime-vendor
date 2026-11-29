@@ -949,6 +949,15 @@
 
 ;;;; Rules for `imul` ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
+;; greent patch (on unless `GREENT_CRANELIFT_MUL_ADD=0`): multiply by 2^k + 1
+;; with one add of a shifted register, instead of building the constant and
+;; multiplying.
+(rule 10 (lower (imul (ty_32_or_64 ty) x (u64_from_iconst c)))
+      (if-let amt (mul_add_shift ty c))
+      (add_shift ty x x amt))
+(decl pure partial mul_add_shift (Type u64) ShiftOpAndAmt)
+(extern constructor mul_add_shift mul_add_shift)
+
 ;; `i64` and smaller.
 (rule imul_base_case -3 (lower (imul (ty_int_ref_scalar_64_extract ty) x y))
       (madd ty x y (zero_reg)))
