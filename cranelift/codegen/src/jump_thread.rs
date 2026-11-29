@@ -8,6 +8,10 @@
 //!
 //! A small block holds only `iconst`s and a `jump` or `brif`. Off with
 //! `GREENT_CRANELIFT_JUMP_THREADING=0`.
+//!
+//! One that ends in a `jump` may also hold `select`s on its parameters. Jumps
+//! that pass constants for these are threaded, and the `select`s go away. Off
+//! with `GREENT_CRANELIFT_THREAD_SELECT=0`.
 
 use crate::cursor::{Cursor, FuncCursor};
 use crate::ir::{
@@ -19,6 +23,8 @@ use crate::{FxHashMap, FxHashSet};
 
 /// At most this many `iconst`s in a block that is threaded through.
 const MAX_CONSTS: usize = 4;
+/// At most this many `select`s.
+const MAX_SELECTS: usize = 2;
 /// Rounds over the function; each round threads every jump once.
 const MAX_ROUNDS: usize = 8;
 
@@ -31,6 +37,17 @@ fn enabled() -> bool {
     {
         true
     }
+}
+
+#[cfg(feature = "std")]
+fn selects_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_THREAD_SELECT").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn selects_enabled() -> bool {
+    true
 }
 
 /// Blocks reachable from the entry. Earlier rounds leave unreachable blocks
@@ -86,6 +103,8 @@ struct Small {
     /// to its targets (Wasm's `local.tee` before a `br_if`).
     chain: Vec<Inst>,
     test: Option<(Value, bool)>,
+    /// The block's `select`s, and the parameter that each one tests.
+    selects: Vec<(Inst, Value)>,
 }
 
 fn small_block(
@@ -141,6 +160,7 @@ fn small_block(
         test = Some((v, neg));
     }
     let mut consts = Vec::new();
+    let mut selects = Vec::new();
     for inst in func.layout.block_insts(block) {
         if inst == term {
             break;
@@ -157,10 +177,27 @@ fn small_block(
             {
                 consts.push(inst)
             }
+            // `select`s that test a parameter, in a block that ends in a
+            // `jump`: a copy where the parameter is a constant is one of the
+            // two values.
+            InstructionData::Ternary {
+                opcode: Opcode::Select,
+                args: [c, ..],
+            } if test.is_none()
+                && selects.len() < MAX_SELECTS
+                && selects_enabled()
+                && !elsewhere.contains(&func.dfg.first_result(inst)) =>
+            {
+                let c = func.dfg.resolve_aliases(c);
+                if !func.dfg.block_params(block).contains(&c) {
+                    return None;
+                }
+                selects.push((inst, c));
+            }
             _ => return None,
         }
     }
-    Some(Small { term, consts, chain, test })
+    Some(Small { term, consts, chain, test, selects })
 }
 
 fn values_of(call: &BlockCall, func: &Function) -> Option<Vec<Value>> {
@@ -206,7 +243,7 @@ pub fn do_jump_threading(func: &mut Function) -> bool {
             if target == pred || Some(target) == entry {
                 continue;
             }
-            let Some(Small { term, consts, chain, test }) = small_block(func, target, &elsewhere) else {
+            let Some(Small { term, consts, chain, test, selects }) = small_block(func, target, &elsewhere) else {
                 continue;
             };
             let Some(args) = values_of(&destination, func) else {
@@ -220,6 +257,9 @@ pub fn do_jump_threading(func: &mut Function) -> bool {
                 .copied()
                 .zip(args)
                 .collect();
+            if selects.iter().any(|(_, c)| constant(func, map[c]).is_none()) {
+                continue;
+            }
             let mut pos = FuncCursor::new(func).at_inst(jump);
             for c in &consts {
                 let InstructionData::UnaryImm { imm, .. } = pos.func.dfg.insts[*c] else {
@@ -230,7 +270,7 @@ pub fn do_jump_threading(func: &mut Function) -> bool {
                 let new = pos.ins().iconst(ty, imm);
                 map.insert(old, new);
             }
-            for &i in chain.iter().rev() {
+            for &i in selects.iter().map(|(i, _)| i).chain(chain.iter().rev()) {
                 let old = pos.func.dfg.first_result(i);
                 let copy = pos.func.dfg.clone_inst(i);
                 let args: Vec<_> = pos
