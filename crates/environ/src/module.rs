@@ -581,6 +581,21 @@ impl Module {
         }
     }
 
+    /// greent patch: whether function `f` is the import `greent.prefetch`, a
+    /// hint to load the linear memory at its address into the cache. It has no
+    /// effect a program can observe, so a compiler may turn a direct call to it
+    /// into a prefetch instruction, or into nothing.
+    pub fn is_greent_prefetch(&self, f: FuncIndex) -> bool {
+        let pool = &self.strings;
+        self.initializers.iter().any(|i| match i {
+            Initializer::Import { name, field, index } => {
+                *index == EntityIndex::Function(f)
+                    && &pool[*name] == "greent"
+                    && &pool[*field] == "prefetch"
+            }
+        })
+    }
+
     /// Returns an iterator of all the imports in this module, along with their
     /// module name, field name, and type that's being imported.
     pub fn imports(&self) -> impl ExactSizeIterator<Item = (&str, &str, EntityType)> {

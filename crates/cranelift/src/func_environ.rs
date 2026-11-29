@@ -2347,6 +2347,16 @@ impl<'a, 'func, 'module_env> Call<'a, 'func, 'module_env> {
             .special_param(ArgumentPurpose::VMContext)
             .unwrap();
 
+        // greent patch: Cranelift has no prefetch instruction, so the hint
+        // compiles to nothing (see `Module::is_greent_prefetch`).
+        if self.env.module.is_greent_prefetch(callee_index)
+            && self.builder.func.dfg.signatures[sig_ref].returns.is_empty()
+            && wasm_call_args.len() == 1
+            && self.builder.func.dfg.value_type(wasm_call_args[0]) == ir::types::I32
+        {
+            return Ok(Reachability::Reachable(SmallVec::new()));
+        }
+
         if let Some(def_func_index) = self.env.module.defined_func_index(callee_index) {
             self.direct_call_defined_function(
                 wasm_call_args,
