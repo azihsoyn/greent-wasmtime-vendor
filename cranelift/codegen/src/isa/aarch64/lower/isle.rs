@@ -316,6 +316,15 @@ impl Context for IsleContext<'_, '_, MInst, AArch64Backend> {
         if n == 0 { None } else { Imm12::maybe_from_u64(n) }
     }
 
+    /// greent patch: `k`, when `c` is 2^k + 1.
+    fn mul_add_shift(&mut self, ty: Type, c: u64) -> Option<ShiftOpAndAmt> {
+        let shifted = c.checked_sub(1)?;
+        if !mul_add_enabled() || shifted < 2 || !shifted.is_power_of_two() {
+            return None;
+        }
+        self.lshl_from_u64(ty, shifted.trailing_zeros().into())
+    }
+
     fn mask_mov_enabled(&mut self) -> bool {
         mask_mov_enabled()
     }
@@ -1177,6 +1186,17 @@ fn store_zero_enabled() -> bool {
 
 #[cfg(not(feature = "std"))]
 fn store_zero_enabled() -> bool {
+    true
+}
+
+#[cfg(feature = "std")]
+fn mul_add_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_MUL_ADD").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn mul_add_enabled() -> bool {
     true
 }
 

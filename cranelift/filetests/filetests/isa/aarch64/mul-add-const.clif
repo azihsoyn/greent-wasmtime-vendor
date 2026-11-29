@@ -1,0 +1,97 @@
+test compile precise-output
+set unwind_info=false
+target aarch64
+
+;; greent patch: a multiply by 2^k + 1 is an add of a shifted register.
+
+function %mul3(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 3
+  v2 = imul v0, v1
+  return v2
+}
+
+; VCode:
+; block0:
+;   add w0, w0, w0, LSL 1
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   add w0, w0, w0, lsl #1
+;   ret
+
+function %mul9(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 9
+  v2 = imul v0, v1
+  return v2
+}
+
+; VCode:
+; block0:
+;   add x0, x0, x0, LSL 3
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   add x0, x0, x0, lsl #3
+;   ret
+
+function %mul_2_16_1(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 65537
+  v2 = imul v0, v1
+  return v2
+}
+
+; VCode:
+; block0:
+;   add x0, x0, x0, LSL 16
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   add x0, x0, x0, lsl #16
+;   ret
+
+;; These would take two instructions, as many as a `mov` and a `mul`.
+
+function %mul6(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 6
+  v2 = imul v0, v1
+  return v2
+}
+
+; VCode:
+; block0:
+;   movz w3, #6
+;   madd w0, w0, w3, wzr
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mov w3, #6
+;   mul w0, w0, w3
+;   ret
+
+function %mul7(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 7
+  v2 = imul v0, v1
+  return v2
+}
+
+; VCode:
+; block0:
+;   movz x3, #7
+;   madd x0, x0, x3, xzr
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mov x3, #7
+;   mul x0, x0, x3
+;   ret
+

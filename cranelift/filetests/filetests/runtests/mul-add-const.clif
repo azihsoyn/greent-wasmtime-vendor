@@ -1,0 +1,579 @@
+test interpret
+test run
+target aarch64
+target x86_64
+
+;; greent patch: multiplies by 2^k + 1, which arm64 does with one add of a shifted
+;; register, and by other constants.
+
+function %mul_2_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0x2
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_2_i32(0x0) == 0x0
+; run: %mul_2_i32(0x1) == 0x2
+; run: %mul_2_i32(0x7) == 0xe
+; run: %mul_2_i32(0xffffffff) == 0xfffffffe
+; run: %mul_2_i32(0x80000000) == 0x0
+; run: %mul_2_i32(0x9abcdef1) == 0x3579bde2
+
+function %mul_3_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0x3
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_3_i32(0x0) == 0x0
+; run: %mul_3_i32(0x1) == 0x3
+; run: %mul_3_i32(0x7) == 0x15
+; run: %mul_3_i32(0xffffffff) == 0xfffffffd
+; run: %mul_3_i32(0x80000000) == 0x80000000
+; run: %mul_3_i32(0x9abcdef1) == 0xd0369cd3
+
+function %mul_5_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0x5
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_5_i32(0x0) == 0x0
+; run: %mul_5_i32(0x1) == 0x5
+; run: %mul_5_i32(0x7) == 0x23
+; run: %mul_5_i32(0xffffffff) == 0xfffffffb
+; run: %mul_5_i32(0x80000000) == 0x80000000
+; run: %mul_5_i32(0x9abcdef1) == 0x5b05ab5
+
+function %mul_6_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0x6
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_6_i32(0x0) == 0x0
+; run: %mul_6_i32(0x1) == 0x6
+; run: %mul_6_i32(0x7) == 0x2a
+; run: %mul_6_i32(0xffffffff) == 0xfffffffa
+; run: %mul_6_i32(0x80000000) == 0x0
+; run: %mul_6_i32(0x9abcdef1) == 0xa06d39a6
+
+function %mul_7_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0x7
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_7_i32(0x0) == 0x0
+; run: %mul_7_i32(0x1) == 0x7
+; run: %mul_7_i32(0x7) == 0x31
+; run: %mul_7_i32(0xffffffff) == 0xfffffff9
+; run: %mul_7_i32(0x80000000) == 0x80000000
+; run: %mul_7_i32(0x9abcdef1) == 0x3b2a1897
+
+function %mul_9_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0x9
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_9_i32(0x0) == 0x0
+; run: %mul_9_i32(0x1) == 0x9
+; run: %mul_9_i32(0x7) == 0x3f
+; run: %mul_9_i32(0xffffffff) == 0xfffffff7
+; run: %mul_9_i32(0x80000000) == 0x80000000
+; run: %mul_9_i32(0x9abcdef1) == 0x70a3d679
+
+function %mul_a_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0xa
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_a_i32(0x0) == 0x0
+; run: %mul_a_i32(0x1) == 0xa
+; run: %mul_a_i32(0x7) == 0x46
+; run: %mul_a_i32(0xffffffff) == 0xfffffff6
+; run: %mul_a_i32(0x80000000) == 0x0
+; run: %mul_a_i32(0x9abcdef1) == 0xb60b56a
+
+function %mul_b_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0xb
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_b_i32(0x0) == 0x0
+; run: %mul_b_i32(0x1) == 0xb
+; run: %mul_b_i32(0x7) == 0x4d
+; run: %mul_b_i32(0xffffffff) == 0xfffffff5
+; run: %mul_b_i32(0x80000000) == 0x80000000
+; run: %mul_b_i32(0x9abcdef1) == 0xa61d945b
+
+function %mul_c_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0xc
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_c_i32(0x0) == 0x0
+; run: %mul_c_i32(0x1) == 0xc
+; run: %mul_c_i32(0x7) == 0x54
+; run: %mul_c_i32(0xffffffff) == 0xfffffff4
+; run: %mul_c_i32(0x80000000) == 0x0
+; run: %mul_c_i32(0x9abcdef1) == 0x40da734c
+
+function %mul_e_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0xe
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_e_i32(0x0) == 0x0
+; run: %mul_e_i32(0x1) == 0xe
+; run: %mul_e_i32(0x7) == 0x62
+; run: %mul_e_i32(0xffffffff) == 0xfffffff2
+; run: %mul_e_i32(0x80000000) == 0x0
+; run: %mul_e_i32(0x9abcdef1) == 0x7654312e
+
+function %mul_f_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0xf
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_f_i32(0x0) == 0x0
+; run: %mul_f_i32(0x1) == 0xf
+; run: %mul_f_i32(0x7) == 0x69
+; run: %mul_f_i32(0xffffffff) == 0xfffffff1
+; run: %mul_f_i32(0x80000000) == 0x80000000
+; run: %mul_f_i32(0x9abcdef1) == 0x1111101f
+
+function %mul_11_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0x11
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_11_i32(0x0) == 0x0
+; run: %mul_11_i32(0x1) == 0x11
+; run: %mul_11_i32(0x7) == 0x77
+; run: %mul_11_i32(0xffffffff) == 0xffffffef
+; run: %mul_11_i32(0x80000000) == 0x80000000
+; run: %mul_11_i32(0x9abcdef1) == 0x468ace01
+
+function %mul_18_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0x18
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_18_i32(0x0) == 0x0
+; run: %mul_18_i32(0x1) == 0x18
+; run: %mul_18_i32(0x7) == 0xa8
+; run: %mul_18_i32(0xffffffff) == 0xffffffe8
+; run: %mul_18_i32(0x80000000) == 0x0
+; run: %mul_18_i32(0x9abcdef1) == 0x81b4e698
+
+function %mul_1f_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0x1f
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_1f_i32(0x0) == 0x0
+; run: %mul_1f_i32(0x1) == 0x1f
+; run: %mul_1f_i32(0x7) == 0xd9
+; run: %mul_1f_i32(0xffffffff) == 0xffffffe1
+; run: %mul_1f_i32(0x80000000) == 0x80000000
+; run: %mul_1f_i32(0x9abcdef1) == 0xbcdeff2f
+
+function %mul_21_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0x21
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_21_i32(0x0) == 0x0
+; run: %mul_21_i32(0x1) == 0x21
+; run: %mul_21_i32(0x7) == 0xe7
+; run: %mul_21_i32(0xffffffff) == 0xffffffdf
+; run: %mul_21_i32(0x80000000) == 0x80000000
+; run: %mul_21_i32(0x9abcdef1) == 0xf258bd11
+
+function %mul_28_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0x28
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_28_i32(0x0) == 0x0
+; run: %mul_28_i32(0x1) == 0x28
+; run: %mul_28_i32(0x7) == 0x118
+; run: %mul_28_i32(0xffffffff) == 0xffffffd8
+; run: %mul_28_i32(0x80000000) == 0x0
+; run: %mul_28_i32(0x9abcdef1) == 0x2d82d5a8
+
+function %mul_7fffffff_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0x7fffffff
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_7fffffff_i32(0x0) == 0x0
+; run: %mul_7fffffff_i32(0x1) == 0x7fffffff
+; run: %mul_7fffffff_i32(0x7) == 0x7ffffff9
+; run: %mul_7fffffff_i32(0xffffffff) == 0x80000001
+; run: %mul_7fffffff_i32(0x80000000) == 0x80000000
+; run: %mul_7fffffff_i32(0x9abcdef1) == 0xe543210f
+
+function %mul_80000001_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0x80000001
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_80000001_i32(0x0) == 0x0
+; run: %mul_80000001_i32(0x1) == 0x80000001
+; run: %mul_80000001_i32(0x7) == 0x80000007
+; run: %mul_80000001_i32(0xffffffff) == 0x7fffffff
+; run: %mul_80000001_i32(0x80000000) == 0x80000000
+; run: %mul_80000001_i32(0x9abcdef1) == 0x1abcdef1
+
+function %mul_ffffffff_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0xffffffff
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_ffffffff_i32(0x0) == 0x0
+; run: %mul_ffffffff_i32(0x1) == 0xffffffff
+; run: %mul_ffffffff_i32(0x7) == 0xfffffff9
+; run: %mul_ffffffff_i32(0xffffffff) == 0x1
+; run: %mul_ffffffff_i32(0x80000000) == 0x80000000
+; run: %mul_ffffffff_i32(0x9abcdef1) == 0x6543210f
+
+function %mul_c0000000_i32(i32) -> i32 {
+block0(v0: i32):
+  v1 = iconst.i32 0xc0000000
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_c0000000_i32(0x0) == 0x0
+; run: %mul_c0000000_i32(0x1) == 0xc0000000
+; run: %mul_c0000000_i32(0x7) == 0x40000000
+; run: %mul_c0000000_i32(0xffffffff) == 0x40000000
+; run: %mul_c0000000_i32(0x80000000) == 0x0
+; run: %mul_c0000000_i32(0x9abcdef1) == 0xc0000000
+
+function %mul_2_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0x2
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_2_i64(0x0) == 0x0
+; run: %mul_2_i64(0x1) == 0x2
+; run: %mul_2_i64(0x7) == 0xe
+; run: %mul_2_i64(0xffffffffffffffff) == 0xfffffffffffffffe
+; run: %mul_2_i64(0x8000000000000000) == 0x0
+; run: %mul_2_i64(0x123456789abcdef1) == 0x2468acf13579bde2
+
+function %mul_3_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0x3
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_3_i64(0x0) == 0x0
+; run: %mul_3_i64(0x1) == 0x3
+; run: %mul_3_i64(0x7) == 0x15
+; run: %mul_3_i64(0xffffffffffffffff) == 0xfffffffffffffffd
+; run: %mul_3_i64(0x8000000000000000) == 0x8000000000000000
+; run: %mul_3_i64(0x123456789abcdef1) == 0x369d0369d0369cd3
+
+function %mul_5_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0x5
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_5_i64(0x0) == 0x0
+; run: %mul_5_i64(0x1) == 0x5
+; run: %mul_5_i64(0x7) == 0x23
+; run: %mul_5_i64(0xffffffffffffffff) == 0xfffffffffffffffb
+; run: %mul_5_i64(0x8000000000000000) == 0x8000000000000000
+; run: %mul_5_i64(0x123456789abcdef1) == 0x5b05b05b05b05ab5
+
+function %mul_6_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0x6
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_6_i64(0x0) == 0x0
+; run: %mul_6_i64(0x1) == 0x6
+; run: %mul_6_i64(0x7) == 0x2a
+; run: %mul_6_i64(0xffffffffffffffff) == 0xfffffffffffffffa
+; run: %mul_6_i64(0x8000000000000000) == 0x0
+; run: %mul_6_i64(0x123456789abcdef1) == 0x6d3a06d3a06d39a6
+
+function %mul_7_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0x7
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_7_i64(0x0) == 0x0
+; run: %mul_7_i64(0x1) == 0x7
+; run: %mul_7_i64(0x7) == 0x31
+; run: %mul_7_i64(0xffffffffffffffff) == 0xfffffffffffffff9
+; run: %mul_7_i64(0x8000000000000000) == 0x8000000000000000
+; run: %mul_7_i64(0x123456789abcdef1) == 0x7f6e5d4c3b2a1897
+
+function %mul_9_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0x9
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_9_i64(0x0) == 0x0
+; run: %mul_9_i64(0x1) == 0x9
+; run: %mul_9_i64(0x7) == 0x3f
+; run: %mul_9_i64(0xffffffffffffffff) == 0xfffffffffffffff7
+; run: %mul_9_i64(0x8000000000000000) == 0x8000000000000000
+; run: %mul_9_i64(0x123456789abcdef1) == 0xa3d70a3d70a3d679
+
+function %mul_a_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0xa
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_a_i64(0x0) == 0x0
+; run: %mul_a_i64(0x1) == 0xa
+; run: %mul_a_i64(0x7) == 0x46
+; run: %mul_a_i64(0xffffffffffffffff) == 0xfffffffffffffff6
+; run: %mul_a_i64(0x8000000000000000) == 0x0
+; run: %mul_a_i64(0x123456789abcdef1) == 0xb60b60b60b60b56a
+
+function %mul_b_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0xb
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_b_i64(0x0) == 0x0
+; run: %mul_b_i64(0x1) == 0xb
+; run: %mul_b_i64(0x7) == 0x4d
+; run: %mul_b_i64(0xffffffffffffffff) == 0xfffffffffffffff5
+; run: %mul_b_i64(0x8000000000000000) == 0x8000000000000000
+; run: %mul_b_i64(0x123456789abcdef1) == 0xc83fb72ea61d945b
+
+function %mul_c_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0xc
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_c_i64(0x0) == 0x0
+; run: %mul_c_i64(0x1) == 0xc
+; run: %mul_c_i64(0x7) == 0x54
+; run: %mul_c_i64(0xffffffffffffffff) == 0xfffffffffffffff4
+; run: %mul_c_i64(0x8000000000000000) == 0x0
+; run: %mul_c_i64(0x123456789abcdef1) == 0xda740da740da734c
+
+function %mul_e_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0xe
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_e_i64(0x0) == 0x0
+; run: %mul_e_i64(0x1) == 0xe
+; run: %mul_e_i64(0x7) == 0x62
+; run: %mul_e_i64(0xffffffffffffffff) == 0xfffffffffffffff2
+; run: %mul_e_i64(0x8000000000000000) == 0x0
+; run: %mul_e_i64(0x123456789abcdef1) == 0xfedcba987654312e
+
+function %mul_f_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0xf
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_f_i64(0x0) == 0x0
+; run: %mul_f_i64(0x1) == 0xf
+; run: %mul_f_i64(0x7) == 0x69
+; run: %mul_f_i64(0xffffffffffffffff) == 0xfffffffffffffff1
+; run: %mul_f_i64(0x8000000000000000) == 0x8000000000000000
+; run: %mul_f_i64(0x123456789abcdef1) == 0x111111111111101f
+
+function %mul_11_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0x11
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_11_i64(0x0) == 0x0
+; run: %mul_11_i64(0x1) == 0x11
+; run: %mul_11_i64(0x7) == 0x77
+; run: %mul_11_i64(0xffffffffffffffff) == 0xffffffffffffffef
+; run: %mul_11_i64(0x8000000000000000) == 0x8000000000000000
+; run: %mul_11_i64(0x123456789abcdef1) == 0x3579be02468ace01
+
+function %mul_18_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0x18
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_18_i64(0x0) == 0x0
+; run: %mul_18_i64(0x1) == 0x18
+; run: %mul_18_i64(0x7) == 0xa8
+; run: %mul_18_i64(0xffffffffffffffff) == 0xffffffffffffffe8
+; run: %mul_18_i64(0x8000000000000000) == 0x0
+; run: %mul_18_i64(0x123456789abcdef1) == 0xb4e81b4e81b4e698
+
+function %mul_1f_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0x1f
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_1f_i64(0x0) == 0x0
+; run: %mul_1f_i64(0x1) == 0x1f
+; run: %mul_1f_i64(0x7) == 0xd9
+; run: %mul_1f_i64(0xffffffffffffffff) == 0xffffffffffffffe1
+; run: %mul_1f_i64(0x8000000000000000) == 0x8000000000000000
+; run: %mul_1f_i64(0x123456789abcdef1) == 0x3456789abcdeff2f
+
+function %mul_21_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0x21
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_21_i64(0x0) == 0x0
+; run: %mul_21_i64(0x1) == 0x21
+; run: %mul_21_i64(0x7) == 0xe7
+; run: %mul_21_i64(0xffffffffffffffff) == 0xffffffffffffffdf
+; run: %mul_21_i64(0x8000000000000000) == 0x8000000000000000
+; run: %mul_21_i64(0x123456789abcdef1) == 0x58bf258bf258bd11
+
+function %mul_28_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0x28
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_28_i64(0x0) == 0x0
+; run: %mul_28_i64(0x1) == 0x28
+; run: %mul_28_i64(0x7) == 0x118
+; run: %mul_28_i64(0xffffffffffffffff) == 0xffffffffffffffd8
+; run: %mul_28_i64(0x8000000000000000) == 0x0
+; run: %mul_28_i64(0x123456789abcdef1) == 0xd82d82d82d82d5a8
+
+function %mul_7fffffff_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0x7fffffff
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_7fffffff_i64(0x0) == 0x0
+; run: %mul_7fffffff_i64(0x1) == 0x7fffffff
+; run: %mul_7fffffff_i64(0x7) == 0x37ffffff9
+; run: %mul_7fffffff_i64(0xffffffffffffffff) == 0xffffffff80000001
+; run: %mul_7fffffff_i64(0x8000000000000000) == 0x8000000000000000
+; run: %mul_7fffffff_i64(0x123456789abcdef1) == 0x3b2a18ffe543210f
+
+function %mul_80000001_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0x80000001
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_80000001_i64(0x0) == 0x0
+; run: %mul_80000001_i64(0x1) == 0x80000001
+; run: %mul_80000001_i64(0x7) == 0x380000007
+; run: %mul_80000001_i64(0xffffffffffffffff) == 0xffffffff7fffffff
+; run: %mul_80000001_i64(0x8000000000000000) == 0x8000000000000000
+; run: %mul_80000001_i64(0x123456789abcdef1) == 0x5f92c5f11abcdef1
+
+function %mul_ffffffff_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0xffffffff
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_ffffffff_i64(0x0) == 0x0
+; run: %mul_ffffffff_i64(0x1) == 0xffffffff
+; run: %mul_ffffffff_i64(0x7) == 0x6fffffff9
+; run: %mul_ffffffff_i64(0xffffffffffffffff) == 0xffffffff00000001
+; run: %mul_ffffffff_i64(0x8000000000000000) == 0x8000000000000000
+; run: %mul_ffffffff_i64(0x123456789abcdef1) == 0x888888786543210f
+
+function %mul_100000001_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0x100000001
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_100000001_i64(0x0) == 0x0
+; run: %mul_100000001_i64(0x1) == 0x100000001
+; run: %mul_100000001_i64(0x7) == 0x700000007
+; run: %mul_100000001_i64(0xffffffffffffffff) == 0xfffffffeffffffff
+; run: %mul_100000001_i64(0x8000000000000000) == 0x8000000000000000
+; run: %mul_100000001_i64(0x123456789abcdef1) == 0xacf135699abcdef1
+
+function %mul_7fffffffffffffff_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0x7fffffffffffffff
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_7fffffffffffffff_i64(0x0) == 0x0
+; run: %mul_7fffffffffffffff_i64(0x1) == 0x7fffffffffffffff
+; run: %mul_7fffffffffffffff_i64(0x7) == 0x7ffffffffffffff9
+; run: %mul_7fffffffffffffff_i64(0xffffffffffffffff) == 0x8000000000000001
+; run: %mul_7fffffffffffffff_i64(0x8000000000000000) == 0x8000000000000000
+; run: %mul_7fffffffffffffff_i64(0x123456789abcdef1) == 0x6dcba9876543210f
+
+function %mul_8000000000000001_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0x8000000000000001
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_8000000000000001_i64(0x0) == 0x0
+; run: %mul_8000000000000001_i64(0x1) == 0x8000000000000001
+; run: %mul_8000000000000001_i64(0x7) == 0x8000000000000007
+; run: %mul_8000000000000001_i64(0xffffffffffffffff) == 0x7fffffffffffffff
+; run: %mul_8000000000000001_i64(0x8000000000000000) == 0x8000000000000000
+; run: %mul_8000000000000001_i64(0x123456789abcdef1) == 0x923456789abcdef1
+
+function %mul_c000000000000000_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0xc000000000000000
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_c000000000000000_i64(0x0) == 0x0
+; run: %mul_c000000000000000_i64(0x1) == 0xc000000000000000
+; run: %mul_c000000000000000_i64(0x7) == 0x4000000000000000
+; run: %mul_c000000000000000_i64(0xffffffffffffffff) == 0x4000000000000000
+; run: %mul_c000000000000000_i64(0x8000000000000000) == 0x0
+; run: %mul_c000000000000000_i64(0x123456789abcdef1) == 0xc000000000000000
+
+function %mul_ffffffffffffffff_i64(i64) -> i64 {
+block0(v0: i64):
+  v1 = iconst.i64 0xffffffffffffffff
+  v2 = imul v0, v1
+  return v2
+}
+; run: %mul_ffffffffffffffff_i64(0x0) == 0x0
+; run: %mul_ffffffffffffffff_i64(0x1) == 0xffffffffffffffff
+; run: %mul_ffffffffffffffff_i64(0x7) == 0xfffffffffffffff9
+; run: %mul_ffffffffffffffff_i64(0xffffffffffffffff) == 0x1
+; run: %mul_ffffffffffffffff_i64(0x8000000000000000) == 0x8000000000000000
+; run: %mul_ffffffffffffffff_i64(0x123456789abcdef1) == 0xedcba9876543210f
