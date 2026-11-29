@@ -2120,8 +2120,6 @@ dependencies = [
 [[package]]
 name = "json-from-wast"
 version = "0.264.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e44446f2558e40fa13adfe74db1b38fbc44b98116e18151de68fd0f378e61761"
 dependencies = [
  "anyhow",
  "serde",
@@ -4072,8 +4070,6 @@ dependencies = [
 [[package]]
 name = "wasm-encoder"
 version = "0.264.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "574848c680febb315739f766586b322da8ef271572c495ff5504c780d5de40ad"
 dependencies = [
  "leb128fmt",
  "wasmparser 0.264.0",
@@ -4106,8 +4102,6 @@ dependencies = [
 [[package]]
 name = "wasm-mutate"
 version = "0.264.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1931d4562f52bd2744719b9c23c737381471437ac67f17dd94d19f343cc79f51"
 dependencies = [
  "egg",
  "log",
@@ -4120,8 +4114,6 @@ dependencies = [
 [[package]]
 name = "wasm-smith"
 version = "0.264.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a145f0c9b4ede88d139cac72068aa28415b85f71c1b76148260b012f6d08e047"
 dependencies = [
  "anyhow",
  "arbitrary",
@@ -4209,8 +4201,6 @@ dependencies = [
 [[package]]
 name = "wasmparser"
 version = "0.264.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fef67d509e777f18cd3854c71b8ed194dec928860e306f620077d9b7c9b32224"
 dependencies = [
  "bitflags 2.11.1",
  "hashbrown 0.17.0",
@@ -4222,8 +4212,6 @@ dependencies = [
 [[package]]
 name = "wasmprinter"
 version = "0.264.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "919b0b7c9ec22fd71b2691218d445b736c2d3a583ed7cb388403768c0159f7bd"
 dependencies = [
  "anyhow",
  "termcolor",
@@ -4977,8 +4965,6 @@ dependencies = [
 [[package]]
 name = "wast"
 version = "264.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "398d8ec24feb170a7225c6111ed41b3a25ed592c1fdd12671669036570352ef5"
 dependencies = [
  "bumpalo",
  "gimli 0.34.0",
@@ -5365,8 +5351,6 @@ dependencies = [
 [[package]]
 name = "wit-component"
 version = "0.264.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "098639bb161401c9ad8b97ba20203cbb016a4b11af5fdaa10c30c6801baf16e7"
 dependencies = [
  "anyhow",
  "bitflags 2.11.1",

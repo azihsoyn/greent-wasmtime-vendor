@@ -257,6 +257,10 @@ pub struct Module {
     /// [`ModuleTranslation::finalize_memory_init`] into the form used here.
     pub runtime_data: TryPrimaryMap<RuntimeDataIndex, Range<u32>>,
 
+    /// The data segments marked `shared` (shared-everything-threads), which
+    /// are the only ones shared functions may refer to.
+    pub shared_data: alloc::collections::BTreeSet<DataIndex>,
+
     /// Types declared in the wasm module.
     pub types: TryPrimaryMap<TypeIndex, EngineOrModuleTypeIndex>,
 
@@ -398,6 +402,7 @@ impl Module {
             memory_initialization: Default::default(),
             passive_elements: Default::default(),
             runtime_data: Default::default(),
+            shared_data: Default::default(),
             types: Default::default(),
             num_imported_funcs: Default::default(),
             num_imported_tables: Default::default(),
@@ -771,6 +776,7 @@ impl TypeTrace for Module {
             memory_initialization: _,
             passive_elements: _,
             runtime_data: _,
+            shared_data: _,
             types,
             num_imported_funcs: _,
             num_imported_tables: _,
@@ -827,6 +833,7 @@ impl TypeTrace for Module {
             memory_initialization: _,
             passive_elements: _,
             runtime_data: _,
+            shared_data: _,
             types,
             num_imported_funcs: _,
             num_imported_tables: _,

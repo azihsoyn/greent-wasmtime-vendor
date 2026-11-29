@@ -70,6 +70,8 @@ use crate::vm::vmcontext::VMRawContObj;
 use core::convert::Infallible;
 #[cfg(feature = "threads")]
 use core::time::Duration;
+#[cfg(feature = "threads")]
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
 use wasmtime_core::math::WasmFloat;
 use wasmtime_environ::{
     CompiledTrap, DefinedMemoryIndex, DefinedTableIndex, PassiveElemIndex, RrCallKind, TableIndex,
@@ -939,6 +941,76 @@ fn memory_atomic_wait64(
         .instance_mut(instance)
         .get_defined_memory_mut(memory)
         .atomic_wait64(addr_index, expected, timeout)? as u32)
+}
+
+// `waitqueue.new` (shared-everything-threads).
+#[cfg(feature = "threads")]
+fn waitqueue_new(_store: &mut dyn VMStore, _instance: InstanceId) -> Result<u32, Trap> {
+    crate::runtime::vm::waitqueue::new_raw()
+}
+
+// `waitqueue.notify`.
+#[cfg(feature = "threads")]
+fn waitqueue_notify(
+    store: &mut dyn VMStore,
+    _instance: InstanceId,
+    queue: u32,
+    count: u32,
+) -> Result<u32, Trap> {
+    let key = crate::runtime::vm::waitqueue::key(queue)?;
+    Ok(match &store.waitqueue_parker {
+        Some(parker) => parker.notify(key, count),
+        None => crate::runtime::vm::waitqueue::notify_blocking(key, count),
+    })
+}
+
+// The waits on a waiter queue: `addr` is a shared location the compiled code
+// has already bounds- and alignment-checked.
+#[cfg(feature = "threads")]
+unsafe fn waitqueue_wait32(
+    store: &mut dyn VMStore,
+    _instance: InstanceId,
+    queue: u32,
+    addr: *mut u8,
+    expected: u32,
+    timeout: u64,
+) -> Result<u32> {
+    // SAFETY: see above; the location outlives the wait, which reads it only
+    // before parking.
+    let atomic: &'static AtomicU32 = unsafe { AtomicU32::from_ptr(addr.cast()) };
+    waitqueue_wait(store, queue, move || atomic.load(SeqCst) == expected, timeout)
+}
+
+#[cfg(feature = "threads")]
+unsafe fn waitqueue_wait64(
+    store: &mut dyn VMStore,
+    _instance: InstanceId,
+    queue: u32,
+    addr: *mut u8,
+    expected: u64,
+    timeout: u64,
+) -> Result<u32> {
+    // SAFETY: as in `waitqueue_wait32`.
+    let atomic: &'static AtomicU64 = unsafe { AtomicU64::from_ptr(addr.cast()) };
+    waitqueue_wait(store, queue, move || atomic.load(SeqCst) == expected, timeout)
+}
+
+#[cfg(feature = "threads")]
+fn waitqueue_wait(
+    store: &mut dyn VMStore,
+    queue: u32,
+    still_expected: impl FnOnce() -> bool + Send + 'static,
+    timeout: u64,
+) -> Result<u32> {
+    use crate::runtime::vm::waitqueue;
+    let key = waitqueue::key(queue)?;
+    let timeout = (timeout as i64 >= 0).then(|| Duration::from_nanos(timeout));
+    let Some(parker) = store.waitqueue_parker.clone() else {
+        return Ok(waitqueue::wait_blocking(key, still_expected, timeout));
+    };
+    block_on!(store, async move |_store, _asyncness| {
+        parker.wait(key, Box::new(still_expected), timeout).await
+    })?
 }
 
 // Hook for when an instance runs out of fuel.
