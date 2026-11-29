@@ -409,6 +409,21 @@ impl<'a, 'b> ExprResolver<'a, 'b> {
         }
 
         match instr {
+            I::memory_wait32(i) | I::memory_wait64(i) => {
+                self.resolver.resolve(&mut i.mem, Ns::Memory)?;
+            }
+            I::struct_wait(s) => {
+                self.resolve_field(s)?;
+            }
+            I::array_wait(i) => {
+                self.resolver.resolve(i, Ns::Type)?;
+            }
+            I::global_wait(i) => {
+                self.resolver.resolve(i, Ns::Global)?;
+            }
+            I::table_wait(i) => {
+                self.resolver.resolve(i, Ns::Table)?;
+            }
             I::memory_size(i) | I::memory_grow(i) | I::memory_fill(i) | I::memory_discard(i) => {
                 self.resolver.resolve(&mut i.mem, Ns::Memory)?;
             }

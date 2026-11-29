@@ -88,22 +88,39 @@ impl DataSection {
         D: IntoIterator<Item = u8>,
         D::IntoIter: ExactSizeIterator,
     {
+        self.segment_with_flags(segment, 0)
+    }
+
+    /// Define a shared data segment (shared-everything-threads).
+    pub fn shared_segment<D>(&mut self, segment: DataSegment<D>) -> &mut Self
+    where
+        D: IntoIterator<Item = u8>,
+        D::IntoIter: ExactSizeIterator,
+    {
+        self.segment_with_flags(segment, 0b1000)
+    }
+
+    fn segment_with_flags<D>(&mut self, segment: DataSegment<D>, shared: u8) -> &mut Self
+    where
+        D: IntoIterator<Item = u8>,
+        D::IntoIter: ExactSizeIterator,
+    {
         match segment.mode {
             DataSegmentMode::Passive => {
-                self.bytes.push(0x01);
+                self.bytes.push(0x01 | shared);
             }
             DataSegmentMode::Active {
                 memory_index: 0,
                 offset,
             } => {
-                self.bytes.push(0x00);
+                self.bytes.push(0x00 | shared);
                 offset.encode(&mut self.bytes);
             }
             DataSegmentMode::Active {
                 memory_index,
                 offset,
             } => {
-                self.bytes.push(0x02);
+                self.bytes.push(0x02 | shared);
                 memory_index.encode(&mut self.bytes);
                 offset.encode(&mut self.bytes);
             }
