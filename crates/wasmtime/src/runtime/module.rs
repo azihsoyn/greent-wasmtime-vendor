@@ -691,6 +691,20 @@ impl Module {
             !env.memories.is_empty() && env.memories.values().all(|m| m.shared),
             "a shared instance needs a memory, and every memory must be shared"
         );
+        // A spawned thread's store starts its per-thread globals from these
+        // values (`init_thread_state`), without running the module's start code.
+        for &index in env.thread_globals.iter() {
+            let global = &env.globals[env.global_index(index)];
+            ensure!(
+                !matches!(global.wasm_ty, wasmtime_environ::WasmValType::Ref(_)),
+                "a mutable global holds references"
+            );
+            ensure!(
+                // In definition order, so sorted by index.
+                env.global_initializers.binary_search_by_key(&index, |(i, _)| *i).is_ok(),
+                "a mutable global's initializer is not a constant"
+            );
+        }
         Ok(())
     }
 
