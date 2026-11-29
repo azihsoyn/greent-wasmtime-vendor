@@ -250,7 +250,7 @@ impl Instance {
         // Note that under normal operation this shouldn't do much as the list
         // of funcs-with-holes should generally be empty. As a result the
         // process of filling this out is not super optimized at this point.
-        let (modules, engine, breakpoints) = store.modules_and_engine_and_breakpoints_mut();
+        let (modules, engine, breakpoints) = store.modules_and_engine_and_breakpoints_mut()?;
         modules.register_module(module, engine, breakpoints)?;
         let (funcrefs, modules) = store.func_refs_and_modules();
         funcrefs.fill(modules);
@@ -348,7 +348,7 @@ impl Instance {
 
         // Register the module just before instantiation to ensure we keep the module
         // properly referenced while in use by the store.
-        let (modules, engine, breakpoints) = store.modules_and_engine_and_breakpoints_mut();
+        let (modules, engine, breakpoints) = store.modules_and_engine_and_breakpoints_mut()?;
         let module_id = modules.register_module(module, engine, breakpoints)?;
 
         // The first thing we do is issue an instance allocation request
@@ -398,7 +398,9 @@ impl Instance {
     /// (`Store::adopt_shared_module`). Take it right after instantiating.
     pub fn thread_template(&self, mut store: impl AsContextMut) -> Result<crate::ThreadTemplate> {
         let store = store.as_context_mut().0;
-        self.id.get_mut(store).thread_template()
+        let mut template = self.id.get_mut(store).thread_template()?;
+        template.modules = store.shareable_modules();
+        Ok(template)
     }
 
     pub(crate) fn from_wasmtime(id: InstanceId, store: &StoreOpaque) -> Instance {
@@ -1050,7 +1052,7 @@ fn pre_instantiate_raw(
 ) -> Result<OwnedImports> {
     // Register this module and use it to fill out any funcref wasm_call holes
     // we can. For more comments on this see `typecheck_externs`.
-    let (modules, engine, breakpoints) = store.modules_and_engine_and_breakpoints_mut();
+    let (modules, engine, breakpoints) = store.modules_and_engine_and_breakpoints_mut()?;
     modules.register_module(module, engine, breakpoints)?;
     let (funcrefs, modules) = store.func_refs_and_modules();
     funcrefs.fill(modules);

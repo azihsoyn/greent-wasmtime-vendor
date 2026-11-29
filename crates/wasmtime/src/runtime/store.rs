@@ -96,6 +96,7 @@ use crate::trampoline::VMHostGlobalContext;
 #[cfg(feature = "debug")]
 use crate::{Breakpoints, DebugHandler, FrameDataCache};
 use crate::{Engine, Module, Val, ValRaw, module::ModuleRegistry};
+use alloc::sync::Arc;
 use crate::{Global, Instance, Table};
 use core::convert::Infallible;
 use core::fmt;
@@ -522,7 +523,10 @@ pub struct StoreOpaque {
     instances: TryPrimaryMap<InstanceId, StoreInstance>,
 
     signal_handler: Option<SignalHandler>,
-    modules: ModuleRegistry,
+    /// greent patch: shared by the stores of threads that adopted the same
+    /// module (`Store::adopt_shared_module`); written only when this store
+    /// holds the only reference, after copying it otherwise.
+    modules: Arc<ModuleRegistry>,
     func_refs: FuncRefs,
     host_globals: TryPrimaryMap<DefinedGlobalIndex, StoreBox<VMHostGlobalContext>>,
     // GC-related fields.
@@ -819,8 +823,25 @@ impl<T> Store<T> {
             "this store already holds an instance's thread globals"
         );
         module.check_shareable_instance()?;
-        let (modules, engine, breakpoints) = self.inner.modules_and_engine_and_breakpoints_mut();
-        modules.register_module(module, engine, breakpoints)?;
+        ensure!(
+            !self.inner.engine().tunables().debug_guest,
+            "adopt_shared_module does not support guest debugging"
+        );
+        // A fresh store shares the registry of the store that instantiated the
+        // module, instead of building its own (about 700 bytes per thread).
+        match template.and_then(|t| t.modules.as_ref()) {
+            Some(shared)
+                if self.inner.modules.is_empty()
+                    && shared.module_by_compiled_id(module.id()).is_some() =>
+            {
+                self.inner.modules = shared.clone();
+            }
+            _ => {
+                let (modules, engine, breakpoints) =
+                    self.inner.modules_and_engine_and_breakpoints_mut()?;
+                modules.register_module(module, engine, breakpoints)?;
+            }
+        }
         self.init_thread_state(module, template)?;
         self.inner.thread_globals_taken = true;
         Ok(())
@@ -947,7 +968,7 @@ impl<T> Store<T> {
             #[cfg(feature = "gc")]
             gc_data: Default::default(),
             subtype_check_cache: Default::default(),
-            modules: ModuleRegistry::default(),
+            modules: try_new::<Arc<_>>(ModuleRegistry::default())?,
             func_refs: FuncRefs::default(),
             host_globals: TryPrimaryMap::new(),
             instance_count: 0,
@@ -1473,7 +1494,7 @@ impl<T> Store<T> {
     /// [`Engine`].
     #[cfg(feature = "debug")]
     pub fn debug_register_module(&mut self, module: &crate::Module) -> crate::Result<()> {
-        let (modules, engine, breakpoints) = self.inner.modules_and_engine_and_breakpoints_mut();
+        let (modules, engine, breakpoints) = self.inner.modules_and_engine_and_breakpoints_mut()?;
         modules.register_module(module, engine, breakpoints)?;
         Ok(())
     }
@@ -1491,7 +1512,7 @@ impl<T> Store<T> {
         &mut self,
         component: &crate::component::Component,
     ) -> crate::Result<()> {
-        let (modules, engine, breakpoints) = self.inner.modules_and_engine_and_breakpoints_mut();
+        let (modules, engine, breakpoints) = self.inner.modules_and_engine_and_breakpoints_mut()?;
         modules.register_component(component, engine, breakpoints)?;
         for module in component.static_modules() {
             self.debug_register_module(module)?;
@@ -1865,7 +1886,10 @@ impl StoreOpaque {
     pub(crate) fn breakpoints_and_registry_and_engine_mut(
         &mut self,
     ) -> (&mut Breakpoints, &mut ModuleRegistry, &Engine) {
-        (&mut self.breakpoints, &mut self.modules, &self.engine)
+        // A registry is shared only by stores that adopted a module, which
+        // refuses guest debugging.
+        let modules = Arc::get_mut(&mut self.modules).expect("debugging a store with a shared module registry");
+        (&mut self.breakpoints, modules, &self.engine)
     }
 
     #[cfg(feature = "debug")]
@@ -1883,16 +1907,46 @@ impl StoreOpaque {
         &self.modules
     }
 
+    /// The registry for registering more code. A registry shared with other
+    /// stores (greent patch) is first replaced by this store's own copy.
     #[inline]
     pub(crate) fn modules_and_engine_and_breakpoints_mut(
         &mut self,
-    ) -> (&mut ModuleRegistry, &Engine, RegisterBreakpointState<'_>) {
+    ) -> Result<(&mut ModuleRegistry, &Engine, RegisterBreakpointState<'_>)> {
+        if Arc::get_mut(&mut self.modules).is_none() {
+            self.unshare_modules()?;
+        }
         #[cfg(feature = "debug")]
         let breakpoints = RegisterBreakpointState(&self.breakpoints);
         #[cfg(not(feature = "debug"))]
         let breakpoints = RegisterBreakpointState(core::marker::PhantomData);
 
-        (&mut self.modules, &self.engine, breakpoints)
+        let modules = Arc::get_mut(&mut self.modules).expect("unshared above");
+        Ok((modules, &self.engine, breakpoints))
+    }
+
+    /// greent patch: replaces a shared registry with one of this store's own,
+    /// built by registering the same modules (their ids derive from the
+    /// compiled module, so they do not change). Only registries holding
+    /// nothing but modules are shared.
+    #[cold]
+    fn unshare_modules(&mut self) -> Result<()> {
+        let mut own = ModuleRegistry::default();
+        for module in self.modules.modules() {
+            #[cfg(feature = "debug")]
+            let breakpoints = RegisterBreakpointState(&self.breakpoints);
+            #[cfg(not(feature = "debug"))]
+            let breakpoints = RegisterBreakpointState(core::marker::PhantomData);
+            own.register_module(module, &self.engine, breakpoints)?;
+        }
+        self.modules = try_new::<Arc<_>>(own)?;
+        Ok(())
+    }
+
+    /// greent patch: the registry, for sharing with the stores of other
+    /// threads (`ThreadTemplate`); `None` if it holds code of a component.
+    pub(crate) fn shareable_modules(&self) -> Option<Arc<ModuleRegistry>> {
+        self.modules.holds_only_modules().then(|| self.modules.clone())
     }
 
     pub(crate) fn func_refs_and_modules(&mut self) -> (&mut FuncRefs, &ModuleRegistry) {
