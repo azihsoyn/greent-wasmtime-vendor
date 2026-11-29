@@ -774,7 +774,12 @@ impl StoreOpaque {
             .as_deref()
             .and_then(|gc| gc.gc_heap.get().shared_heap().cloned());
         if let Some(shared) = shared {
-            shared.unregister(NonNull::from(&mut *self));
+            let store = NonNull::from(&mut *self);
+            shared.unregister(store, || {
+                if let Some(gc) = self.gc_store.as_deref_mut() {
+                    gc.gc_heap.get_mut().drop_shared_chunk();
+                }
+            });
         }
     }
 
@@ -858,6 +863,15 @@ impl StoreOpaque {
             }
             roots.push(list);
         }
+        for store in stores.iter() {
+            // SAFETY: per this function's contract.
+            let store = unsafe { &mut *store.as_ptr() };
+            if let Some(gc) = store.gc_store.as_deref_mut()
+                && gc.gc_heap.get().is_shared()
+            {
+                gc.gc_heap.get_mut().drop_shared_chunk();
+            }
+        }
         let mut all = GcRootsList::default();
         for list in &mut roots {
             all.append(list)?;
@@ -879,15 +893,6 @@ impl StoreOpaque {
         // What survived belongs to every store, not to this one's (now empty)
         // chunk, which the growth heuristics compare it with.
         gc_store.last_post_gc_allocated_bytes = None;
-        for store in stores.iter() {
-            // SAFETY: per this function's contract.
-            let store = unsafe { &mut *store.as_ptr() };
-            if let Some(gc) = store.gc_store.as_deref_mut()
-                && gc.gc_heap.get().is_shared()
-            {
-                gc.gc_heap.get_mut().drop_shared_chunk();
-            }
-        }
         log::trace!("shared GC heap now allocates from {next:#x} in {active:#x?}");
         shared.activate(active, next);
         shared.reset_nursery(minor.map(|start| next - start), stores.len());

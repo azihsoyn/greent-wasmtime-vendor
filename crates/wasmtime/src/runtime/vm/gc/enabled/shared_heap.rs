@@ -23,13 +23,25 @@ use alloc::sync::Arc;
 use core::ops::Range;
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicU64, Ordering};
-use wasmtime_environ::copying::{ALIGN, CARD_SHIFT, CARD_TABLE_SIZE, YOUNG_MAX};
+use wasmtime_environ::copying::{ALIGN, CARD_SHIFT, CARD_TABLE_SIZE, InlineTraceInfo, YOUNG_MAX};
+use wasmtime_environ::{VM_GC_HEADER_SIZE as SIZE_OFFSET, VMGcKind};
 
 /// Bytes a store takes from the shared heap at a time to bump-allocate in.
 const CHUNK: u32 = 64 << 10;
 
 /// The least of the young part to use, for each store of up to 8.
 const YOUNG_MIN: u64 = 8 << 20;
+
+/// How much of the young part to use at first.
+const PROBE: u64 = 4 << 20;
+
+/// The same after a time without it. The collection then walks most of the
+/// chunk of each marked card, so few should be marked until then.
+const RETRY: u64 = 1 << 20;
+
+/// Half of what to allocate in the old part after too much of the young one
+/// survived. It doubles each time in a row that happens.
+const DIRECT: u64 = 32 << 20;
 
 /// The least size of the old part's two semi-spaces.
 const MIN_OLD: usize = 32 << 20;
@@ -83,13 +95,12 @@ pub struct SharedGcHeapInner {
     /// How much of the young part to use: less when little of it survives, so
     /// that it stays in the caches and pauses are short.
     young_limit: AtomicU64,
-    /// Too much of the young part survived: chunks come from the old part
-    /// until the next collection, which is one of the whole heap.
+    /// Too much of the young part survived: chunks come from the old part up
+    /// to `direct_end`, then the young part is tried again.
     direct: core::sync::atomic::AtomicBool,
-    /// How many times in a row that has happened, and how many collections to
-    /// go on like that before trying the young part again.
+    direct_end: AtomicU64,
+    /// How many times in a row that has happened.
     failed: AtomicU64,
-    skip: AtomicU64,
     /// Whether the next collection must be one of the whole heap.
     want_full: core::sync::atomic::AtomicBool,
     /// GC objects hold function references as ids in this table, which every
@@ -130,11 +141,11 @@ impl SharedGcHeapInner {
             end: AtomicU64::new(nursery + (len - nursery) / 2),
             nursery,
             young_next: AtomicU64::new(ALIGN.into()),
-            young_end: AtomicU64::new(young_fixed().unwrap_or(2 * YOUNG_MIN).min(size as u64 / 4)),
-            young_limit: AtomicU64::new(young_fixed().unwrap_or(2 * YOUNG_MIN)),
+            young_end: AtomicU64::new(young_fixed().unwrap_or(PROBE).min(size as u64 / 4)),
+            young_limit: AtomicU64::new(young_fixed().unwrap_or(PROBE)),
             direct: Default::default(),
             failed: Default::default(),
-            skip: Default::default(),
+            direct_end: Default::default(),
             want_full: Default::default(),
             stores: Default::default(),
             stop_the_world: Default::default(),
@@ -156,6 +167,13 @@ impl SharedGcHeapInner {
         let want = u64::from(size.max(CHUNK));
         if self.nursery > 0 && !self.direct.load(Ordering::Relaxed) {
             return Self::take(&self.young_next, self.young_end.load(Ordering::Relaxed), size, want);
+        }
+        if self.nursery > 0 {
+            let end = self.direct_end.load(Ordering::Relaxed);
+            let chunk = Self::take(&self.next, end, size, want)?;
+            // A walk to any card in it starts with its first object.
+            self.note_object(chunk.start, chunk.end - chunk.start);
+            return Some(chunk);
         }
         Self::take(&self.next, self.end.load(Ordering::Relaxed), size, want)
     }
@@ -223,7 +241,6 @@ impl SharedGcHeapInner {
         let free = self.end.load(Ordering::Relaxed) - next;
         let full = self.want_full.swap(false, Ordering::Relaxed)
             || self.nursery == 0
-            || self.direct.load(Ordering::Relaxed)
             || free < 2 * (self.young_end.load(Ordering::Relaxed) + SLACK);
         (!full).then(|| u32::try_from(next).unwrap())
     }
@@ -233,28 +250,30 @@ impl SharedGcHeapInner {
     pub(crate) fn reset_nursery(&self, survived: Option<u32>, stores: usize) {
         let used = self.young_next.load(Ordering::Relaxed);
         let mut limit = self.young_limit.load(Ordering::Relaxed);
+        let was_direct = self.direct.load(Ordering::Relaxed);
         let mut direct = false;
         match survived.map(u64::from) {
+            // The young part was empty: try it again.
+            _ if was_direct => limit = RETRY,
             // Copying them again costs more than new memory does.
-            Some(survived) if survived * 2 > used && young_fixed().is_none() => {
+            Some(survived) if survived * 2 > used => {
                 direct = true;
                 let failed = (self.failed.load(Ordering::Relaxed) + 1).min(4);
                 self.failed.store(failed, Ordering::Relaxed);
-                self.skip.store((1 << failed) - 2, Ordering::Relaxed);
+                let next = self.next.load(Ordering::Relaxed);
+                let end = next + (young_fixed().unwrap_or(DIRECT) << failed);
+                let end = end.min(self.end.load(Ordering::Relaxed));
+                self.direct_end.store(end, Ordering::Relaxed);
             }
             Some(survived) => {
                 self.failed.store(0, Ordering::Relaxed);
                 if survived * 8 > used {
-                    limit = (limit * 2).min(self.nursery);
+                    limit *= 2;
                 } else if survived * 32 < used {
-                    limit = (limit / 4).max(YOUNG_MIN * stores.clamp(2, 8) as u64);
+                    limit /= 4;
                 }
-            }
-            None if self.direct.load(Ordering::Relaxed) => {
-                let skip = self.skip.load(Ordering::Relaxed);
-                self.skip.store(skip.saturating_sub(1), Ordering::Relaxed);
-                direct = skip > 0;
-                limit = 2 * YOUNG_MIN;
+                let least = YOUNG_MIN * stores.clamp(2, 8) as u64;
+                limit = limit.clamp(least, self.nursery);
             }
             None => {}
         }
@@ -321,6 +340,21 @@ impl SharedGcHeapInner {
         }
     }
 
+    /// Put an object without references at `gap`, which nobody uses, in the
+    /// old part.
+    pub(crate) fn fill(&self, gap: Range<u32>) {
+        let kind = VMGcKind::StructRef.as_u32() | InlineTraceInfo::NO_GC_EDGES.encode();
+        let size = gap.end - gap.start;
+        assert!(size >= ALIGN && gap.start >= self.nursery() && u64::from(gap.end) <= self.len);
+        // SAFETY: in bounds, aligned, and nobody else accesses it.
+        unsafe {
+            let at = self.mmap.as_mut_ptr().add(self.start + gap.start as usize);
+            at.cast::<u32>().write(kind);
+            at.add(SIZE_OFFSET as usize).cast::<u32>().write(size);
+        }
+        self.note_object(gap.start, size);
+    }
+
     /// Completed collections.
     pub fn collections(&self) -> u64 {
         self.collections.load(Ordering::Relaxed)
@@ -340,8 +374,15 @@ impl SharedGcHeapInner {
         self.stores.lock().push(crate::vm::SendSyncPtr::new(store));
     }
 
-    pub(crate) fn unregister(&self, store: NonNull<crate::store::StoreOpaque>) {
+    /// `drop_chunk` runs while there is no collection, which may have to walk
+    /// the store's chunk.
+    pub(crate) fn unregister(
+        &self,
+        store: NonNull<crate::store::StoreOpaque>,
+        drop_chunk: impl FnOnce(),
+    ) {
         let mut stores = self.stores.lock();
+        drop_chunk();
         if let Some(i) = stores.iter().position(|s| s.as_non_null() == store) {
             stores.swap_remove(i);
         }

@@ -356,10 +356,24 @@ impl CopyingHeap {
         let Some(chunk) = self.shared.as_ref().and_then(|s| s.take_chunk(size)) else {
             return false;
         };
+        self.fill_shared_chunk();
         self.active_space_start = chunk.start;
         self.set_active_space_end(chunk.end);
         self.set_bump_ptr(chunk.start);
         true
+    }
+
+    /// greent patch: leave no unused bytes behind the last object of this
+    /// store's chunk if it is in the old part of a generational heap, where a
+    /// collection walks the objects.
+    fn fill_shared_chunk(&mut self) {
+        let rest = self.bump_ptr()..self.active_space_end();
+        if let Some(shared) = self.shared.as_ref().filter(|s| s.nursery() > 0)
+            && rest.start >= shared.nursery()
+            && !rest.is_empty()
+        {
+            shared.fill(rest);
+        }
     }
 
     fn bump_ptr(&self) -> u32 {
@@ -798,12 +812,15 @@ unsafe impl GcHeap for CopyingHeap {
             self.active_space_start..self.active_space_end(),
             self.bump_ptr(),
         );
+        // The rest of the space isn't this store's.
+        self.set_bump_ptr(self.active_space_end());
         self.drop_shared_chunk();
         result
     }
 
     fn drop_shared_chunk(&mut self) {
         debug_assert!(self.shared.is_some());
+        self.fill_shared_chunk();
         self.active_space_start = 0;
         self.set_active_space_end(0);
         self.set_bump_ptr(0);
@@ -1560,11 +1577,7 @@ mod parallel {
             if let Some(shared) = &self.generational
                 && !gap.is_empty()
             {
-                let size = gap.end - gap.start;
-                let kind = VMGcKind::StructRef.as_u32() | InlineTraceInfo::NO_GC_EDGES.encode();
-                self.write(gap.start, kind)?;
-                self.write(gap.start + SIZE_OFFSET, size)?;
-                shared.note_object(gap.start, size);
+                shared.fill(gap);
             }
             Ok(())
         }
@@ -1829,6 +1842,8 @@ mod parallel {
                         if size == 0 || size % ALIGN != 0 {
                             bail_bug!("corrupt object size in gc heap");
                         }
+                        // Until now it may be only the chunk's first object.
+                        shared.note_object(obj, size);
                         obj += size;
                     }
                 }
