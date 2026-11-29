@@ -99,6 +99,9 @@ pub(crate) struct Elaborator<'a> {
     /// greent patch (off unless `GREENT_CRANELIFT_LICM_MAX_BLOCKS=N`): loops
     /// with more than N blocks, which nothing is hoisted out of.
     licm_blocked: Option<SecondaryMap<Loop, bool>>,
+    /// greent patch: loops small enough that a loop variable's next value is
+    /// kept rather than recomputed at the exit (`None`: never).
+    remat_loop_exit: Option<SecondaryMap<Loop, bool>>,
 }
 
 /// Sentinel for `Elaborator::loop_stack_index`: this loop is not currently on
@@ -211,8 +214,10 @@ impl<'a> Elaborator<'a> {
             ctrl_plane,
             enable_licm,
             licm_blocked: None,
+            remat_loop_exit: None,
         }
         .with_licm_limit()
+        .with_remat_loop_exit()
     }
 
     /// greent patch: an invariant hoisted out of a loop is live, and in a
@@ -243,6 +248,30 @@ impl<'a> Elaborator<'a> {
         if any {
             self.licm_blocked = Some(blocked);
         }
+        self
+    }
+
+    /// greent patch: in a large loop (an interpreter's), keeping the next
+    /// value live to the exit costs spills that the moves it saves do not
+    /// pay for.
+    fn with_remat_loop_exit(mut self) -> Self {
+        if !remat_loop_exit_enabled() || self.loop_analysis.loops().next().is_none() {
+            return self;
+        }
+        let mut counts: SecondaryMap<Loop, u32> = SecondaryMap::with_default(0);
+        for block in self.func.layout.blocks() {
+            let mut lp = self.loop_analysis.innermost_loop(block);
+            while let Some(l) = lp {
+                counts[l] += 1;
+                lp = self.loop_analysis.loop_parent(l);
+            }
+        }
+        let limit = remat_loop_exit_max_blocks();
+        let mut small = SecondaryMap::with_default(false);
+        for l in self.loop_analysis.loops() {
+            small[l] = counts[l] <= limit;
+        }
+        self.remat_loop_exit = Some(small);
         self
     }
 
@@ -516,6 +545,27 @@ impl<'a> Elaborator<'a> {
         self.elab_result_stack.pop().unwrap()
     }
 
+    /// Whether `block` is immediately dominated by a block in `lp`, possibly
+    /// through blocks that only jump.
+    fn is_loop_exit(
+        func: &Function,
+        loop_analysis: &LoopAnalysis,
+        domtree: &DominatorTree,
+        lp: Loop,
+        mut block: Block,
+    ) -> bool {
+        while let Some(idom) = domtree.idom(block) {
+            if loop_analysis.is_in_loop(idom, lp) {
+                return true;
+            }
+            if func.layout.first_inst(idom) != func.layout.last_inst(idom) {
+                return false;
+            }
+            block = idom;
+        }
+        false
+    }
+
     /// Possibly rematerialize the instruction producing the value in
     /// `arg` and rewrite `arg` to refer to it, if needed. Returns
     /// `true` if a rewrite occurred.
@@ -524,11 +574,36 @@ impl<'a> Elaborator<'a> {
         value_to_best_value: &SecondaryMap<Value, BestEntry>,
         func: &mut Function,
         remat_copies: &mut FxHashMap<(Block, Value), Value>,
+        loop_analysis: &LoopAnalysis,
+        domtree: &DominatorTree,
+        remat_loop_exit: Option<&SecondaryMap<Loop, bool>>,
         insert_block: Block,
         before: Inst,
         arg: &mut ElaboratedValue,
         stats: &mut Stats,
     ) -> bool {
+        // greent patch (on unless `GREENT_CRANELIFT_REMAT_LOOP_EXIT=0`):
+        // recomputing the next value of a loop variable right after leaving
+        // the loop keeps the variable's old value live alongside the new one
+        // across the back edge, which costs moves in the loop. Further from
+        // the loop, keeping the new value live instead may cost a spill.
+        if let Some(small) = remat_loop_exit
+            && let Some(lp) = loop_analysis.innermost_loop(arg.in_block)
+            && small[lp]
+        {
+            if !loop_analysis.is_in_loop(insert_block, lp)
+                && Self::is_loop_exit(func, loop_analysis, domtree, lp, insert_block)
+            {
+                if let Some(inst) = func.dfg.value_def(arg.value).inst() {
+                    let header = loop_analysis.loop_header(lp);
+                    if func.dfg.inst_values(inst).any(
+                        |v| matches!(func.dfg.value_def(v), ValueDef::Param(b, _) if b == header),
+                    ) {
+                        return false;
+                    }
+                }
+            }
+        }
         // TODO (#7313): we may want to consider recursive
         // rematerialization as well. We could process the arguments of
         // the rematerialized instruction up to a certain depth. This
@@ -771,6 +846,9 @@ impl<'a> Elaborator<'a> {
                             &self.value_to_best_value,
                             &mut self.func,
                             &mut self.remat_copies,
+                            &self.loop_analysis,
+                            &self.domtree,
+                            self.remat_loop_exit.as_ref(),
                             insert_block,
                             before,
                             arg_value,
@@ -923,6 +1001,9 @@ impl<'a> Elaborator<'a> {
                     &self.value_to_best_value,
                     &mut self.func,
                     &mut self.remat_copies,
+                    &self.loop_analysis,
+                    &self.domtree,
+                    self.remat_loop_exit.as_ref(),
                     block,
                     inst,
                     &mut new_arg,
@@ -1024,4 +1105,33 @@ fn licm_max_blocks() -> u32 {
 #[cfg(not(feature = "std"))]
 fn licm_max_blocks() -> u32 {
     0
+}
+
+#[cfg(feature = "std")]
+fn remat_loop_exit_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("GREENT_CRANELIFT_REMAT_LOOP_EXIT").is_none_or(|v| v != "0")
+    })
+}
+
+#[cfg(not(feature = "std"))]
+fn remat_loop_exit_enabled() -> bool {
+    true
+}
+
+#[cfg(feature = "std")]
+fn remat_loop_exit_max_blocks() -> u32 {
+    static N: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        std::env::var("GREENT_CRANELIFT_REMAT_LOOP_EXIT_MAX_BLOCKS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(16)
+    })
+}
+
+#[cfg(not(feature = "std"))]
+fn remat_loop_exit_max_blocks() -> u32 {
+    16
 }
