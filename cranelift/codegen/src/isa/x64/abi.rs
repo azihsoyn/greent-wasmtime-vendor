@@ -543,6 +543,19 @@ impl ABIMachineSpec for X64ABIMachineSpec {
         ]
     }
 
+    fn gen_stack_check_in_memory(base: Reg, offset: i32) -> Option<SmallInstVec<Self::I>> {
+        let limit: SyntheticAmode = Amode::imm_reg(offset, base).into();
+        Some(smallvec![
+            Inst::External {
+                inst: asm::inst::cmpq_rm::new(Gpr::RSP, limit).into(),
+            },
+            Inst::TrapIf {
+                cc: CC::B,
+                trap_code: TrapCode::STACK_OVERFLOW,
+            },
+        ])
+    }
+
     fn gen_stack_lower_bound_jump(limit_reg: Reg, handler: &ExternalName) -> SmallInstVec<Self::I> {
         smallvec![Inst::StackLimitJump {
             limit: limit_reg,

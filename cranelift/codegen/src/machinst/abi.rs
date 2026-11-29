@@ -378,6 +378,13 @@ pub trait ABIMachineSpec {
     /// x64 the check without the add made a recursive fib 13% slower.
     const STACK_SLACK_CHECK: bool = false;
 
+    /// greent patch: trap if the stack pointer is below the limit stored at
+    /// `base + offset`, comparing with memory. `None` if the ISA cannot. Used
+    /// for the same frames as `STACK_SLACK_CHECK`, and safe for the same reason.
+    fn gen_stack_check_in_memory(_base: Reg, _offset: i32) -> Option<SmallInstVec<Self::I>> {
+        None
+    }
+
     /// Returns the number of bits in a word, that is 32/64 for 32/64-bit architecture.
     fn word_bits() -> u32;
 
@@ -1253,6 +1260,8 @@ pub struct Callee<M: ABIMachineSpec> {
     /// manually register-allocated and carefully only use caller-saved
     /// registers and keep nothing live after this sequence of instructions.
     stack_limit: Option<(Reg, SmallInstVec<M::I>)>,
+    /// greent patch: where the last instruction of `stack_limit` loads from.
+    stack_limit_from: Option<(Reg, i32)>,
     /// If this function has a stack limit handler specified, then this is the
     /// name of the function to jump to when the stack-limit check fails,
     /// instead of trapping.
@@ -1411,6 +1420,13 @@ impl<M: ABIMachineSpec> Callee<M> {
             .stack_limit
             .limit()
             .map(|gv| gen_stack_limit::<M>(f, sigs, sig, gv));
+        let stack_limit_from = f.stack_limit.limit().and_then(|gv| match f.global_values[gv] {
+            ir::GlobalValueData::Load { base, offset, .. } => {
+                let base = generate_gv::<M>(f, sigs, sig, base, &mut smallvec![]);
+                Some((base, offset.into()))
+            }
+            _ => None,
+        });
         let stack_limit_handler = f
             .stack_limit
             .handler()
@@ -1435,6 +1451,7 @@ impl<M: ABIMachineSpec> Callee<M> {
             flags,
             isa_flags: isa_flags.clone(),
             stack_limit,
+            stack_limit_from,
             stack_limit_handler,
             _mach: PhantomData,
         })
@@ -1529,6 +1546,19 @@ impl<M: ABIMachineSpec> Callee<M> {
 
 /// greent patch: the most bytes a frame may extend past the stack limit.
 const STACK_SLACK: u32 = 4096;
+
+/// greent patch (off with `GREENT_CRANELIFT_X64_SLACK=0`): whether to compare
+/// the stack pointer with the limit in memory, on ISAs that can.
+#[cfg(feature = "std")]
+fn x64_slack_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_X64_SLACK").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn x64_slack_enabled() -> bool {
+    true
+}
 
 #[cfg(feature = "std")]
 fn stack_slack_enabled() -> bool {
@@ -2529,7 +2559,16 @@ impl<M: ABIMachineSpec> Callee<M> {
             if self.stack_limit_handler.is_none() {
                 if let Some((reg, stack_limit_load)) = &self.stack_limit {
                     insts.extend(stack_limit_load.clone());
-                    self.insert_stack_check(*reg, total_stacksize, &mut insts);
+                    let in_memory = self
+                        .stack_limit_from
+                        .filter(|_| total_stacksize <= STACK_SLACK && x64_slack_enabled())
+                        .and_then(|(base, offset)| M::gen_stack_check_in_memory(base, offset));
+                    if let Some(check) = in_memory {
+                        insts.pop();
+                        insts.extend(check);
+                    } else {
+                        self.insert_stack_check(*reg, total_stacksize, &mut insts);
+                    }
                 }
             }
 

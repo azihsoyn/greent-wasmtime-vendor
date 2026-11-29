@@ -1,0 +1,103 @@
+test compile precise-output
+set opt_level=speed
+target x86_64
+
+;; greent patch: a frame of at most 4 KiB compares the stack pointer with the
+;; limit in memory; a larger one loads the limit and adds the size of the frame.
+
+function %small_frame(i64 vmctx) {
+    gv0 = vmctx
+    gv1 = load.i64 notrap aligned readonly gv0+8
+    gv2 = load.i64 notrap aligned gv1+16
+    stack_limit = gv2
+    ss0 = explicit_slot 168
+    fn0 = %foo(i64)
+
+block0(v0: i64):
+    v1 = stack_addr.i64 ss0
+    call fn0(v1)
+    return
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+;   movq 8(%rdi), %r10
+;   cmpq 0x10(%r10), %rsp
+;   jb #trap=stk_ovf
+;   subq $0xb0, %rsp
+; block0:
+;   leaq <offset:1>+(%rsp), %rdi
+;   load_ext_name %foo+0, %rcx
+;   call    *%rcx
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+;   movq 8(%rdi), %r10
+;   cmpq 0x10(%r10), %rsp
+;   jb 0x2e
+;   subq $0xb0, %rsp
+; block1: ; offset 0x19
+;   leaq (%rsp), %rdi
+;   movabsq $0, %rcx ; reloc_external Abs8 %foo 0
+;   callq *%rcx
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;   ud2 ; trap: stk_ovf
+
+function %large_frame(i64 vmctx) {
+    gv0 = vmctx
+    gv1 = load.i64 notrap aligned readonly gv0+8
+    gv2 = load.i64 notrap aligned gv1+16
+    stack_limit = gv2
+    ss0 = explicit_slot 8192
+    fn0 = %foo(i64)
+
+block0(v0: i64):
+    v1 = stack_addr.i64 ss0
+    call fn0(v1)
+    return
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+;   movq 8(%rdi), %r10
+;   movq 0x10(%r10), %r10
+;   addq $0x2010, %r10
+;   cmpq %rsp, %r10
+;   jnbe #trap=stk_ovf
+;   subq $0x2000, %rsp
+; block0:
+;   leaq <offset:1>+(%rsp), %rdi
+;   load_ext_name %foo+0, %rcx
+;   call    *%rcx
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+;   movq 8(%rdi), %r10
+;   movq 0x10(%r10), %r10
+;   addq $0x2010, %r10
+;   cmpq %rsp, %r10
+;   ja 0x38
+;   subq $0x2000, %rsp
+; block1: ; offset 0x23
+;   leaq (%rsp), %rdi
+;   movabsq $0, %rcx ; reloc_external Abs8 %foo 0
+;   callq *%rcx
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;   ud2 ; trap: stk_ovf
+
