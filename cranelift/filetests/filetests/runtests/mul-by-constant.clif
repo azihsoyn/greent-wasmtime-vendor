@@ -1,0 +1,292 @@
+test interpret
+test run
+set opt_level=speed
+target aarch64
+target x86_64
+
+function %times_i32_3(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 3
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i32_3(0) == 0
+; run: %times_i32_3(1) == 3
+; run: %times_i32_3(-1) == -3
+; run: %times_i32_3(7) == 21
+; run: %times_i32_3(305419896) == 916259688
+; run: %times_i32_3(2147483647) == 2147483645
+
+function %times_i32_5(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 5
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i32_5(0) == 0
+; run: %times_i32_5(1) == 5
+; run: %times_i32_5(-1) == -5
+; run: %times_i32_5(7) == 35
+; run: %times_i32_5(305419896) == 1527099480
+; run: %times_i32_5(2147483647) == 2147483643
+
+function %times_i32_9(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 9
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i32_9(0) == 0
+; run: %times_i32_9(1) == 9
+; run: %times_i32_9(-1) == -9
+; run: %times_i32_9(7) == 63
+; run: %times_i32_9(305419896) == -1546188232
+; run: %times_i32_9(2147483647) == 2147483639
+
+function %times_i32_6(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 6
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i32_6(0) == 0
+; run: %times_i32_6(1) == 6
+; run: %times_i32_6(-1) == -6
+; run: %times_i32_6(7) == 42
+; run: %times_i32_6(305419896) == 1832519376
+; run: %times_i32_6(2147483647) == -6
+
+function %times_i32_24(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 24
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i32_24(0) == 0
+; run: %times_i32_24(1) == 24
+; run: %times_i32_24(-1) == -24
+; run: %times_i32_24(7) == 168
+; run: %times_i32_24(305419896) == -1259857088
+; run: %times_i32_24(2147483647) == -24
+
+function %times_i32_36(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 36
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i32_36(0) == 0
+; run: %times_i32_36(1) == 36
+; run: %times_i32_36(-1) == -36
+; run: %times_i32_36(7) == 252
+; run: %times_i32_36(305419896) == -1889785632
+; run: %times_i32_36(2147483647) == -36
+
+function %times_i32_72(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 72
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i32_72(0) == 0
+; run: %times_i32_72(1) == 72
+; run: %times_i32_72(-1) == -72
+; run: %times_i32_72(7) == 504
+; run: %times_i32_72(305419896) == 515396032
+; run: %times_i32_72(2147483647) == -72
+
+function %times_i32_1610612736(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 1610612736
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i32_1610612736(0) == 0
+; run: %times_i32_1610612736(1) == 1610612736
+; run: %times_i32_1610612736(-1) == -1610612736
+; run: %times_i32_1610612736(7) == -1610612736
+; run: %times_i32_1610612736(305419896) == 0
+; run: %times_i32_1610612736(2147483647) == -1610612736
+
+function %times_i32_7(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 7
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i32_7(0) == 0
+; run: %times_i32_7(1) == 7
+; run: %times_i32_7(-1) == -7
+; run: %times_i32_7(7) == 49
+; run: %times_i32_7(305419896) == 2137939272
+; run: %times_i32_7(2147483647) == 2147483641
+
+function %times_i32_m3(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 -3
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i32_m3(0) == 0
+; run: %times_i32_m3(1) == -3
+; run: %times_i32_m3(-1) == 3
+; run: %times_i32_m3(7) == -21
+; run: %times_i32_m3(305419896) == -916259688
+; run: %times_i32_m3(2147483647) == -2147483645
+
+function %times_i32_m24(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 -24
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i32_m24(0) == 0
+; run: %times_i32_m24(1) == -24
+; run: %times_i32_m24(-1) == 24
+; run: %times_i32_m24(7) == -168
+; run: %times_i32_m24(305419896) == 1259857088
+; run: %times_i32_m24(2147483647) == 24
+
+function %times_i64_3(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 3
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i64_3(0) == 0
+; run: %times_i64_3(1) == 3
+; run: %times_i64_3(-1) == -3
+; run: %times_i64_3(7) == 21
+; run: %times_i64_3(305419896) == 916259688
+; run: %times_i64_3(9223372036854775807) == 9223372036854775805
+
+function %times_i64_5(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 5
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i64_5(0) == 0
+; run: %times_i64_5(1) == 5
+; run: %times_i64_5(-1) == -5
+; run: %times_i64_5(7) == 35
+; run: %times_i64_5(305419896) == 1527099480
+; run: %times_i64_5(9223372036854775807) == 9223372036854775803
+
+function %times_i64_9(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 9
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i64_9(0) == 0
+; run: %times_i64_9(1) == 9
+; run: %times_i64_9(-1) == -9
+; run: %times_i64_9(7) == 63
+; run: %times_i64_9(305419896) == 2748779064
+; run: %times_i64_9(9223372036854775807) == 9223372036854775799
+
+function %times_i64_6(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 6
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i64_6(0) == 0
+; run: %times_i64_6(1) == 6
+; run: %times_i64_6(-1) == -6
+; run: %times_i64_6(7) == 42
+; run: %times_i64_6(305419896) == 1832519376
+; run: %times_i64_6(9223372036854775807) == -6
+
+function %times_i64_24(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 24
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i64_24(0) == 0
+; run: %times_i64_24(1) == 24
+; run: %times_i64_24(-1) == -24
+; run: %times_i64_24(7) == 168
+; run: %times_i64_24(305419896) == 7330077504
+; run: %times_i64_24(9223372036854775807) == -24
+
+function %times_i64_36(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 36
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i64_36(0) == 0
+; run: %times_i64_36(1) == 36
+; run: %times_i64_36(-1) == -36
+; run: %times_i64_36(7) == 252
+; run: %times_i64_36(305419896) == 10995116256
+; run: %times_i64_36(9223372036854775807) == -36
+
+function %times_i64_72(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 72
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i64_72(0) == 0
+; run: %times_i64_72(1) == 72
+; run: %times_i64_72(-1) == -72
+; run: %times_i64_72(7) == 504
+; run: %times_i64_72(305419896) == 21990232512
+; run: %times_i64_72(9223372036854775807) == -72
+
+function %times_i64_1610612736(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 1610612736
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i64_1610612736(0) == 0
+; run: %times_i64_1610612736(1) == 1610612736
+; run: %times_i64_1610612736(-1) == -1610612736
+; run: %times_i64_1610612736(7) == 11274289152
+; run: %times_i64_1610612736(305419896) == 491913174325395456
+; run: %times_i64_1610612736(9223372036854775807) == -1610612736
+
+function %times_i64_7(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 7
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i64_7(0) == 0
+; run: %times_i64_7(1) == 7
+; run: %times_i64_7(-1) == -7
+; run: %times_i64_7(7) == 49
+; run: %times_i64_7(305419896) == 2137939272
+; run: %times_i64_7(9223372036854775807) == 9223372036854775801
+
+function %times_i64_m3(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 -3
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i64_m3(0) == 0
+; run: %times_i64_m3(1) == -3
+; run: %times_i64_m3(-1) == 3
+; run: %times_i64_m3(7) == -21
+; run: %times_i64_m3(305419896) == -916259688
+; run: %times_i64_m3(9223372036854775807) == -9223372036854775805
+
+function %times_i64_m24(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 -24
+    v2 = imul v0, v1
+    return v2
+}
+; run: %times_i64_m24(0) == 0
+; run: %times_i64_m24(1) == -24
+; run: %times_i64_m24(-1) == 24
+; run: %times_i64_m24(7) == -168
+; run: %times_i64_m24(305419896) == -7330077504
+; run: %times_i64_m24(9223372036854775807) == 24
+

@@ -296,6 +296,17 @@ fn mask32_enabled() -> bool {
     true
 }
 
+#[cfg(feature = "std")]
+fn mul_lea_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_MUL_LEA").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn mul_lea_enabled() -> bool {
+    true
+}
+
 impl Context for IsleContext<'_, '_, MInst, X64Backend> {
     fn test_band_enabled(&mut self) -> bool {
         test_band_enabled()
@@ -303,6 +314,20 @@ impl Context for IsleContext<'_, '_, MInst, X64Backend> {
 
     isle_lower_prelude_methods!();
     isle_assembler_methods!();
+
+    /// greent patch: `s`, when `c` is `(1 + (1 << s)) << mul_lea_amount(c)`.
+    fn mul_lea_scale(&mut self, c: i32) -> Option<u8> {
+        match c >> self.mul_lea_amount(c) {
+            3 if mul_lea_enabled() => Some(1),
+            5 if mul_lea_enabled() => Some(2),
+            9 if mul_lea_enabled() => Some(3),
+            _ => None,
+        }
+    }
+
+    fn mul_lea_amount(&mut self, c: i32) -> u8 {
+        (c.trailing_zeros() & 31) as u8
+    }
 
     /// greent patch: `k`, when `(x << k) & mask` is the low 32 bits of `x << k`.
     fn shl32_amount(&mut self, k: u64, mask: u64) -> Option<u8> {
