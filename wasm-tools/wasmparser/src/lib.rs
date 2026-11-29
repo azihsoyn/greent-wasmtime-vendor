@@ -769,6 +769,16 @@ macro_rules! _for_each_operator_group {
                 ArrayAtomicRmwXchg { ordering: $crate::Ordering, array_type_index: u32 } => visit_array_atomic_rmw_xchg (arity 3 -> 1)
                 ArrayAtomicRmwCmpxchg { ordering: $crate::Ordering, array_type_index: u32 } => visit_array_atomic_rmw_cmpxchg (arity 4 -> 1)
                 RefI31Shared => visit_ref_i31_shared (arity 1 -> 1)
+                // greent: managed waiter queues. V8's prototype opcodes
+                // (0xfe05-0xfe08); greent's own for the rest (0xfe09-0xfe0c).
+                StructWait { struct_type_index: u32, field_index: u32 } => visit_struct_wait (arity 4 -> 1)
+                WaitqueueNotify => visit_waitqueue_notify (arity 2 -> 1)
+                WaitqueueNew => visit_waitqueue_new (arity 0 -> 1)
+                ArrayWait { array_type_index: u32 } => visit_array_wait (arity 5 -> 1)
+                GlobalWait { global_index: u32 } => visit_global_wait (arity 3 -> 1)
+                TableWait { table_index: u32 } => visit_table_wait (arity 4 -> 1)
+                MemoryWait32 { mem: u32 } => visit_memory_wait32 (arity 4 -> 1)
+                MemoryWait64 { mem: u32 } => visit_memory_wait64 (arity 4 -> 1)
             }
 
             // Typed Function references
