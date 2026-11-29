@@ -656,126 +656,12 @@ impl<'a, F: Function> Env<'a, F> {
             // the spill bundle.  (We are careful to treat the "starts at
             // def" flag as an implicit first def even if no def-type Use
             // is present.)
-            while let Some(entry) = self.ctx.bundles[bundle].ranges.last().cloned() {
-                let end = entry.range.to;
-                let vreg = self.ctx.ranges[entry.index].vreg;
-                let last_use = self.ctx.ranges[entry.index].uses.last().map(|u| u.pos);
-                if last_use.is_none() {
-                    let spill = self
-                        .get_or_create_spill_bundle(bundle, /* create_if_absent = */ true)
-                        .unwrap();
-                    trace!(
-                        " -> bundle {:?} range {:?}: no uses; moving to spill bundle {:?}",
-                        bundle,
-                        entry.index,
-                        spill
-                    );
-                    self.ctx.bundles[spill].ranges.push(entry);
-                    self.ctx.bundles[bundle].ranges.pop();
-                    self.ctx.ranges[entry.index].bundle = spill;
-                    continue;
-                }
-                let last_use = last_use.unwrap();
-                let split = ProgPoint::before(last_use.inst().next());
-                if split < end {
-                    let spill = self
-                        .get_or_create_spill_bundle(bundle, /* create_if_absent = */ true)
-                        .unwrap();
-                    self.ctx.bundles[bundle].ranges.last_mut().unwrap().range.to = split;
-                    self.ctx.ranges[self.ctx.bundles[bundle].ranges.last().unwrap().index]
-                        .range
-                        .to = split;
-                    let range = CodeRange {
-                        from: split,
-                        to: end,
-                    };
-                    let empty_lr = self.ctx.ranges.add(range, self.ctx.scratch_bump.clone());
-                    self.ctx.bundles[spill].ranges.push(LiveRangeListEntry {
-                        range,
-                        index: empty_lr,
-                    });
-                    self.ctx.ranges[empty_lr].bundle = spill;
-                    self.ctx.vregs[vreg].ranges.push(LiveRangeListEntry {
-                        range,
-                        index: empty_lr,
-                    });
-                    trace!(
-                        " -> bundle {:?} range {:?}: last use implies split point {:?}",
-                        bundle,
-                        entry.index,
-                        split
-                    );
-                    trace!(
-                        " -> moving trailing empty region to new spill bundle {:?} with new LR {:?}",
-                        spill, empty_lr
-                    );
-                }
-                break;
-            }
-            while let Some(entry) = self.ctx.bundles[new_bundle].ranges.first().cloned() {
-                if self.ctx.ranges[entry.index].has_flag(LiveRangeFlag::StartsAtDef) {
-                    break;
-                }
-                let start = entry.range.from;
-                let vreg = self.ctx.ranges[entry.index].vreg;
-                let first_use = self.ctx.ranges[entry.index].uses.first().map(|u| u.pos);
-                if first_use.is_none() {
-                    let spill = self
-                        .get_or_create_spill_bundle(new_bundle, /* create_if_absent = */ true)
-                        .unwrap();
-                    trace!(
-                        " -> bundle {:?} range {:?}: no uses; moving to spill bundle {:?}",
-                        new_bundle,
-                        entry.index,
-                        spill
-                    );
-                    self.ctx.bundles[spill].ranges.push(entry);
-                    self.ctx.bundles[new_bundle].ranges.drain(..1);
-                    self.ctx.ranges[entry.index].bundle = spill;
-                    continue;
-                }
-                let first_use = first_use.unwrap();
-                let split = ProgPoint::before(first_use.inst());
-                if split > start {
-                    let spill = self
-                        .get_or_create_spill_bundle(new_bundle, /* create_if_absent = */ true)
-                        .unwrap();
-                    self.ctx.bundles[new_bundle]
-                        .ranges
-                        .first_mut()
-                        .unwrap()
-                        .range
-                        .from = split;
-                    self.ctx.ranges[self.ctx.bundles[new_bundle].ranges.first().unwrap().index]
-                        .range
-                        .from = split;
-                    let range = CodeRange {
-                        from: start,
-                        to: split,
-                    };
-                    let empty_lr = self.ctx.ranges.add(range, self.ctx.scratch_bump.clone());
-                    self.ctx.bundles[spill].ranges.push(LiveRangeListEntry {
-                        range,
-                        index: empty_lr,
-                    });
-                    self.ctx.ranges[empty_lr].bundle = spill;
-                    self.ctx.vregs[vreg].ranges.push(LiveRangeListEntry {
-                        range,
-                        index: empty_lr,
-                    });
-                    trace!(
-                        " -> bundle {:?} range {:?}: first use implies split point {:?}",
-                        bundle,
-                        entry.index,
-                        first_use,
-                    );
-                    trace!(
-                        " -> moving leading empty region to new spill bundle {:?} with new LR {:?}",
-                        spill,
-                        empty_lr
-                    );
-                }
-                break;
+            self.trim_end_into_spill_bundle(bundle);
+            self.trim_start_into_spill_bundle(new_bundle);
+            // greent patch: the start of `bundle` may have been kept from the
+            // start of a loop that the range no longer covers.
+            if trim_outside_loops_enabled() {
+                self.trim_start_into_spill_bundle(bundle);
             }
         }
 
@@ -793,6 +679,184 @@ impl<'a, F: Function> Env<'a, F> {
                 .allocation_queue
                 .insert(new_bundle, prio as usize, hint);
         }
+    }
+
+    /// Moves what follows the last use in `bundle` to its spill bundle.
+    fn trim_end_into_spill_bundle(&mut self, bundle: LiveBundleIndex) {
+        while let Some(entry) = self.ctx.bundles[bundle].ranges.last().cloned() {
+            let end = entry.range.to;
+            let vreg = self.ctx.ranges[entry.index].vreg;
+            let last_use = self.ctx.ranges[entry.index].uses.last().map(|u| u.pos);
+            if last_use.is_none() {
+                let spill = self
+                    .get_or_create_spill_bundle(bundle, /* create_if_absent = */ true)
+                    .unwrap();
+                trace!(
+                    " -> bundle {:?} range {:?}: no uses; moving to spill bundle {:?}",
+                    bundle,
+                    entry.index,
+                    spill
+                );
+                self.ctx.bundles[spill].ranges.push(entry);
+                self.ctx.bundles[bundle].ranges.pop();
+                self.ctx.ranges[entry.index].bundle = spill;
+                continue;
+            }
+            let last_use = last_use.unwrap();
+            let split = ProgPoint::before(last_use.inst().next());
+            let split = self.trim_after_loop(entry.range, split);
+            if split < end {
+                let spill = self
+                    .get_or_create_spill_bundle(bundle, /* create_if_absent = */ true)
+                    .unwrap();
+                self.ctx.bundles[bundle].ranges.last_mut().unwrap().range.to = split;
+                self.ctx.ranges[self.ctx.bundles[bundle].ranges.last().unwrap().index]
+                    .range
+                    .to = split;
+                let range = CodeRange {
+                    from: split,
+                    to: end,
+                };
+                let empty_lr = self.ctx.ranges.add(range, self.ctx.scratch_bump.clone());
+                self.ctx.bundles[spill].ranges.push(LiveRangeListEntry {
+                    range,
+                    index: empty_lr,
+                });
+                self.ctx.ranges[empty_lr].bundle = spill;
+                self.ctx.vregs[vreg].ranges.push(LiveRangeListEntry {
+                    range,
+                    index: empty_lr,
+                });
+                trace!(
+                    " -> bundle {:?} range {:?}: last use implies split point {:?}",
+                    bundle,
+                    entry.index,
+                    split
+                );
+                trace!(
+                    " -> moving trailing empty region to new spill bundle {:?} with new LR {:?}",
+                    spill, empty_lr
+                );
+            }
+            break;
+        }
+    }
+
+    /// Moves what precedes the first use in `bundle` to its spill bundle.
+    fn trim_start_into_spill_bundle(&mut self, bundle: LiveBundleIndex) {
+        while let Some(entry) = self.ctx.bundles[bundle].ranges.first().cloned() {
+            if self.ctx.ranges[entry.index].has_flag(LiveRangeFlag::StartsAtDef) {
+                break;
+            }
+            let start = entry.range.from;
+            let vreg = self.ctx.ranges[entry.index].vreg;
+            let first_use = self.ctx.ranges[entry.index].uses.first().map(|u| u.pos);
+            if first_use.is_none() {
+                let spill = self
+                    .get_or_create_spill_bundle(bundle, /* create_if_absent = */ true)
+                    .unwrap();
+                trace!(
+                    " -> bundle {:?} range {:?}: no uses; moving to spill bundle {:?}",
+                    bundle,
+                    entry.index,
+                    spill
+                );
+                self.ctx.bundles[spill].ranges.push(entry);
+                self.ctx.bundles[bundle].ranges.drain(..1);
+                self.ctx.ranges[entry.index].bundle = spill;
+                continue;
+            }
+            let first_use = first_use.unwrap();
+            let split = ProgPoint::before(first_use.inst());
+            let split = self.trim_before_loop(entry.range, split);
+            if split > start {
+                let spill = self
+                    .get_or_create_spill_bundle(bundle, /* create_if_absent = */ true)
+                    .unwrap();
+                self.ctx.bundles[bundle]
+                    .ranges
+                    .first_mut()
+                    .unwrap()
+                    .range
+                    .from = split;
+                self.ctx.ranges[self.ctx.bundles[bundle].ranges.first().unwrap().index]
+                    .range
+                    .from = split;
+                let range = CodeRange {
+                    from: start,
+                    to: split,
+                };
+                let empty_lr = self.ctx.ranges.add(range, self.ctx.scratch_bump.clone());
+                self.ctx.bundles[spill].ranges.push(LiveRangeListEntry {
+                    range,
+                    index: empty_lr,
+                });
+                self.ctx.ranges[empty_lr].bundle = spill;
+                self.ctx.vregs[vreg].ranges.push(LiveRangeListEntry {
+                    range,
+                    index: empty_lr,
+                });
+                trace!(
+                    " -> bundle {:?} range {:?}: first use implies split point {:?}",
+                    bundle,
+                    entry.index,
+                    first_use,
+                );
+                trace!(
+                    " -> moving leading empty region to new spill bundle {:?} with new LR {:?}",
+                    spill,
+                    empty_lr
+                );
+            }
+            break;
+        }
+    }
+
+    /// greent patch: where to trim the end of `range`, whose last use is just
+    /// before `split`. If the range covers a whole loop around that use, the
+    /// value is needed again in the next iteration, and trimming at `split`
+    /// would move it on every iteration: trim after the outermost such loop.
+    fn trim_after_loop(&self, range: CodeRange, split: ProgPoint) -> ProgPoint {
+        self.loops_covered(range, split.prev())
+            .map_or(split, |(_, exit)| exit)
+    }
+
+    /// greent patch: like `trim_after_loop`, for the start of a range whose
+    /// first use is just after `split`: trim before the loop.
+    fn trim_before_loop(&self, range: CodeRange, split: ProgPoint) -> ProgPoint {
+        self.loops_covered(range, split)
+            .map_or(split, |(entry, _)| entry)
+    }
+
+    /// The start and end of the outermost loop around `point` that `range`
+    /// covers and extends beyond on both sides.
+    fn loops_covered(&self, range: CodeRange, point: ProgPoint) -> Option<(ProgPoint, ProgPoint)> {
+        if !trim_outside_loops_enabled() {
+            return None;
+        }
+        let cfg = &self.ctx.cfginfo;
+        let depth = &cfg.approx_loop_depth;
+        let mut first = cfg.insn_block[point.inst().index()].index();
+        let mut last = first;
+        let mut covered = None;
+        for level in (1..=depth[first]).rev() {
+            // Widen to all the blocks around at this depth or deeper.
+            while first > 0 && depth[first - 1] >= level && cfg.block_entry[first] >= range.from {
+                first -= 1;
+            }
+            while last + 1 < depth.len() && depth[last + 1] >= level && cfg.block_entry[last] <= range.to
+            {
+                last += 1;
+            }
+            if last + 1 == depth.len()
+                || cfg.block_entry[first] < range.from
+                || cfg.block_entry[last + 1] > range.to
+            {
+                break;
+            }
+            covered = Some((cfg.block_entry[first], cfg.block_entry[last + 1]));
+        }
+        covered
     }
 
     /// Does `bundle` have live ranges in both cold and non-cold blocks?
@@ -1619,5 +1683,21 @@ fn many_uses_enabled() -> bool {
 
 #[cfg(not(feature = "std"))]
 fn many_uses_enabled() -> bool {
+    true
+}
+
+/// greent patch: whether splitting a range trims it outside the loops of its
+/// last and first use. `GREENT_CRANELIFT_REGALLOC_TRIM=0` turns it off.
+#[cfg(feature = "std")]
+fn trim_outside_loops_enabled() -> bool {
+    extern crate std;
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("GREENT_CRANELIFT_REGALLOC_TRIM").map_or(true, |v| v != "0")
+    })
+}
+
+#[cfg(not(feature = "std"))]
+fn trim_outside_loops_enabled() -> bool {
     true
 }
