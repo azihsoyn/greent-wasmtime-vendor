@@ -1210,6 +1210,7 @@ impl Assembler {
                 ridx: index.into(),
                 rtmp1: Writable::from_reg(tmp1.into()),
                 rtmp2: Writable::from_reg(tmp2.into()),
+                check: true,
             },
             // number of bytes needed for the jumptable sequence:
             // 4 bytes per instruction, with 8 instructions base + the size of
