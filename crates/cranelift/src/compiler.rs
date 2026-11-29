@@ -649,6 +649,10 @@ impl Compiler {
                 // raise any errors that occur below so this is fine.
                 sig.returns.clear();
                 sig.call_conv = CallConv::PreserveAll;
+                // greent patch: a GC safepoint site passes no vmctx.
+                if builtin == BuiltinFunctionIndex::gc_safepoint() {
+                    sig.params.clear();
+                }
                 (builtin, sig)
             }
             _ => unreachable!(),
@@ -658,7 +662,17 @@ impl Compiler {
         let mut compiler = self.function_compiler();
         let func = ir::Function::with_name_signature(key_to_name(key), wasm_sig.clone());
         let (mut builder, block0) = compiler.builder(func);
-        let vmctx = builder.block_params(block0)[0];
+        // greent patch: a GC safepoint site's vmctx is in the pinned store
+        // context (`Config::gc_safepoint_sites` needs it).
+        let vmctx = if builder.func.signature.params.is_empty() {
+            let ctx = builder.ins().get_pinned_reg(pointer_type);
+            alias_regions
+                .vm_store_context()
+                .safepoint_vmctx()
+                .load(&mut builder.cursor(), ctx)
+        } else {
+            builder.block_params(block0)[0]
+        };
 
         // Debug-assert that this is the right kind of vmctx, and then
         // additionally perform the "routine of the exit trampoline" of saving
@@ -687,7 +701,11 @@ impl Compiler {
 
         // Now it's time to delegate to the actual builtin. Forward all our own
         // arguments to the libcall itself.
-        let args = builder.block_params(block0).to_vec();
+        let args = if builder.block_params(block0).is_empty() {
+            vec![vmctx]
+        } else {
+            builder.block_params(block0).to_vec()
+        };
         let call = self.call_builtin(
             &mut builder,
             &mut alias_regions,
