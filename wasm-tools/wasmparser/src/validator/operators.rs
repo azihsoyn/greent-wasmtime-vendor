@@ -74,6 +74,9 @@ pub(crate) struct OperatorValidator {
     /// Whether validation is happening in a shared context.
     shared: bool,
 
+    /// Whether this validates a constant expression rather than a function.
+    const_expr: bool,
+
     /// A count of operands popped from or pushed to the operand stack.
     #[cfg(debug_assertions)]
     pub(crate) pop_push_count: (u64, u64),
@@ -376,6 +379,7 @@ impl OperatorValidator {
             operands,
             control,
             shared: false,
+            const_expr: false,
             #[cfg(debug_assertions)]
             pop_push_count: (0, 0),
             transaction: Transaction::new(rollback_log),
@@ -439,9 +443,12 @@ impl OperatorValidator {
     pub fn new_const_expr(
         features: &WasmFeatures,
         ty: ValType,
+        shared: bool,
         allocs: OperatorValidatorAllocations,
     ) -> Self {
         let mut ret = OperatorValidator::new(features, allocs);
+        ret.shared = shared;
+        ret.const_expr = true;
         ret.control.push(Frame {
             kind: FrameKind::Block,
             block_type: BlockType::Type(ty),
@@ -465,6 +472,11 @@ impl OperatorValidator {
         // matches them. See WebAssembly/spec#2258 for some more discussion, but
         // in general it seems good to validate bytes present...
         resources.check_value_type(&mut ty, &self.features, offset)?;
+        if let ValType::Ref(r) = ty {
+            if self.shared && !resources.is_shared(r) {
+                bail!(offset, "shared functions cannot have locals of unshared types");
+            }
+        }
         if count == 0 {
             return Ok(());
         }
@@ -703,6 +715,36 @@ where
             }
         }
 
+        // An unshared abstract value can only be a `ref.null`, which gives no
+        // access to unshared state; consumers type-check it like any value.
+        if let MaybeType::Known(ValType::Ref(r)) = maybe_ty {
+            if self.inner.shared && r.is_concrete_type_ref() && !self.resources.is_shared(r) {
+                let what = match r.heap_type() {
+                    HeapType::Concrete(i) => match i {
+                        UnpackedIndex::Module(i) => self.resources.sub_type_at(i),
+                        UnpackedIndex::Id(id) => Some(self.resources.sub_type_at_id(id)),
+                        UnpackedIndex::RecGroup(_) => None,
+                    }
+                    .map(|t| match t.composite_type.inner {
+                            CompositeInnerType::Array(_) => "arrays",
+                            CompositeInnerType::Struct(_) => "structs",
+                            CompositeInnerType::Func(_) => "functions",
+                            _ => "types",
+                        }),
+                    _ => None,
+                };
+                match what {
+                    Some(what) => bail!(
+                        self.offset,
+                        "shared functions cannot access unshared {what}"
+                    ),
+                    None => bail!(
+                        self.offset,
+                        "shared functions cannot produce values of unshared types"
+                    ),
+                }
+            }
+        }
         self.operands.push(maybe_ty);
         self.record_push();
         Ok(())
@@ -1138,6 +1180,10 @@ where
     /// type of address used to index the memory specified.
     fn check_memory_index(&self, memory_index: u32) -> Result<ValType> {
         match self.resources.memory_at(memory_index) {
+            Some(mem) if self.inner.shared && !mem.shared => bail!(
+                self.offset,
+                "shared functions cannot access unshared memories",
+            ),
             Some(mem) => Ok(mem.index_type()),
             None => bail!(self.offset, "unknown memory {}", memory_index),
         }
@@ -1657,6 +1703,53 @@ where
         Ok(ty)
     }
 
+    /// `(ref null (shared waitqueue))`, the queue operand of every wait and of
+    /// `waitqueue.notify`.
+    fn waitqueue_operand() -> ValType {
+        RefType::new(
+            true,
+            HeapType::Abstract {
+                shared: true,
+                ty: AbstractHeapType::Waitqueue,
+            },
+        )
+        .unwrap()
+        .into()
+    }
+
+    /// The expected-value operand of a wait on a location of type `ty`.
+    fn wait_expected(&self, op: &str, ty: StorageType) -> Result<ValType> {
+        let shared_eqref = ValType::from(RefType::EQREF.shared().unwrap());
+        match ty {
+            StorageType::Val(ValType::I32) => Ok(ValType::I32),
+            StorageType::Val(ValType::I64) => Ok(ValType::I64),
+            StorageType::Val(v) if self.resources.is_subtype(v, shared_eqref) => Ok(shared_eqref),
+            _ => bail!(
+                self.offset,
+                "invalid type: `{op}` only allows `i32`, `i64` and subtypes of `(ref null (shared eq))`"
+            ),
+        }
+    }
+
+    /// The `anyref` (or `eqref` when `eq`) that `ty` is a subtype of, shared
+    /// or unshared: atomic accesses allow both hierarchies.
+    fn atomic_ref_top(&self, ty: ValType, eq: bool) -> Option<ValType> {
+        let top = if eq { RefType::EQREF } else { RefType::ANYREF };
+        [top, top.shared().unwrap()]
+            .into_iter()
+            .map(ValType::from)
+            .find(|top| self.resources.is_subtype(ty, *top))
+    }
+
+    /// The type of a cmpxchg's expected operand for a location of type `ty`:
+    /// `ty` itself for integers, `eqref` of the same sharedness for references.
+    fn atomic_cmpxchg_expected(&self, ty: ValType) -> Option<ValType> {
+        match ty {
+            ValType::I32 | ValType::I64 => Some(ty),
+            _ => self.atomic_ref_top(ty, true),
+        }
+    }
+
     /// Common helper for checking the types of structs accessed with atomic RMW
     /// instructions, which only allow `i32` and `i64` types.
     fn check_struct_atomic_rmw(
@@ -1702,6 +1795,12 @@ where
     }
 
     fn element_type_at(&self, elem_index: u32) -> Result<RefType> {
+        if self.inner.shared && !self.resources.element_is_shared(elem_index) {
+            bail!(
+                self.offset,
+                "shared functions cannot access unshared element segments"
+            );
+        }
         match self.resources.element_type_at(elem_index) {
             Some(ty) => Ok(ty),
             None => bail!(
@@ -1829,6 +1928,9 @@ where
     }
 
     fn tag_at(&self, at: u32) -> Result<&'resources FuncType> {
+        if self.inner.shared && !self.resources.tag_is_shared(at) {
+            bail!(self.offset, "shared functions cannot use unshared tags");
+        }
         self.resources
             .tag_at(at)
             .ok_or_else(|| format_err!(self.offset, "unknown tag {}: tag index out of bounds", at))
@@ -1850,7 +1952,13 @@ where
 
     fn global_type_at(&self, at: u32) -> Result<GlobalType> {
         if let Some(ty) = self.resources.global_at(at) {
-            if self.inner.shared && !ty.shared {
+            if self.inner.shared && !ty.shared && !ty.thread_local {
+                if self.inner.const_expr {
+                    bail!(
+                        self.offset,
+                        "invalid type: shared constant expressions cannot access unshared globals",
+                    );
+                }
                 bail!(
                     self.offset,
                     "shared functions cannot access unshared globals",
@@ -2472,8 +2580,7 @@ where
         // be used on both shared and unshared globals. But we do need to limit
         // which types can be used with this instruction.
         let ty = self.global_type_at(global_index)?.content_type;
-        let supertype = RefType::ANYREF.into();
-        if !(ty == ValType::I32 || ty == ValType::I64 || self.resources.is_subtype(ty, supertype)) {
+        if !(ty == ValType::I32 || ty == ValType::I64 || self.atomic_ref_top(ty, false).is_some()) {
             bail!(
                 self.offset,
                 "invalid type: `global.atomic.get` only allows `i32`, `i64` and subtypes of `anyref`"
@@ -2497,8 +2604,7 @@ where
         // No validation of `ordering` is needed because `global.atomic.get` can
         // be used on both shared and unshared globals.
         let ty = self.global_type_at(global_index)?.content_type;
-        let supertype = RefType::ANYREF.into();
-        if !(ty == ValType::I32 || ty == ValType::I64 || self.resources.is_subtype(ty, supertype)) {
+        if !(ty == ValType::I32 || ty == ValType::I64 || self.atomic_ref_top(ty, false).is_some()) {
             bail!(
                 self.offset,
                 "invalid type: `global.atomic.set` only allows `i32`, `i64` and subtypes of `anyref`"
@@ -2561,7 +2667,7 @@ where
         let ty = global.content_type;
         if !(ty == ValType::I32
             || ty == ValType::I64
-            || self.resources.is_subtype(ty, RefType::ANYREF.into()))
+            || self.atomic_ref_top(ty, false).is_some())
         {
             bail!(
                 self.offset,
@@ -2583,16 +2689,16 @@ where
             );
         }
         let ty = global.content_type;
-        if !(ty == ValType::I32
-            || ty == ValType::I64
-            || self.resources.is_subtype(ty, RefType::EQREF.into()))
-        {
+        let Some(expected) = self.atomic_cmpxchg_expected(ty) else {
             bail!(
                 self.offset,
                 "invalid type: `global.atomic.rmw.cmpxchg` only allows `i32`, `i64` and subtypes of `eqref`"
             );
-        }
-        self.check_binary_op(ty)
+        };
+        self.pop_operand(Some(ty))?;
+        self.pop_operand(Some(expected))?;
+        self.push_operand(ty)?;
+        Ok(())
     }
 
     fn visit_i32_load(&mut self, memarg: MemArg) -> Self::Output {
@@ -3357,6 +3463,75 @@ where
     fn visit_pause(&mut self) -> Self::Output {
         Ok(())
     }
+    fn visit_waitqueue_new(&mut self) -> Self::Output {
+        let ty = RefType::new(
+            false,
+            HeapType::Abstract {
+                shared: true,
+                ty: AbstractHeapType::Waitqueue,
+            },
+        )
+        .unwrap();
+        self.push_operand(ty)
+    }
+    fn visit_waitqueue_notify(&mut self) -> Self::Output {
+        self.pop_operand(Some(ValType::I32))?;
+        self.pop_operand(Some(Self::waitqueue_operand()))?;
+        self.push_operand(ValType::I32)
+    }
+    fn visit_struct_wait(&mut self, struct_type_index: u32, field_index: u32) -> Self::Output {
+        let field = self.struct_field_at(struct_type_index, field_index)?;
+        let expected = self.wait_expected("struct.wait", field.element_type)?;
+        self.pop_operand(Some(ValType::I64))?;
+        self.pop_operand(Some(expected))?;
+        self.pop_operand(Some(Self::waitqueue_operand()))?;
+        self.pop_concrete_ref(true, struct_type_index)?;
+        self.push_operand(ValType::I32)
+    }
+    fn visit_array_wait(&mut self, array_type_index: u32) -> Self::Output {
+        let field = self.array_type_at(array_type_index)?;
+        let expected = self.wait_expected("array.wait", field.element_type)?;
+        self.pop_operand(Some(ValType::I64))?;
+        self.pop_operand(Some(expected))?;
+        self.pop_operand(Some(ValType::I32))?;
+        self.pop_operand(Some(Self::waitqueue_operand()))?;
+        self.pop_concrete_ref(true, array_type_index)?;
+        self.push_operand(ValType::I32)
+    }
+    fn visit_global_wait(&mut self, global_index: u32) -> Self::Output {
+        let ty = self.global_type_at(global_index)?.content_type;
+        let expected = self.wait_expected("global.wait", StorageType::Val(ty))?;
+        self.pop_operand(Some(ValType::I64))?;
+        self.pop_operand(Some(expected))?;
+        self.pop_operand(Some(Self::waitqueue_operand()))?;
+        self.push_operand(ValType::I32)
+    }
+    fn visit_table_wait(&mut self, table_index: u32) -> Self::Output {
+        let table = self.table_type_at(table_index)?;
+        let expected =
+            self.wait_expected("table.wait", StorageType::Val(table.element_type.into()))?;
+        self.pop_operand(Some(ValType::I64))?;
+        self.pop_operand(Some(expected))?;
+        self.pop_operand(Some(table.index_type()))?;
+        self.pop_operand(Some(Self::waitqueue_operand()))?;
+        self.push_operand(ValType::I32)
+    }
+    fn visit_memory_wait32(&mut self, memory: u32) -> Self::Output {
+        let index_ty = self.check_memory_index(memory)?;
+        self.pop_operand(Some(ValType::I64))?;
+        self.pop_operand(Some(ValType::I32))?;
+        self.pop_operand(Some(index_ty))?;
+        self.pop_operand(Some(Self::waitqueue_operand()))?;
+        self.push_operand(ValType::I32)
+    }
+    fn visit_memory_wait64(&mut self, memory: u32) -> Self::Output {
+        let index_ty = self.check_memory_index(memory)?;
+        self.pop_operand(Some(ValType::I64))?;
+        self.pop_operand(Some(ValType::I64))?;
+        self.pop_operand(Some(index_ty))?;
+        self.pop_operand(Some(Self::waitqueue_operand()))?;
+        self.push_operand(ValType::I32)
+    }
     fn visit_ref_null(&mut self, mut heap_type: HeapType) -> Self::Output {
         if let Some(ty) = RefType::new(true, heap_type) {
             self.features.check_ref_type(ty, self.offset)?;
@@ -3562,8 +3737,7 @@ where
         // be used on both shared and unshared tables. But we do need to limit
         // which types can be used with this instruction.
         let ty = self.table_type_at(table)?.element_type;
-        let supertype = RefType::ANYREF.shared().unwrap();
-        if !self.resources.is_subtype(ty.into(), supertype.into()) {
+        if self.atomic_ref_top(ty.into(), false).is_none() {
             bail!(
                 self.offset,
                 "invalid type: `table.atomic.get` only allows subtypes of `anyref`"
@@ -3584,8 +3758,7 @@ where
         // be used on both shared and unshared tables. But we do need to limit
         // which types can be used with this instruction.
         let ty = self.table_type_at(table)?.element_type;
-        let supertype = RefType::ANYREF.shared().unwrap();
-        if !self.resources.is_subtype(ty.into(), supertype.into()) {
+        if self.atomic_ref_top(ty.into(), false).is_none() {
             bail!(
                 self.offset,
                 "invalid type: `table.atomic.set` only allows subtypes of `anyref`"
@@ -3618,8 +3791,7 @@ where
         let table = self.table_type_at(table)?;
         let elem_ty = table.element_type.into();
         debug_assert_type_indices_are_ids(elem_ty);
-        let supertype = RefType::ANYREF.shared().unwrap();
-        if !self.resources.is_subtype(elem_ty, supertype.into()) {
+        if self.atomic_ref_top(elem_ty, false).is_none() {
             bail!(
                 self.offset,
                 "invalid type: `table.atomic.rmw.xchg` only allows subtypes of `anyref`"
@@ -3634,15 +3806,14 @@ where
         let table = self.table_type_at(table)?;
         let elem_ty = table.element_type.into();
         debug_assert_type_indices_are_ids(elem_ty);
-        let supertype = RefType::EQREF.shared().unwrap();
-        if !self.resources.is_subtype(elem_ty, supertype.into()) {
+        let Some(expected) = self.atomic_ref_top(elem_ty, true) else {
             bail!(
                 self.offset,
                 "invalid type: `table.atomic.rmw.cmpxchg` only allows subtypes of `eqref`"
             );
-        }
+        };
         self.pop_operand(Some(elem_ty))?;
-        self.pop_operand(Some(elem_ty))?;
+        self.pop_operand(Some(expected))?;
         self.pop_operand(Some(table.index_type()))?;
         self.push_operand(elem_ty)?;
         Ok(())
@@ -3755,9 +3926,7 @@ where
             .element_type;
         let is_valid_type = match ty {
             StorageType::Val(ValType::I32) | StorageType::Val(ValType::I64) => true,
-            StorageType::Val(v) => self
-                .resources
-                .is_subtype(v, RefType::ANYREF.shared().unwrap().into()),
+            StorageType::Val(v) => self.atomic_ref_top(v, false).is_some(),
             _ => false,
         };
         if !is_valid_type {
@@ -3840,9 +4009,7 @@ where
         let is_valid_type = match ty {
             StorageType::I8 | StorageType::I16 => true,
             StorageType::Val(ValType::I32) | StorageType::Val(ValType::I64) => true,
-            StorageType::Val(v) => self
-                .resources
-                .is_subtype(v, RefType::ANYREF.shared().unwrap().into()),
+            StorageType::Val(v) => self.atomic_ref_top(v, false).is_some(),
         };
         if !is_valid_type {
             bail!(
@@ -3901,9 +4068,7 @@ where
         let field = self.mutable_struct_field_at(struct_type_index, field_index)?;
         let is_valid_type = match field.element_type {
             StorageType::Val(ValType::I32) | StorageType::Val(ValType::I64) => true,
-            StorageType::Val(v) => self
-                .resources
-                .is_subtype(v, RefType::ANYREF.shared().unwrap().into()),
+            StorageType::Val(v) => self.atomic_ref_top(v, false).is_some(),
             _ => false,
         };
         if !is_valid_type {
@@ -3927,9 +4092,7 @@ where
         let field = self.mutable_struct_field_at(struct_type_index, field_index)?;
         let is_valid_type = match field.element_type {
             StorageType::Val(ValType::I32) | StorageType::Val(ValType::I64) => true,
-            StorageType::Val(v) => self
-                .resources
-                .is_subtype(v, RefType::EQREF.shared().unwrap().into()),
+            StorageType::Val(v) => self.atomic_ref_top(v, true).is_some(),
             _ => false,
         };
         if !is_valid_type {
@@ -3939,8 +4102,9 @@ where
             );
         }
         let field_ty = field.element_type.unpack();
+        let expected = self.atomic_cmpxchg_expected(field_ty).unwrap();
         self.pop_operand(Some(field_ty))?;
-        self.pop_operand(Some(field_ty))?;
+        self.pop_operand(Some(expected))?;
         self.pop_concrete_ref(true, struct_type_index)?;
         self.push_operand(field_ty)?;
         Ok(())
@@ -4047,9 +4211,7 @@ where
         let elem_ty = self.array_type_at(type_index)?.element_type;
         let is_valid_type = match elem_ty {
             StorageType::Val(ValType::I32) | StorageType::Val(ValType::I64) => true,
-            StorageType::Val(v) => self
-                .resources
-                .is_subtype(v, RefType::ANYREF.shared().unwrap().into()),
+            StorageType::Val(v) => self.atomic_ref_top(v, false).is_some(),
             _ => false,
         };
         if !is_valid_type {
@@ -4118,9 +4280,7 @@ where
         let is_valid_type = match elem_ty {
             StorageType::I8 | StorageType::I16 => true,
             StorageType::Val(ValType::I32) | StorageType::Val(ValType::I64) => true,
-            StorageType::Val(v) => self
-                .resources
-                .is_subtype(v, RefType::ANYREF.shared().unwrap().into()),
+            StorageType::Val(v) => self.atomic_ref_top(v, false).is_some(),
         };
         if !is_valid_type {
             bail!(
@@ -4248,9 +4408,7 @@ where
         let field = self.mutable_array_type_at(type_index)?;
         let is_valid_type = match field.element_type {
             StorageType::Val(ValType::I32) | StorageType::Val(ValType::I64) => true,
-            StorageType::Val(v) => self
-                .resources
-                .is_subtype(v, RefType::ANYREF.shared().unwrap().into()),
+            StorageType::Val(v) => self.atomic_ref_top(v, false).is_some(),
             _ => false,
         };
         if !is_valid_type {
@@ -4274,9 +4432,7 @@ where
         let field = self.mutable_array_type_at(type_index)?;
         let is_valid_type = match field.element_type {
             StorageType::Val(ValType::I32) | StorageType::Val(ValType::I64) => true,
-            StorageType::Val(v) => self
-                .resources
-                .is_subtype(v, RefType::EQREF.shared().unwrap().into()),
+            StorageType::Val(v) => self.atomic_ref_top(v, true).is_some(),
             _ => false,
         };
         if !is_valid_type {
@@ -4286,8 +4442,9 @@ where
             );
         }
         let elem_ty = field.element_type.unpack();
+        let expected = self.atomic_cmpxchg_expected(elem_ty).unwrap();
         self.pop_operand(Some(elem_ty))?;
-        self.pop_operand(Some(elem_ty))?;
+        self.pop_operand(Some(expected))?;
         self.pop_operand(Some(ValType::I32))?;
         self.pop_concrete_ref(true, type_index)?;
         self.push_operand(elem_ty)?;

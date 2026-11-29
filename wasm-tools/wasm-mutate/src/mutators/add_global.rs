@@ -27,6 +27,7 @@ impl Mutator for AddGlobalMutator {
             val_type,
             mutable: config.rng().random(),
             shared: false,
+            thread_local: false,
         };
 
         let mut globals = GlobalSection::new();

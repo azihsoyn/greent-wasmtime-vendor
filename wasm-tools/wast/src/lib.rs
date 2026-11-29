@@ -469,6 +469,9 @@ pub mod kw {
     custom_keyword!(nan_arithmetic = "nan:arithmetic");
     custom_keyword!(nan_canonical = "nan:canonical");
     custom_keyword!(nocont);
+    custom_keyword!(waitqueue);
+    custom_keyword!(nowaitqueue);
+    custom_keyword!(thread_local);
     custom_keyword!(nofunc);
     custom_keyword!(noextern);
     custom_keyword!(noexn);

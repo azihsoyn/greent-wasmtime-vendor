@@ -1309,6 +1309,7 @@ impl<'a> EncodingState<'a> {
                     .into(),
                     mutable: true,
                     shared: false,
+                    thread_local: false,
                 };
                 let global_name = format!("g{}", shim.name);
                 shim_globals.global(ty, &ConstExpr::ref_func(trapping_stub.unwrap()));
@@ -1361,6 +1362,7 @@ impl<'a> EncodingState<'a> {
                     val_type: ty,
                     mutable: true,
                     shared: false,
+                    thread_local: false,
                 },
                 &match ty {
                     ValType::I64 => ConstExpr::i64_const(0),

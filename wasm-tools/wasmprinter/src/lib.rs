@@ -1238,6 +1238,8 @@ impl Printer<'_, '_> {
                     NoExn => self.print_type_keyword("noexn")?,
                     Cont => self.print_type_keyword("cont")?,
                     NoCont => self.print_type_keyword("nocont")?,
+                    Waitqueue => self.print_type_keyword("waitqueue")?,
+                    NoWaitqueue => self.print_type_keyword("nowaitqueue")?,
                 }
                 if shared {
                     self.end_group()?;
@@ -1435,10 +1437,13 @@ impl Printer<'_, '_> {
             self.print_name(&state.core.global_names, state.core.globals)?;
             self.result.write_str(" ")?;
         }
-        if ty.shared || ty.mutable {
+        if ty.shared || ty.thread_local || ty.mutable {
             self.result.write_str("(")?;
             if ty.shared {
                 self.print_type_keyword("shared ")?;
+            }
+            if ty.thread_local {
+                self.print_type_keyword("thread_local ")?;
             }
             if ty.mutable {
                 self.print_type_keyword("mut ")?;
@@ -1876,6 +1881,9 @@ impl Printer<'_, '_> {
                 }
             }
             self.result.write_str(" ")?;
+            if elem.shared {
+                self.result.write_str("shared ")?;
+            }
 
             if self.config.print_skeleton {
                 self.result.write_str("...")?;
@@ -1924,6 +1932,9 @@ impl Printer<'_, '_> {
                     self.print_const_expr_sugar(state, offset_expr, "offset")?;
                     self.result.write_str(" ")?;
                 }
+            }
+            if data.shared {
+                self.result.write_str("shared ")?;
             }
             if self.config.print_skeleton {
                 self.result.write_str("...")?;

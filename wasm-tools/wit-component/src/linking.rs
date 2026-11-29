@@ -495,6 +495,7 @@ fn make_env_module<'a>(
                                 val_type: ty.ty.into(),
                                 mutable: ty.mutable,
                                 shared: ty.shared,
+                                thread_local: false,
                             })
                         }
                         Type::Tag(_) => continue,
@@ -560,6 +561,7 @@ fn make_env_module<'a>(
                 val_type: ty.encoder_ptr(),
                 mutable,
                 shared: false,
+                thread_local: false,
             },
             &ty.const_expr(value),
         );
@@ -965,6 +967,7 @@ fn make_init_module(
                             val_type: index_type.encoder_ptr(),
                             mutable,
                             shared: false,
+                            thread_local: false,
                         },
                     )
                     .unwrap()

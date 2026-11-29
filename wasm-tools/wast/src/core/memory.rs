@@ -117,6 +117,9 @@ pub struct Data<'a> {
     /// Bytes for this `Data` segment, viewed as the concatenation of all the
     /// contained slices.
     pub data: Vec<DataVal<'a>>,
+
+    /// Whether the segment is shared (shared-everything-threads).
+    pub shared: bool,
 }
 
 /// Different kinds of data segments, either passive or active.
@@ -143,7 +146,10 @@ impl<'a> Parse<'a> for Data<'a> {
         let id = parser.parse()?;
         let name = parser.parse()?;
 
-        let kind = if parser.peek::<&[u8]>()? || parser.peek::<RParen>()? {
+        let kind = if parser.peek::<&[u8]>()?
+            || parser.peek::<RParen>()?
+            || parser.peek::<kw::shared>()?
+        {
             DataKind::Passive
 
         // ... and otherwise we must be attached to a particular memory as well
@@ -196,6 +202,7 @@ impl<'a> Parse<'a> for Data<'a> {
             })?;
             DataKind::Active { memory, offset }
         };
+        let shared = parser.parse::<Option<kw::shared>>()?.is_some();
 
         let mut data = Vec::new();
         while !parser.is_empty() {
@@ -207,6 +214,7 @@ impl<'a> Parse<'a> for Data<'a> {
             name,
             kind,
             data,
+            shared,
         })
     }
 }

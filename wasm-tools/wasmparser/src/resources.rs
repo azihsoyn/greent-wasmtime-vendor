@@ -67,6 +67,18 @@ pub trait WasmModuleResources {
     /// Is `a` a subtype of `b`?
     fn is_subtype(&self, a: ValType, b: ValType) -> bool;
 
+    /// Is the element segment at the given index `shared`?
+    fn element_is_shared(&self, at: u32) -> bool {
+        let _ = at;
+        false
+    }
+
+    /// Is the tag at the given index `shared` (its function type is shared)?
+    fn tag_is_shared(&self, at: u32) -> bool {
+        let _ = at;
+        false
+    }
+
     /// Is the given reference type `shared`?
     ///
     /// While abstract heap types do carry along a `shared` flag, concrete heap
@@ -161,6 +173,12 @@ where
     fn element_type_at(&self, at: u32) -> Option<RefType> {
         T::element_type_at(self, at)
     }
+    fn element_is_shared(&self, at: u32) -> bool {
+        T::element_is_shared(self, at)
+    }
+    fn tag_is_shared(&self, at: u32) -> bool {
+        T::tag_is_shared(self, at)
+    }
     fn is_subtype(&self, a: ValType, b: ValType) -> bool {
         T::is_subtype(self, a, b)
     }
@@ -227,6 +245,12 @@ where
 
     fn element_type_at(&self, at: u32) -> Option<RefType> {
         T::element_type_at(self, at)
+    }
+    fn element_is_shared(&self, at: u32) -> bool {
+        T::element_is_shared(self, at)
+    }
+    fn tag_is_shared(&self, at: u32) -> bool {
+        T::tag_is_shared(self, at)
     }
 
     fn is_subtype(&self, a: ValType, b: ValType) -> bool {
