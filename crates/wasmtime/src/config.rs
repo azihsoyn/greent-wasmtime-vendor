@@ -3037,6 +3037,10 @@ impl Config {
         }
         if tunables.gc_safepoint_sites {
             ensure!(tunables.async_preemption, "gc_safepoint_sites needs async_preemption");
+            ensure!(
+                tunables.pinned_store_context,
+                "gc_safepoint_sites needs pinned_store_context"
+            );
         }
 
         // Debuggers set watchpoints through linear memories' shadows.

@@ -472,10 +472,10 @@ fn read_cont_ref_at_addr(
     let flags = ir::MemFlagsData::trusted().with_alias_region(Some(region));
     let contref = builder
         .ins()
-        .load(pointer_type, flags, out_result, contref_offset);
+        .load(pointer_type, flags, out_result, i32::from(contref_offset));
     let revision = builder
         .ins()
-        .load(pointer_type, flags, out_result, revision_offset);
+        .load(pointer_type, flags, out_result, i32::from(revision_offset));
     Ok(fatpointer::construct(
         func_env,
         &mut builder.cursor(),
