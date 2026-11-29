@@ -295,6 +295,12 @@ pub trait HandlerState: 'static + Sync + Send + Sized {
     ) -> impl Future<
         Output = Result<Instance<Self::StoreData, Self::WorkerExpiration, Self::WorkerState>>,
     > + Send;
+
+    /// greent patch: runs a worker (an instance and the requests it takes) to
+    /// completion; an embedder with its own executor runs it there.
+    fn spawn_worker(&self, worker: impl Future<Output = ()> + Send + 'static) {
+        tokio::spawn(worker);
+    }
 }
 
 struct ProxyHandlerInner<S: HandlerState> {
@@ -975,7 +981,7 @@ where
     }
 
     fn start_worker(&self, request: Option<WorkerRequest<S>>) {
-        tokio::spawn(
+        self.0.state.spawn_worker(
             Worker {
                 handler: self.clone(),
                 available: false,
