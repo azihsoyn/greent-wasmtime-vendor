@@ -259,6 +259,14 @@
         (nzcv NZCV)
         (cond Cond))
 
+       ;; greent patch: a conditional float comparison (`fccmp`).
+       (FpuCCmp
+        (size ScalarSize)
+        (rn Reg)
+        (rm Reg)
+        (nzcv NZCV)
+        (cond Cond))
+
        ;; A conditional comparison with an immediate.
        (CCmpImm
         (size OperandSize)
@@ -5258,6 +5266,105 @@
 
 (rule 1 (is_nonzero_cmp (maybe_uextend (fcmp _ cc a b))) (emit_fcmp cc a b))
 (rule 1 (is_nonzero_cmp (maybe_uextend (icmp _ cc a b))) (emit_icmp cc a b))
+;; greent patch (off with `GREENT_CRANELIFT_CCMP=0`): `x cc1 y & z cc2 w` and
+;; `x cc1 y | z cc2 w`, on 32/64-bit integers or 32/64-bit floats, as a
+;; compare, `ccmp`/`fccmp` and one test of the flags, instead of two `cset`s
+;; and an `and`/`orr`.
+(rule 2 (is_nonzero_cmp (maybe_uextend (band _ x y)))
+      (if-let true (ccmp_enabled))
+      (if-let true (is_scalar_cmp x))
+      (if-let true (is_scalar_cmp y))
+      (cond_and (scalar_cmp x) y))
+(rule 2 (is_nonzero_cmp (maybe_uextend (bor _ x y)))
+      (if-let true (ccmp_enabled))
+      (if-let true (is_scalar_cmp x))
+      (if-let true (is_scalar_cmp y))
+      (cond_or (scalar_cmp x) y))
+
+(decl pure ccmp_enabled () bool)
+(extern constructor ccmp_enabled ccmp_enabled)
+;; Flags under which the condition holds.
+(decl nzcv_for (Cond) NZCV)
+(extern constructor nzcv_for nzcv_for)
+(decl pure partial uimm5_from_u64 (u64) UImm5)
+(extern constructor uimm5_from_u64 uimm5_from_u64)
+
+;; A float condition that one test of the flags of `fcmp` decides.
+(decl pure partial fcc_single (FloatCC) Cond)
+(rule (fcc_single (FloatCC.Ordered)) (Cond.Vc))
+(rule (fcc_single (FloatCC.Unordered)) (Cond.Vs))
+(rule (fcc_single (FloatCC.Equal)) (Cond.Eq))
+(rule (fcc_single (FloatCC.NotEqual)) (Cond.Ne))
+(rule (fcc_single (FloatCC.LessThan)) (Cond.Mi))
+(rule (fcc_single (FloatCC.LessThanOrEqual)) (Cond.Ls))
+(rule (fcc_single (FloatCC.GreaterThan)) (Cond.Gt))
+(rule (fcc_single (FloatCC.GreaterThanOrEqual)) (Cond.Ge))
+(rule (fcc_single (FloatCC.UnorderedOrLessThan)) (Cond.Lt))
+(rule (fcc_single (FloatCC.UnorderedOrLessThanOrEqual)) (Cond.Le))
+(rule (fcc_single (FloatCC.UnorderedOrGreaterThan)) (Cond.Hi))
+(rule (fcc_single (FloatCC.UnorderedOrGreaterThanOrEqual)) (Cond.Pl))
+
+;; One compare of `is_scalar_cmp`.
+(decl scalar_cmp (Value) CondResult)
+(rule (scalar_cmp (maybe_uextend (icmp _ cc a b))) (emit_icmp cc a b))
+(rule (scalar_cmp (maybe_uextend (fcmp _ cc a b))) (emit_fcmp cc a b))
+
+;; A compare that `ccmp`/`fccmp` can do.
+(decl pure is_scalar_cmp (Value) bool)
+(rule 1 (is_scalar_cmp (maybe_uextend (icmp _ _ _ (value_type (ty_32_or_64 _))))) true)
+(rule 1 (is_scalar_cmp (maybe_uextend (fcmp _ cc _ (value_type $F32))))
+      (if-let _ (fcc_single cc))
+      true)
+(rule 1 (is_scalar_cmp (maybe_uextend (fcmp _ cc _ (value_type $F64))))
+      (if-let _ (fcc_single cc))
+      true)
+(rule 0 (is_scalar_cmp _) false)
+
+;; The compare `y`, done only when `cond` holds on the flags of `flags`;
+;; otherwise the flags become those under which `c2` holds when `holds`, and
+;; under which it does not otherwise. Returns the flags and `c2`, the
+;; condition of `y`.
+(decl ccmp_value (ProducesFlags Cond Value bool) CondResult)
+(rule 0 (ccmp_value flags cond (maybe_uextend (icmp _ cc z w @ (value_type (ty_32_or_64 ty)))) holds)
+      (let ((c2 Cond (cond_code cc)))
+        (CondResult.Cond (ccmp (operand_size ty) z w (nzcv_when c2 holds) cond flags) c2)))
+(rule 1 (ccmp_value flags cond (maybe_uextend (icmp _ cc z w @ (value_type (ty_32_or_64 ty)))) holds)
+      (if-let (u64_from_iconst n) w)
+      (if-let imm (uimm5_from_u64 n))
+      (let ((c2 Cond (cond_code cc)))
+        (CondResult.Cond
+          (produces_flags_concat flags (ProducesFlags.ProducesFlagsSideEffect
+            (MInst.CCmpImm (operand_size ty) z imm (nzcv_when c2 holds) cond)))
+          c2)))
+(rule 0 (ccmp_value flags cond (maybe_uextend (fcmp _ cc z w @ (value_type ty))) holds)
+      (if-let c2 (fcc_single cc))
+      (CondResult.Cond
+        (produces_flags_concat flags (ProducesFlags.ProducesFlagsSideEffect
+          (MInst.FpuCCmp (scalar_size ty) z w (nzcv_when c2 holds) cond)))
+        c2))
+
+(decl nzcv_when (Cond bool) NZCV)
+(rule (nzcv_when c true) (nzcv_for c))
+(rule (nzcv_when c false) (nzcv_for (invert_cond c)))
+
+(decl cond_and (CondResult Value) CondResult)
+(rule 1 (cond_and (CondResult.Cond flags c1) y) (ccmp_value flags c1 y false))
+(rule 1 (cond_and (CondResult.Zero reg size) y)
+      (ccmp_value (cmp_imm size reg (u8_into_imm12 0)) (Cond.Eq) y false))
+(rule 1 (cond_and (CondResult.NotZero reg size) y)
+      (ccmp_value (cmp_imm size reg (u8_into_imm12 0)) (Cond.Ne) y false))
+(rule 0 (cond_and first y)
+      (CondResult.NotZero (and_reg $I32 (lower_cond_result_bool first) (lower_cond_result_bool (scalar_cmp y))) (OperandSize.Size32)))
+
+(decl cond_or (CondResult Value) CondResult)
+(rule 1 (cond_or (CondResult.Cond flags c1) y) (ccmp_value flags (invert_cond c1) y true))
+(rule 1 (cond_or (CondResult.Zero reg size) y)
+      (ccmp_value (cmp_imm size reg (u8_into_imm12 0)) (Cond.Ne) y true))
+(rule 1 (cond_or (CondResult.NotZero reg size) y)
+      (ccmp_value (cmp_imm size reg (u8_into_imm12 0)) (Cond.Eq) y true))
+(rule 0 (cond_or first y)
+      (CondResult.NotZero (orr $I32 (lower_cond_result_bool first) (lower_cond_result_bool (scalar_cmp y))) (OperandSize.Size32)))
+
 (rule 0 (is_nonzero_cmp val) (is_nonzero val))
 
 ;; Converts a `Value` to a `CondResult` with the condition being tested if
@@ -6163,6 +6270,7 @@
 (attr MInst.FpuRRIMod (tag float))
 (attr MInst.FpuRRRR (tag float))
 (attr MInst.FpuCmp (tag float))
+(attr MInst.FpuCCmp (tag float))
 (attr MInst.FpuLoad16 (tag float))
 (attr MInst.FpuLoad16 (tag narrowfloat))
 (attr MInst.FpuStore16 (tag float))

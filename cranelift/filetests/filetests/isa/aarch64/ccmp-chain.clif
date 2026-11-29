@@ -1,0 +1,243 @@
+test compile precise-output
+set unwind_info=false
+target aarch64
+
+function %and_i32(i32, i32, i32, i32) -> i8 {
+block0(v0: i32, v1: i32, v2: i32, v3: i32):
+    v4 = icmp slt v0, v1
+    v5 = icmp ult v2, v3
+    v6 = band v4, v5
+    return v6
+}
+
+; VCode:
+; block0:
+;   subs wzr, w0, w1
+;   ccmp w2, w3, #nzCv, lt
+;   cset x0, lo
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   cmp w0, w1
+;   ccmp w2, w3, #2, lt
+;   cset x0, lo
+;   ret
+
+function %or_imm(i32, i64) -> i32 {
+block0(v0: i32, v1: i64):
+    v10 = iconst.i32 7
+    v2 = icmp eq v0, v10
+    v11 = iconst.i64 100
+    v3 = icmp sgt v1, v11
+    v4 = bor v2, v3
+    v5 = uextend.i32 v4
+    return v5
+}
+
+; VCode:
+; block0:
+;   movz x4, #100
+;   subs wzr, w0, #7
+;   ccmp x1, x4, #nzcv, ne
+;   cset x0, gt
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mov x4, #0x64
+;   cmp w0, #7
+;   ccmp x1, x4, #0, ne
+;   cset x0, gt
+;   ret
+
+function %wasm_and(i32, i32) -> i32 {
+block0(v0: i32, v1: i32):
+    v10 = iconst.i32 10
+    v2 = icmp sge v0, v10
+    v3 = uextend.i32 v2
+    v11 = iconst.i32 20
+    v4 = icmp sle v1, v11
+    v5 = uextend.i32 v4
+    v6 = band v3, v5
+    return v6
+}
+
+; VCode:
+; block0:
+;   subs wzr, w0, #10
+;   ccmp w1, #20, #nzcv, ge
+;   cset x0, le
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   cmp w0, #0xa
+;   ccmp w1, #0x14, #0, ge
+;   cset x0, le
+;   ret
+
+function %select_and(i64, i64, i64, i64) -> i64 {
+block0(v0: i64, v1: i64, v2: i64, v3: i64):
+    v4 = icmp eq v0, v1
+    v5 = icmp ne v2, v3
+    v6 = band v4, v5
+    v7 = select v6, v0, v3
+    return v7
+}
+
+; VCode:
+; block0:
+;   subs xzr, x0, x1
+;   ccmp x2, x3, #nZcv, eq
+;   csel x0, x0, x3, ne
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   cmp x0, x1
+;   ccmp x2, x3, #4, eq
+;   csel x0, x0, x3, ne
+;   ret
+
+function %brif_or(i32, i32) -> i32 {
+block0(v0: i32, v1: i32):
+    v10 = iconst.i32 3
+    v2 = icmp ugt v0, v10
+    v11 = iconst.i32 0
+    v3 = icmp eq v1, v11
+    v4 = bor v2, v3
+    brif v4, block1, block2
+block1:
+    v5 = iconst.i32 1
+    return v5
+block2:
+    v6 = iconst.i32 2
+    return v6
+}
+
+; VCode:
+; block0:
+;   subs wzr, w0, #3
+;   ccmp w1, #0, #nZcv, ls
+;   b.eq label2 ; b label1
+; block1:
+;   movz w0, #2
+;   ret
+; block2:
+;   movz w0, #1
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   cmp w0, #3
+;   ccmp w1, #0, #4, ls
+;   b.eq #0x14
+; block1: ; offset 0xc
+;   mov w0, #2
+;   ret
+; block2: ; offset 0x14
+;   mov w0, #1
+;   ret
+
+function %fcmp_and(f32, f32, f32, f32) -> i32 {
+block0(v0: f32, v1: f32, v2: f32, v3: f32):
+    v4 = fcmp lt v0, v1
+    v5 = uextend.i32 v4
+    v6 = fcmp lt v2, v3
+    v7 = uextend.i32 v6
+    v8 = band v5, v7
+    return v8
+}
+
+; VCode:
+; block0:
+;   fcmp s0, s1
+;   fccmp s2, s3, #nzcv, mi
+;   cset x0, mi
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   fcmp s0, s1
+;   fccmp s2, s3, #0, mi
+;   cset x0, mi
+;   ret
+
+function %fcmp_or_icmp(f64, f64, i64) -> i8 {
+block0(v0: f64, v1: f64, v2: i64):
+    v3 = fcmp uno v0, v1
+    v4 = iconst.i64 0
+    v5 = icmp eq v2, v4
+    v6 = bor v3, v5
+    return v6
+}
+
+; VCode:
+; block0:
+;   fcmp d0, d1
+;   ccmp x0, #0, #nZcv, vc
+;   cset x0, eq
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   fcmp d0, d1
+;   ccmp x0, #0, #4, vc
+;   cset x0, eq
+;   ret
+
+function %zero_and(i32, i32, i32) -> i32 {
+block0(v0: i32, v1: i32, v2: i32):
+    v3 = iconst.i32 0
+    v4 = icmp eq v0, v3
+    v5 = icmp sle v1, v2
+    v6 = band v4, v5
+    v7 = uextend.i32 v6
+    return v7
+}
+
+; VCode:
+; block0:
+;   subs wzr, w0, #0
+;   ccmp w1, w2, #nzcv, eq
+;   cset x0, le
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   cmp w0, #0
+;   ccmp w1, w2, #0, eq
+;   cset x0, le
+;   ret
+
+function %fcmp_one_not_chained(f32, f32, i32, i32) -> i8 {
+block0(v0: f32, v1: f32, v2: i32, v3: i32):
+    v4 = fcmp one v0, v1
+    v5 = icmp eq v2, v3
+    v6 = band v4, v5
+    return v6
+}
+
+; VCode:
+; block0:
+;   fcmp s0, s1
+;   cset x8, mi
+;   cset x10, gt
+;   orr w12, w8, w10
+;   subs wzr, w0, w1
+;   cset x11, eq
+;   and w0, w12, w11
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   fcmp s0, s1
+;   cset x8, mi
+;   cset x10, gt
+;   orr w12, w8, w10
+;   cmp w0, w1
+;   cset x11, eq
+;   and w0, w12, w11
+;   ret
+

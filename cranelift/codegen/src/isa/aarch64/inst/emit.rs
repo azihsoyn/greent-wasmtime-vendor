@@ -2792,6 +2792,22 @@ impl MachInstEmit for Inst {
             &Inst::FpuCmp { size, rn, rm } => {
                 sink.put4(enc_fcmp(size, rn, rm));
             }
+            &Inst::FpuCCmp {
+                size,
+                rn,
+                rm,
+                nzcv,
+                cond,
+            } => {
+                sink.put4(
+                    0b000_11110_00_1_00000_0000_01_00000_0_0000
+                        | (size.ftype() << 22)
+                        | (machreg_to_vec(rm) << 16)
+                        | (cond.bits() << 12)
+                        | (machreg_to_vec(rn) << 5)
+                        | nzcv.bits(),
+                );
+            }
             &Inst::FpuToInt { op, rd, rn } => {
                 let top16 = match op {
                     // FCVTZS (32/32-bit)

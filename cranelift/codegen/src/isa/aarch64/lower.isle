@@ -1495,6 +1495,18 @@
 
 ;;;; Rules for `band` ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
+;; greent patch: see `cond_and`.
+(rule 20 (lower (band (fits_in_64 (ty_int _)) x y))
+      (if-let true (ccmp_enabled))
+      (if-let true (is_scalar_cmp x))
+      (if-let true (is_scalar_cmp y))
+      (lower_cond_result_bool (cond_and (scalar_cmp x) y)))
+(rule 20 (lower (uextend (fits_in_64 _) (band _ x y)))
+      (if-let true (ccmp_enabled))
+      (if-let true (is_scalar_cmp x))
+      (if-let true (is_scalar_cmp y))
+      (lower_cond_result_bool (cond_and (scalar_cmp x) y)))
+
 (rule band_fits_in_64 -5 (lower (band (fits_in_64 (ty_int ty)) x y))
       (alu_rs_imm_logic_commutative (ALUOp.And) ty x y))
 
@@ -1552,6 +1564,18 @@
 (extern constructor field_first_bit field_first_bit)
 
 ;;;; Rules for `bor` ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+;; greent patch: see `cond_or`.
+(rule 20 (lower (bor (fits_in_64 (ty_int _)) x y))
+      (if-let true (ccmp_enabled))
+      (if-let true (is_scalar_cmp x))
+      (if-let true (is_scalar_cmp y))
+      (lower_cond_result_bool (cond_or (scalar_cmp x) y)))
+(rule 20 (lower (uextend (fits_in_64 _) (bor _ x y)))
+      (if-let true (ccmp_enabled))
+      (if-let true (is_scalar_cmp x))
+      (if-let true (is_scalar_cmp y))
+      (lower_cond_result_bool (cond_or (scalar_cmp x) y)))
 
 (rule bor_fits_in_64 -4 (lower (bor (fits_in_64 (ty_int ty)) x y))
       (alu_rs_imm_logic_commutative (ALUOp.Orr) ty x y))
