@@ -59,7 +59,7 @@ impl SharedMemory {
         let (minimum_bytes, maximum_bytes) = vm::assert_ready(Memory::limit_new(ty, None))?;
         let mut mmap_memory = MmapMemory::new(ty, &memory_tunables, minimum_bytes, maximum_bytes)?;
         if engine.dense_memories() {
-            crate::LinearMemory::expect_dense_use(&mut mmap_memory);
+            crate::LinearMemory::set_dense_use(&mut mmap_memory, true);
         }
         let boxed: Box<dyn crate::LinearMemory> = try_new::<Box<_>>(mmap_memory)?;
         Self::wrap(
@@ -109,6 +109,11 @@ impl SharedMemory {
     /// Convert this shared memory into a [`Memory`].
     pub fn as_memory(self) -> Memory {
         Memory::Shared(self)
+    }
+
+    /// greent patch: see `wasmtime::SharedMemory::end_dense_use`.
+    pub fn end_dense_use(&self) {
+        self.0.memory.write().unwrap().end_dense_use();
     }
 
     /// Return a pointer to the shared memory's [VMMemoryDefinition].

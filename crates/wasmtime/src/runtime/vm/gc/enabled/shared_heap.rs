@@ -51,7 +51,7 @@ impl SharedGcHeapInner {
     pub fn new(size: usize, dense: bool) -> Result<Arc<Self>> {
         let mmap = Mmap::with_at_least(size)?;
         if dense {
-            mmap.prefer_huge_pages();
+            mmap.prefer_huge_pages(true);
         }
         // Two equal semi-spaces, as the copying collector lays out a heap of
         // its own (`round_down_heap_capacity`).
