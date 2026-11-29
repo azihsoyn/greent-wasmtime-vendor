@@ -276,6 +276,43 @@ impl Context for IsleContext<'_, '_, MInst, AArch64Backend> {
         Imm12::maybe_from_u64(n)
     }
 
+    fn sadd_overflow_enabled(&mut self) -> bool {
+        sadd_overflow_enabled()
+    }
+
+    /// greent patch: `-c` as an `Imm12`, for `cmn`.
+    fn imm12_from_negated(&mut self, ty: Type, c: u64) -> Option<Imm12> {
+        if !cmn_enabled() {
+            return None;
+        }
+        let ones = if ty.bits() >= 64 { u64::MAX } else { (1u64 << ty.bits()) - 1 };
+        let n = c.wrapping_neg() & ones;
+        if n == 0 { None } else { Imm12::maybe_from_u64(n) }
+    }
+
+    /// greent patch: `c - 1` (`inc` false) or `c + 1` (`inc` true), when it
+    /// takes fewer instructions to materialize than `c` and does not wrap
+    /// around in `ty` (signed or unsigned).
+    fn cheaper_cmp_const(&mut self, ty: Type, c: u64, signed: bool, inc: bool) -> Option<u64> {
+        if !cmp_const_enabled() {
+            return None;
+        }
+        let bits = ty.bits();
+        let mask = if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
+        let c = c & mask;
+        let (min, max) = if signed {
+            (1u64 << (bits - 1), (1u64 << (bits - 1)) - 1)
+        } else {
+            (0, mask)
+        };
+        let n = match inc {
+            false if c != min => c.wrapping_sub(1) & mask,
+            true if c != max => c.wrapping_add(1) & mask,
+            _ => return None,
+        };
+        (materialize_cost(ty, n) < materialize_cost(ty, c)).then_some(n)
+    }
+
     fn imm_shift_from_u8(&mut self, n: u8) -> ImmShift {
         ImmShift::maybe_from_u64(n.into()).unwrap()
     }
@@ -941,4 +978,53 @@ impl Context for IsleContext<'_, '_, MInst, AArch64Backend> {
     fn is_pic(&mut self) -> bool {
         self.backend.flags.is_pic()
     }
+}
+
+/// greent patch: instructions to get `v` (masked to `ty`) into a register for a
+/// compare: none for an `imm12`, one for a logical immediate, otherwise the
+/// `movz`/`movn` and `movk`s `load_constant_full` emits.
+fn materialize_cost(ty: Type, v: u64) -> usize {
+    if Imm12::maybe_from_u64(v).is_some() {
+        return 0;
+    }
+    if ImmLogic::maybe_from_u64(v, ty).is_some() {
+        return 1;
+    }
+    let halves = if v >> 32 == 0 { 2 } else { 4 };
+    let ones = if halves == 2 { u64::from(u32::MAX) } else { u64::MAX };
+    let differing = |base: u64| (0..halves).filter(|i| ((v ^ base) >> (i * 16)) & 0xffff != 0).count();
+    differing(0).min(differing(ones)).max(1)
+}
+
+#[cfg(feature = "std")]
+fn cmp_const_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_CMP_CONST").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn cmp_const_enabled() -> bool {
+    true
+}
+
+#[cfg(feature = "std")]
+fn cmn_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_CMN").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn cmn_enabled() -> bool {
+    true
+}
+
+#[cfg(feature = "std")]
+fn sadd_overflow_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_SADD_OVERFLOW").is_some_and(|v| v == "1"))
+}
+
+#[cfg(not(feature = "std"))]
+fn sadd_overflow_enabled() -> bool {
+    false
 }
