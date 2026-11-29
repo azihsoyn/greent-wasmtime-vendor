@@ -500,6 +500,7 @@ regalloc_checker = false
 regalloc_verbose_logs = false
 enable_alias_analysis = true
 enable_licm = true
+hoist_large_constants = false
 enable_verifier = true
 is_pic = false
 use_colocated_libcalls = false

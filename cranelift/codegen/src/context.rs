@@ -400,6 +400,14 @@ impl Context {
             ctrl_plane,
             &mut self.cfg,
             fisa.flags.enable_licm(),
+            // greent patch.
+            fisa.flags.hoist_large_constants()
+                && fisa.isa.is_some_and(|isa| {
+                    matches!(
+                        isa.triple().architecture,
+                        target_lexicon::Architecture::Aarch64(_)
+                    )
+                }),
         );
         pass.run();
         log::debug!("egraph stats: {:?}", pass.stats);

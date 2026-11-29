@@ -132,6 +132,8 @@ pub struct EgraphPass<'a> {
     /// Whether to hoist loop-invariant computations out of loops during
     /// elaboration.
     enable_licm: bool,
+    /// greent patch: the `hoist_large_constants` setting, on aarch64.
+    hoist_large_constants: bool,
 }
 
 /// The maximum number of rewrites we will take from a single call into ISLE.
@@ -161,6 +163,8 @@ where
     /// The index of each block in `gvn_map_blocks`, set when the block is pushed.
     gvn_map_depth: &'opt SecondaryMap<Block, u32>,
     pub(crate) remat_values: &'opt mut FxHashSet<Value>,
+    /// greent patch: see `EgraphPass`.
+    pub(crate) hoist_large_constants: bool,
     pub(crate) stats: &'opt mut Stats,
     domtree: &'opt DominatorTree,
     /// The pre-egraph control-flow graph, used by the alias analysis to lazily
@@ -831,6 +835,7 @@ impl<'a> EgraphPass<'a> {
         ctrl_plane: &'a mut ControlPlane,
         cfg: &'a mut ControlFlowGraph,
         enable_licm: bool,
+        hoist_large_constants: bool,
     ) -> Self {
         Self {
             func,
@@ -840,6 +845,7 @@ impl<'a> EgraphPass<'a> {
             ctrl_plane,
             cfg,
             enable_licm,
+            hoist_large_constants,
             branch_to_trap_analysis: BranchToTrapAnalysis::default(),
             stats: Stats::default(),
             remat_values: FxHashSet::default(),
@@ -1043,6 +1049,7 @@ impl<'a> EgraphPass<'a> {
                     extractor_fuel: EXTRACTOR_FUEL,
                     subsume_values: FxHashSet::default(),
                     remat_values: &mut self.remat_values,
+                    hoist_large_constants: self.hoist_large_constants,
                     stats: &mut self.stats,
                     domtree: &self.domtree,
                     cfg: &*self.cfg,

@@ -1,0 +1,91 @@
+test optimize precise-output
+set opt_level=speed
+target aarch64
+
+;; greent patch: without the setting, every constant is computed in the loop.
+
+function %in_loop(i32, i64) -> i64 {
+block0(v0: i32, v1: i64):
+    jump block1(v0, v1)
+
+block1(v2: i32, v3: i64):
+    v4 = iconst.i64 0x1234_5678_9abc
+    v5 = imul v3, v4
+    v6 = iconst.i64 1000
+    v7 = imul v3, v6
+    v8 = iconst.i64 -1000
+    v12 = umulhi v3, v8
+    v13 = bxor v5, v7
+    v9 = bxor v13, v12
+    v10 = iconst.i32 1
+    v11 = isub v2, v10
+    brif v11, block1(v11, v9), block2
+
+block2:
+    return v9
+}
+
+; function %in_loop(i32, i64) -> i64 fast {
+; block0(v0: i32, v1: i64):
+;     v10 = iconst.i32 1
+;     v4 = iconst.i64 0x1234_5678_9abc
+;     v6 = iconst.i64 1000
+;     v8 = iconst.i64 -1000
+;     jump block1(v0, v1)
+;
+; block1(v2: i32, v3: i64):
+;     v14 = iconst.i32 1
+;     v15 = isub v2, v14  ; v14 = 1
+;     v16 = iconst.i64 0x1234_5678_9abc
+;     v17 = imul v3, v16  ; v16 = 0x1234_5678_9abc
+;     v18 = iconst.i64 1000
+;     v19 = imul v3, v18  ; v18 = 1000
+;     v13 = bxor v17, v19
+;     v20 = iconst.i64 -1000
+;     v21 = umulhi v3, v20  ; v20 = -1000
+;     v9 = bxor v13, v21
+;     brif v15, block1(v15, v9), block2
+;
+; block2:
+;     return v9
+; }
+
+function %in_loop_i32(i32, i32) -> i32 {
+block0(v0: i32, v1: i32):
+    jump block1(v0, v1)
+
+block1(v2: i32, v3: i32):
+    v4 = iconst.i32 0x9e37_79b1
+    v5 = imul v3, v4
+    v6 = iconst.i32 -1000
+    v8 = umulhi v3, v6
+    v7 = bxor v5, v8
+    v10 = iconst.i32 1
+    v11 = isub v2, v10
+    brif v11, block1(v11, v7), block2
+
+block2:
+    return v7
+}
+
+; function %in_loop_i32(i32, i32) -> i32 fast {
+; block0(v0: i32, v1: i32):
+;     v10 = iconst.i32 1
+;     v4 = iconst.i32 -1640531535
+;     v6 = iconst.i32 -1000
+;     jump block1(v0, v1)
+;
+; block1(v2: i32, v3: i32):
+;     v12 = iconst.i32 1
+;     v13 = isub v2, v12  ; v12 = 1
+;     v14 = iconst.i32 -1640531535
+;     v15 = imul v3, v14  ; v14 = -1640531535
+;     v16 = iconst.i32 -1000
+;     v17 = umulhi v3, v16  ; v16 = -1000
+;     v7 = bxor v15, v17
+;     brif v13, block1(v13, v7), block2
+;
+; block2:
+;     return v7
+; }
+
