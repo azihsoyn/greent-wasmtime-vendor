@@ -215,6 +215,11 @@ fn run_wast(test: &WastTest, config: WastConfig) -> wasmtime::Result<()> {
         && matches!(config.compiler, Compiler::CraneliftNative)
     {
         cfg.pinned_store_context(true);
+        // greent inlines in modules that define GC types; here every module is
+        // compiled that way. Stack switching rules inlining out.
+        if !test_config.stack_switching() {
+            cfg.compiler_inlining(wasmtime::Inlining::Yes);
+        }
     }
     if std::env::var_os("GREENT_WAST_NO_LAZY").is_some() {
         cfg.table_lazy_init(false);
