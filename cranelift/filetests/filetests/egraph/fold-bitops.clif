@@ -263,9 +263,9 @@ block0(v0: i32, v1: i32):
 
 ; function %test_bxor_band_bnot_to_bnot_band(i32, i32) -> i32 fast {
 ; block0(v0: i32, v1: i32):
-;     v8 = band v1, v0
-;     v12 = bnot v8
-;     return v12
+;     v6 = band v0, v1
+;     v7 = bnot v6
+;     return v7
 ; }
 
 ;; (~x & y) ^ x --> x | y
@@ -394,7 +394,7 @@ block0(v0: i32, v1: i32, v2: i32):
 ;     return v8
 ; }
 
-;; (~x & y) ^ z --> (x & y) ^ (z ^ y)
+;; (~x & y) ^ z stays as it is: many targets have an and-not instruction.
 function %test_bxor_band_bnot_general(i32, i32, i32) -> i32 fast {
 block0(v0: i32, v1: i32, v2: i32):
     v3 = bnot v0
@@ -405,10 +405,10 @@ block0(v0: i32, v1: i32, v2: i32):
 
 ; function %test_bxor_band_bnot_general(i32, i32, i32) -> i32 fast {
 ; block0(v0: i32, v1: i32, v2: i32):
-;     v6 = band v0, v1
-;     v7 = bxor v2, v1
-;     v8 = bxor v6, v7
-;     return v8
+;     v3 = bnot v0
+;     v4 = band v3, v1
+;     v5 = bxor v4, v2
+;     return v5
 ; }
 
 ;; ~x - ~y --> y - x
