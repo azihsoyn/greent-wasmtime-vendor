@@ -1088,6 +1088,14 @@ unsafe impl Sync for VMStoreContext {}
 // SAFETY: the above structure is repr(C) and only contains `VmSafe` fields.
 unsafe impl VmSafe for VMStoreContext {}
 
+/// What `VMStoreContext::gc_heap_data` points at before the store has a GC
+/// heap (greent patch): zero bump and free-list state, so that compiled code's
+/// inline allocation always falls back to its libcall, which allocates the GC
+/// heap. Compiled code writes the heap data only after allocating in it.
+#[repr(C, align(16))]
+struct EmptyGcHeapData([u64; 2]);
+static EMPTY_GC_HEAP_DATA: EmptyGcHeapData = EmptyGcHeapData([0; 2]);
+
 impl Default for VMStoreContext {
     fn default() -> VMStoreContext {
         VMStoreContext {
@@ -1112,7 +1120,7 @@ impl Default for VMStoreContext {
             lazy_lenders_len: UnsafeCell::new(0),
             replay_control: None,
             recording: 0,
-            gc_heap_data: 0,
+            gc_heap_data: ptr::from_ref(&EMPTY_GC_HEAP_DATA) as usize,
             thread_globals: UnsafeCell::new([0; THREAD_GLOBAL_WORDS]),
             thread_globals_overflow: 0,
             thread_tables: 0,
