@@ -830,6 +830,18 @@ macro_rules! isle_lower_prelude_methods {
             targets.len() as u32
         }
 
+        fn full_table_index(&mut self, idx: Value, targets: &MachLabelSlice) -> Option<Value> {
+            $crate::machinst::full_table::index(self.lower_ctx.dfg(), idx, targets.len() - 1)
+                .map(|(value, _)| value)
+        }
+
+        fn full_table_targets(&mut self, idx: Value, targets: &MachLabelSlice) -> BoxVecMachLabel {
+            let n = targets.len() - 1;
+            let (_, add) =
+                $crate::machinst::full_table::index(self.lower_ctx.dfg(), idx, n).unwrap();
+            alloc::boxed::Box::new($crate::machinst::full_table::targets(targets, add))
+        }
+
         fn value_is_unused(&mut self, val: Value) -> bool {
             self.lower_ctx.value_is_unused(val)
         }

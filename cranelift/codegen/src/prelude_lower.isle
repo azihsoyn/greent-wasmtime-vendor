@@ -241,6 +241,14 @@
 (decl jump_table_size (BoxVecMachLabel) u32)
 (extern constructor jump_table_size jump_table_size)
 
+;; greent patch: when the index of a `br_table` is computed from a byte, a value
+;; that can be the index of a table with a target for every byte, which needs no
+;; bounds check. `full_table_targets` is that table.
+(decl pure partial full_table_index (Value MachLabelSlice) Value)
+(extern constructor full_table_index full_table_index)
+(decl full_table_targets (Value MachLabelSlice) BoxVecMachLabel)
+(extern constructor full_table_targets full_table_targets)
+
 ;;;; Helper Clif Extractors ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ;; Extractor to get a `ValueSlice` out of a `ValueList`.

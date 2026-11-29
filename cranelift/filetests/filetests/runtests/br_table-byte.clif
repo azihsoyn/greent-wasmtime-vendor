@@ -1,0 +1,233 @@
+; greent patch: a `br_table` on a byte needs no bounds check.
+test interpret
+test run
+set opt_level=speed
+target aarch64
+target x86_64
+
+function %byte(i8) -> i32 {
+block0(v0: i8):
+    v9 = uextend.i32 v0
+    br_table v9, block5, [block3, block3, block1, block4, block2, block1, block2, block1, block3, block4, block2, block4, block1, block2, block1, block2, block4, block3, block2, block4, block2, block1, block2, block4, block2, block2, block1, block1, block2, block2, block2, block2, block3, block3, block2, block2, block2, block2, block4, block3, block1, block3, block4, block2, block2, block3, block1, block3, block3, block1, block3, block1, block3, block3, block3, block4, block3, block2, block4, block4, block2, block1, block3, block1, block3, block4, block1, block4, block3, block4, block1, block4, block1, block2, block2, block1, block2, block4, block3, block3, block3, block4, block1, block3, block3, block1, block4, block1, block2, block3, block3, block2, block3, block3, block1, block3, block3, block3, block2, block1, block2, block3, block4, block2, block1, block1, block4, block1, block2, block3, block3, block4, block4, block2, block1, block1, block4, block3, block2, block2, block2, block4, block1, block2, block4, block3, block2, block1, block4, block3, block2, block4, block2, block4, block4, block3, block4, block3, block3, block4, block4, block2, block1, block4, block2, block4, block3, block2, block1, block4, block3, block3, block1, block3, block1, block3, block3, block3, block4, block3, block3, block3, block2, block1, block4, block3, block3, block3, block4, block3, block3, block3, block3, block3, block4, block3, block2, block4, block3, block3, block2, block2, block2, block3, block4, block3, block1, block4, block2, block4, block3, block3, block1, block2, block2, block4, block2, block2, block2, block1]
+block1:
+    v20 = iconst.i32 10
+    return v20
+block2:
+    v21 = iconst.i32 11
+    return v21
+block3:
+    v22 = iconst.i32 12
+    return v22
+block4:
+    v23 = iconst.i32 13
+    return v23
+block5:
+    v24 = iconst.i32 14
+    return v24
+}
+; run: %byte(0) == 12
+; run: %byte(1) == 12
+; run: %byte(127) == 10
+; run: %byte(-128) == 13
+; run: %byte(-57) == 10
+; run: %byte(-56) == 14
+; run: %byte(-55) == 14
+; run: %byte(-2) == 14
+; run: %byte(-1) == 14
+
+function %minus(i8) -> i32 {
+block0(v0: i8):
+    v1 = uextend.i32 v0
+    v2 = iconst.i32 48
+    v9 = isub v1, v2
+    br_table v9, block5, [block4, block2, block2, block1, block2, block1, block3, block2, block4, block2, block1, block4, block4, block3, block4, block1, block2, block2, block3, block1, block3, block4, block3, block4, block1, block3, block1, block3, block1, block3, block3, block3, block3, block2, block4, block4, block3, block4, block2, block2, block4, block4, block2, block2, block1, block3, block1, block4, block1, block3, block2, block3, block4, block4, block4, block2, block4, block3, block4, block4, block4, block2, block3, block3, block4, block3, block4, block1, block3, block3, block4, block3, block2, block4, block1, block1, block4, block2, block3, block1, block2, block4, block1, block4, block3, block2, block4, block1, block2, block4, block3, block2, block3, block3, block4, block4, block1, block1, block2, block3]
+block1:
+    v20 = iconst.i32 10
+    return v20
+block2:
+    v21 = iconst.i32 11
+    return v21
+block3:
+    v22 = iconst.i32 12
+    return v22
+block4:
+    v23 = iconst.i32 13
+    return v23
+block5:
+    v24 = iconst.i32 14
+    return v24
+}
+; run: %minus(0) == 14
+; run: %minus(1) == 14
+; run: %minus(47) == 14
+; run: %minus(48) == 13
+; run: %minus(49) == 11
+; run: %minus(127) == 10
+; run: %minus(-128) == 11
+; run: %minus(-109) == 12
+; run: %minus(-108) == 14
+; run: %minus(-107) == 14
+; run: %minus(-56) == 14
+; run: %minus(-2) == 14
+; run: %minus(-1) == 14
+
+function %plus(i8) -> i32 {
+block0(v0: i8):
+    v1 = uextend.i32 v0
+    v2 = iconst.i32 -30
+    v9 = iadd v1, v2
+    br_table v9, block5, [block3, block3, block3, block1, block4, block3, block3, block2, block1, block1, block3, block4, block1, block2, block1, block4, block4, block4, block4, block4, block4, block2, block3, block4, block1, block3, block1, block4, block3, block4, block3, block2, block2, block4, block4, block3, block2, block4, block1, block1, block2, block3, block1, block1, block1, block3, block4, block1, block4, block4, block1, block1, block1, block2, block1, block2, block3, block4, block2, block2, block2, block4, block2, block1, block2, block1, block1, block4, block1, block3, block1, block1, block4, block2, block1, block4, block1, block3, block4, block4, block3, block3, block1, block2, block3, block2, block3, block2, block3, block1]
+block1:
+    v20 = iconst.i32 10
+    return v20
+block2:
+    v21 = iconst.i32 11
+    return v21
+block3:
+    v22 = iconst.i32 12
+    return v22
+block4:
+    v23 = iconst.i32 13
+    return v23
+block5:
+    v24 = iconst.i32 14
+    return v24
+}
+; run: %plus(0) == 14
+; run: %plus(1) == 14
+; run: %plus(29) == 14
+; run: %plus(30) == 12
+; run: %plus(31) == 12
+; run: %plus(119) == 10
+; run: %plus(120) == 14
+; run: %plus(121) == 14
+; run: %plus(127) == 14
+; run: %plus(-128) == 14
+; run: %plus(-56) == 14
+; run: %plus(-2) == 14
+; run: %plus(-1) == 14
+
+function %plus_up(i8) -> i32 {
+block0(v0: i8):
+    v1 = uextend.i32 v0
+    v2 = iconst.i32 7
+    v9 = iadd v1, v2
+    br_table v9, block5, [block2, block3, block3, block2, block2, block3, block4, block4, block2, block2, block1, block3, block1, block1, block1, block1, block4, block2, block4, block4, block4, block3, block1, block1, block4, block1, block2, block4, block2, block1, block1, block4, block2, block2, block4, block3, block2, block3, block3, block3, block4, block4, block2, block3, block3, block4, block3, block1, block2, block2, block4, block1, block1, block1, block1, block2, block2, block2, block1, block4, block4, block3, block1, block4, block4, block3, block4, block3, block4, block4, block1, block2, block2, block2, block1, block3, block4, block4, block2, block3, block1, block3, block2, block3, block2, block1, block4, block1, block3, block3, block3, block1, block1, block4, block4, block2, block1, block3, block3, block4, block2, block2, block1, block2, block1, block2, block1, block4, block3, block3, block2, block4, block3, block3, block1, block4, block2, block2, block2, block2, block1, block4, block3, block1, block4, block1, block4, block4, block2, block1, block1, block3, block1, block1, block2, block4, block1, block4, block1, block2, block1, block4, block4, block1, block1, block3, block4, block4, block3, block1, block1, block2, block2, block4, block2, block2, block1, block3, block1, block1, block2, block1, block2, block1, block4, block3, block4, block4, block4, block2, block1, block3, block4, block2, block1, block2, block3, block4, block1, block3, block4, block3, block2, block2, block1, block4, block2, block1, block4, block2, block3, block1, block4, block2, block1, block2, block3, block3, block1, block1, block4, block3, block4, block1, block3, block2, block1, block4, block2, block1, block1, block4, block3, block1, block4, block2, block3, block1, block3, block2]
+block1:
+    v20 = iconst.i32 10
+    return v20
+block2:
+    v21 = iconst.i32 11
+    return v21
+block3:
+    v22 = iconst.i32 12
+    return v22
+block4:
+    v23 = iconst.i32 13
+    return v23
+block5:
+    v24 = iconst.i32 14
+    return v24
+}
+; run: %plus_up(0) == 13
+; run: %plus_up(1) == 11
+; run: %plus_up(127) == 11
+; run: %plus_up(-128) == 13
+; run: %plus_up(-56) == 13
+; run: %plus_up(-44) == 11
+; run: %plus_up(-43) == 14
+; run: %plus_up(-42) == 14
+; run: %plus_up(-37) == 14
+; run: %plus_up(-36) == 14
+; run: %plus_up(-35) == 14
+; run: %plus_up(-2) == 14
+; run: %plus_up(-1) == 14
+
+function %masked(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 255
+    v9 = band v0, v1
+    br_table v9, block5, [block2, block3, block4, block3, block3, block1, block1, block1, block1, block1, block1, block2, block3, block4, block3, block1, block2, block4, block2, block3, block2, block3, block3, block1, block2, block2, block1, block3, block2, block2, block4, block4, block4, block1, block3, block3, block4, block2, block4, block4, block2, block4, block1, block2, block4, block4, block1, block1, block2, block4, block1, block2, block1, block1, block2, block4, block3, block4, block4, block2, block2, block3, block2, block3, block3, block2, block3, block3, block2, block1, block4, block4, block3, block2, block2, block2, block4, block4, block1, block1, block2, block4, block1, block3, block2, block3, block4, block4, block1, block2, block4, block1, block1, block2, block4, block1, block3, block1, block3, block4, block4, block4, block4, block1, block2, block4, block3, block1, block2, block3, block3, block1, block1, block1, block3, block4, block3, block1, block3, block2, block1, block1, block1, block3, block3, block2, block4, block1, block1, block2, block3, block4, block4, block1, block4, block4, block2, block2, block3, block4, block3, block1, block3, block2, block1, block2, block3, block3, block3, block1, block2, block1, block4, block2, block2, block1, block4, block4, block2, block4, block4, block2, block3, block4, block3, block1, block3, block2, block4, block1, block2, block1, block3, block2, block4, block2, block3, block1, block3, block1, block1, block4, block2, block1, block3, block2, block4, block4, block2, block4, block1, block1, block2, block2, block1, block1, block3, block2, block3, block1, block4, block3, block2, block1, block3, block1, block1, block2, block2, block3, block3, block2, block4, block1, block2, block4, block4, block4, block1, block1, block3, block2, block1, block4, block4, block3, block1, block4, block3, block1, block1, block4, block3, block2, block3, block4, block2, block3, block4, block1, block1, block3, block4, block3, block1, block4, block1, block2, block4, block2, block3, block1, block2, block3, block1, block4]
+block1:
+    v20 = iconst.i32 10
+    return v20
+block2:
+    v21 = iconst.i32 11
+    return v21
+block3:
+    v22 = iconst.i32 12
+    return v22
+block4:
+    v23 = iconst.i32 13
+    return v23
+block5:
+    v24 = iconst.i32 14
+    return v24
+}
+; run: %masked(0) == 11
+; run: %masked(1) == 12
+; run: %masked(255) == 13
+; run: %masked(256) == 11
+; run: %masked(511) == 13
+; run: %masked(-1) == 13
+; run: %masked(-256) == 11
+; run: %masked(2147483647) == 13
+
+function %any(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 256
+    v9 = band v0, v1
+    br_table v9, block5, [block4, block2, block4, block2, block1, block4, block3, block2, block1, block1, block2, block3, block1, block1, block3, block4, block4, block1, block1, block2, block2, block4, block1, block4, block1, block3, block4, block1, block1, block2, block4, block4, block1, block2, block1, block4, block4, block4, block4, block1, block2, block3, block2, block3, block2, block4, block1, block3, block2, block4, block4, block2, block3, block2, block4, block3, block3, block1, block1, block2, block4, block1, block1, block4]
+block1:
+    v20 = iconst.i32 10
+    return v20
+block2:
+    v21 = iconst.i32 11
+    return v21
+block3:
+    v22 = iconst.i32 12
+    return v22
+block4:
+    v23 = iconst.i32 13
+    return v23
+block5:
+    v24 = iconst.i32 14
+    return v24
+}
+; run: %any(0) == 13
+; run: %any(1) == 13
+; run: %any(255) == 13
+; run: %any(256) == 14
+; run: %any(511) == 14
+; run: %any(-1) == 14
+
+function %few(i8) -> i32 {
+block0(v0: i8):
+    v9 = uextend.i32 v0
+    br_table v9, block5, [block1, block4, block2, block2, block1, block4, block3, block4, block2, block4, block2, block1, block3, block1, block1, block2, block4, block1, block3, block2, block3, block3, block2, block2, block3, block1, block3, block1, block1, block4, block3, block3, block3, block4, block4, block2, block2, block3, block1, block1, block4, block2, block2, block4, block1, block1, block1, block2, block4, block2, block2, block3, block1, block2, block1, block4, block3, block1, block3, block4, block4, block1, block1]
+block1:
+    v20 = iconst.i32 10
+    return v20
+block2:
+    v21 = iconst.i32 11
+    return v21
+block3:
+    v22 = iconst.i32 12
+    return v22
+block4:
+    v23 = iconst.i32 13
+    return v23
+block5:
+    v24 = iconst.i32 14
+    return v24
+}
+; run: %few(0) == 10
+; run: %few(1) == 13
+; run: %few(62) == 10
+; run: %few(63) == 14
+; run: %few(64) == 14
+; run: %few(127) == 14
+; run: %few(-128) == 14
+; run: %few(-56) == 14
+; run: %few(-2) == 14
+; run: %few(-1) == 14

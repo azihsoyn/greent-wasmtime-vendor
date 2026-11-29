@@ -815,42 +815,45 @@ impl Inst {
             rtmp2,
             default,
             ref targets,
-            ..
+            check,
         } = self
         else {
             unreachable!()
         };
-        // The default target is stored as the last entry in the
-        // jump table (at index `targets.len()`), and we clamp the
-        // index to that entry when it is out of bounds. This avoids
-        // any conditional branch to the default target: such a
-        // branch would have limited range, and the inline jump
-        // table that follows it can be arbitrarily large.
-        //
-        // The flags are set by a prior comparison of `ridx` against
-        // `targets.len()`; "lo" (unsigned less-than) means in-bounds.
-        let default_index = u64::try_from(targets.len()).unwrap();
-        for inst in Inst::load_constant(rtmp2, default_index) {
+        if check {
+            // The default target is stored as the last entry in the
+            // jump table (at index `targets.len()`), and we clamp the
+            // index to that entry when it is out of bounds. This avoids
+            // any conditional branch to the default target: such a
+            // branch would have limited range, and the inline jump
+            // table that follows it can be arbitrarily large.
+            //
+            // The flags are set by a prior comparison of `ridx` against
+            // `targets.len()`; "lo" (unsigned less-than) means in-bounds.
+            let default_index = u64::try_from(targets.len()).unwrap();
+            for inst in Inst::load_constant(rtmp2, default_index) {
+                inst.emit(sink, emit_info, state);
+            }
+            // Clamp the index: in-bounds indices are kept, and
+            // out-of-bounds indices select the default entry. This is
+            // also the Spectre mitigation, since there is no
+            // conditional branch to mispredict.
+            let inst = Inst::CSel {
+                rd: rtmp2,
+                cond: Cond::Lo,
+                rn: ridx,
+                rm: rtmp2.to_reg(),
+            };
             inst.emit(sink, emit_info, state);
+            // Prevent any data value speculation if spectre mitigations are
+            // enabled.
+            if emit_info.flags.enable_table_access_spectre_mitigation()
+                && emit_info.isa_flags.use_csdb()
+            {
+                Inst::Csdb.emit(sink, emit_info, state);
+            }
         }
-        // Clamp the index: in-bounds indices are kept, and
-        // out-of-bounds indices select the default entry. This is
-        // also the Spectre mitigation, since there is no
-        // conditional branch to mispredict.
-        let inst = Inst::CSel {
-            rd: rtmp2,
-            cond: Cond::Lo,
-            rn: ridx,
-            rm: rtmp2.to_reg(),
-        };
-        inst.emit(sink, emit_info, state);
-        // Prevent any data value speculation if spectre mitigations are
-        // enabled.
-        if emit_info.flags.enable_table_access_spectre_mitigation()
-            && emit_info.isa_flags.use_csdb()
-        {
-            Inst::Csdb.emit(sink, emit_info, state);
-        }
+        let index = if check { rtmp2.to_reg() } else { ridx };
 
         // Load address of jump table: the inline one, four instructions
         // ahead, or a shared one emitted earlier.
@@ -867,7 +870,7 @@ impl Inst {
             rd: rtmp2,
             mem: AMode::reg_plus_reg_scaled_extended(
                 rtmp1.to_reg(),
-                rtmp2.to_reg(),
+                index,
                 ExtendOp::UXTW,
             ),
             flags: MemFlagsData::trusted(),
