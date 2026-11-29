@@ -65,6 +65,18 @@
                       (all_zero _)))
       (subsume (icmp ty (intcc_complement cc) x y)))
 
+;; Likewise for icmp-of-fcmp, where the complement also swaps ordered and
+;; unordered, so a NaN operand gives the same answer.
+;; eq(fcmp(ty, cc, x, y), 0) == fcmp(ty, cc_complement, x, y)
+;; greent patch: on unless `GREENT_CRANELIFT_FCMP_NOT=0`.
+(decl pure invert_fcmp () bool)
+(extern constructor invert_fcmp invert_fcmp)
+(rule (simplify (eq _
+                      (uextend_maybe _ (fcmp ty cc x y))
+                      (all_zero _)))
+      (if-let true (invert_fcmp))
+      (subsume (fcmp ty (floatcc_complement cc) x y)))
+
 ;; ne(icmp(ty, cc, x, y), 1) == icmp(ty, cc_complement, x, y)
 ;; e.g. ne(ugt(x, y), 1) == ule(x, y)
 (rule (simplify (ne _
