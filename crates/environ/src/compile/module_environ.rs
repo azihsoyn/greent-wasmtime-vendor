@@ -122,6 +122,12 @@ pub struct ModuleTranslation<'data> {
     /// module-relative source locations.
     pub wasm_module_offset: u64,
 
+    /// greent patch: the function tables that never change and hold only
+    /// functions defined in this module: not exported, and written by no
+    /// function and by no segment left for instantiation. With the type of
+    /// their functions, if it is the same for all.
+    pub fixed_tables: std::collections::BTreeMap<TableIndex, Option<EngineOrModuleTypeIndex>>,
+
     /// References to the function bodies.
     pub function_body_inputs: PrimaryMap<DefinedFuncIndex, FunctionBodyData<'data>>,
 
@@ -358,6 +364,7 @@ impl<'data> ModuleTranslation<'data> {
             passive_elem_map: Default::default(),
             branch_hints: HashMap::default(),
             start_func: None,
+            fixed_tables: Default::default(),
             global_initializers: Vec::new(),
             passive_elements: Default::default(),
             table_initialization: Default::default(),
@@ -938,6 +945,31 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
                 let cnt = usize::try_from(count).unwrap();
                 self.result.function_body_inputs.reserve_exact(cnt);
                 self.result.debuginfo.wasm_file.code_section_offset = unchecked_range.start;
+
+                // greent patch: the tables that may turn out never to change. Each
+                // function body removes those it writes.
+                if static_table_calls()
+                    && self.tunables.table_lazy_init
+                    && !self.tunables.debug_guest
+                {
+                    let module = &self.result.module;
+                    let exported: std::collections::BTreeSet<_> = module
+                        .exports
+                        .iter()
+                        .filter_map(|(_, e)| match e {
+                            EntityIndex::Table(t) => Some(*t),
+                            _ => None,
+                        })
+                        .collect();
+                    for (i, t) in module.tables.iter().skip(module.num_imported_tables) {
+                        if t.ref_type.heap_type == WasmHeapType::Func
+                            && !t.shared
+                            && !exported.contains(&i)
+                        {
+                            self.result.fixed_tables.insert(i, None);
+                        }
+                    }
+                }
             }
 
             Payload::CodeSectionEntry(body) => {
@@ -974,6 +1006,23 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
                         }
                     }
                     self.result.module.per_thread_tables = per_thread;
+                }
+                // greent patch: find the tables no function writes.
+                if !self.result.fixed_tables.is_empty() {
+                    let fixed = &mut self.result.fixed_tables;
+                    let mut ops = body.get_operators_reader()?;
+                    while !ops.eof() && !fixed.is_empty() {
+                        if let wasmparser::Operator::TableSet { table }
+                        | wasmparser::Operator::TableGrow { table }
+                        | wasmparser::Operator::TableFill { table }
+                        | wasmparser::Operator::TableCopy {
+                            dst_table: table, ..
+                        }
+                        | wasmparser::Operator::TableInit { table, .. } = ops.read()?
+                        {
+                            fixed.remove(&TableIndex::from_u32(table));
+                        }
+                    }
                 }
                 let func_index =
                     self.result.code_index + self.result.module.num_imported_funcs as u32;
@@ -1742,7 +1791,34 @@ impl ModuleTranslation<'_> {
     pub fn finalize_table_init(&mut self, tunables: &Tunables, types: &mut ModuleTypesBuilder) {
         if tunables.table_lazy_init {
             self.try_func_table_init();
+        } else {
+            self.fixed_tables.clear();
         }
+        // greent patch: a segment left to run at instantiation writes its
+        // table, and an initial value left is not in the image.
+        for segment in self.table_initialization.segments.iter() {
+            self.fixed_tables.remove(&segment.table_index);
+        }
+        for (i, value) in self.table_initialization.initial_values.iter() {
+            if !matches!(value, TableInitialValue::Null) {
+                let table = self.module.table_index(i);
+                self.fixed_tables.remove(&table);
+            }
+        }
+        let module = &self.module;
+        self.fixed_tables.retain(|&table, one_type| {
+            let index = module.defined_table_index(table).unwrap();
+            let image = module.table_initialization[index].iter();
+            let mut funcs = image.filter(|f| !f.is_reserved_value()).peekable();
+            let first = funcs.peek().map(|f| module.functions[**f].signature);
+            *one_type = first;
+            funcs.all(|&f| {
+                if first != Some(module.functions[f].signature) {
+                    *one_type = None;
+                }
+                !module.is_imported_function(f)
+            })
+        });
 
         // If any table has a non-null initializers, or if there's any active
         // data segments, then a startup function is unconditionally required to
@@ -1893,6 +1969,13 @@ impl ModuleTranslation<'_> {
         self.table_initialization.segments = segments.try_collect().panic_on_oom();
     }
 
+    /// greent patch: whether `table` is one of `fixed_tables`, and then whether
+    /// every function in it has exactly type `ty`.
+    pub fn fixed_table(&self, table: TableIndex, ty: TypeIndex) -> Option<bool> {
+        let one_type = self.fixed_tables.get(&table)?;
+        Some(*one_type == Some(self.module.types[ty]))
+    }
+
     /// Helper function to ratchet the `startup` function for this module as
     /// `Always`.
     fn require_startup_func(&mut self, types: &mut ModuleTypesBuilder) {
@@ -1913,6 +1996,17 @@ impl ModuleTranslation<'_> {
         };
         self.module.startup = ModuleStartup::IfMemoriesNeedInit(ty);
     }
+}
+
+/// greent patch (on unless `GREENT_CRANELIFT_STATIC_TABLE=0`): an indirect call
+/// through a table that never changes passes on the caller's vmctx instead of
+/// loading the callee's, and does not check the type if all functions in the
+/// table have it.
+fn static_table_calls() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("GREENT_CRANELIFT_STATIC_TABLE").is_none_or(|v| v != "0")
+    })
 }
 
 /// Returns whether evaluating any element of `elements` may trap.

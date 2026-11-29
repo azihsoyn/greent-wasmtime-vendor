@@ -2820,13 +2820,19 @@ impl<'a, 'func, 'module_env> Call<'a, 'func, 'module_env> {
         callee: ir::Value,
         cold_blocks: bool,
     ) -> WasmResult<Option<(ir::Value, ir::Value)>> {
+        // greent patch: see `ModuleTranslation::fixed_tables`.
+        let fixed = self.env.translation.fixed_table(table_index, ty_index);
         // Get the funcref pointer from the table.
         let funcref_ptr =
             self.env
                 .table_get_funcref(self.builder, table_index, callee, cold_blocks);
 
         // If necessary, check the signature.
-        let check = self.check_indirect_call_type_signature(table_index, ty_index, funcref_ptr);
+        let check = if fixed == Some(true) {
+            CheckIndirectCallTypeSignature::StaticMatch { may_be_null: true }
+        } else {
+            self.check_indirect_call_type_signature(table_index, ty_index, funcref_ptr)
+        };
 
         let trap_code = match check {
             // `funcref_ptr` is checked at runtime that its type matches,
@@ -2855,7 +2861,10 @@ impl<'a, 'func, 'module_env> Call<'a, 'func, 'module_env> {
             CheckIndirectCallTypeSignature::StaticTrap => return Ok(None),
         };
 
-        Ok(Some(self.load_code_and_vmctx(funcref_ptr, trap_code)))
+        let (code, vmctx) = self.load_code_and_vmctx(funcref_ptr, trap_code);
+        // greent patch: a function defined here runs with this very vmctx.
+        let vmctx = if fixed.is_some() { self.caller_vmctx() } else { vmctx };
+        Ok(Some((code, vmctx)))
     }
 
     fn check_indirect_call_type_signature(
