@@ -1341,6 +1341,16 @@ pub struct SharedMemory {
 }
 
 impl SharedMemory {
+    /// greent patch: as [`SharedMemory::new`], asking the kernel to place
+    /// the memory's reservation at `addr`. It is a hint: compare
+    /// `data().as_ptr()` with `addr` to know whether it was honored.
+    pub fn new_with_address_hint(engine: &Engine, ty: MemoryType, addr: usize) -> Result<Self> {
+        crate::runtime::vm::set_reserve_hint(addr);
+        let memory = Self::new(engine, ty);
+        crate::runtime::vm::set_reserve_hint(0);
+        memory
+    }
+
     /// Construct a [`SharedMemory`] by providing both the `minimum` and
     /// `maximum` number of 64K-sized pages. This call allocates the necessary
     /// pages on the system.
