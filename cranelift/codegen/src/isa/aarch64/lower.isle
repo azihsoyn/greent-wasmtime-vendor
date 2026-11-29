@@ -2469,6 +2469,15 @@
                   (atomic_rmw (valid_atomic_transaction ty) (little_or_native_endian flags) (AtomicRmwOp.And) addr src)))
       (lse_atomic_rmw (AtomicRMWOp.Clr) addr (eon ty src (zero_reg)) ty flags))
 
+;; greent patch (on unless `GREENT_CRANELIFT_LSE_SWP=0`): exchange with `swpal`
+;; too, not an exclusive-load/store loop.
+(decl pure lse_swp_enabled () bool)
+(extern constructor lse_swp_enabled lse_swp_enabled)
+(rule 1 (lower (and (use_lse)
+                  (atomic_rmw (valid_atomic_transaction ty) (little_or_native_endian flags) (AtomicRmwOp.Xchg) addr src)))
+      (if-let true (lse_swp_enabled))
+      (lse_atomic_rmw (AtomicRMWOp.Swp) addr src ty flags))
+
 
 (rule (lower (atomic_rmw (valid_atomic_transaction ty) (little_or_native_endian flags) (AtomicRmwOp.Add) addr src))
       (atomic_rmw_loop (AtomicRMWLoopOp.Add) addr src ty flags))
