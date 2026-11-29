@@ -1,0 +1,134 @@
+test compile precise-output
+set opt_level=speed
+target aarch64
+
+;; greent patch: a block that only passes on a `select` of its parameters.
+;; Where the tested parameter is a constant, the block is skipped.
+function %zero(i32, i32, i32) -> i32 {
+block0(v0: i32, v1: i32, v2: i32):
+    brif v2, block4(v1), block5
+
+block5:
+    brif v0, block1, block2
+
+block1:
+    v3 = iadd v0, v1
+    jump block3(v3, v0)
+
+block2:
+    v4 = iconst.i32 0
+    jump block3(v4, v1)
+
+block3(v5: i32, v6: i32):
+    v7 = select v5, v5, v6
+    jump block4(v7)
+
+block4(v8: i32):
+    v9 = imul v8, v8
+    return v9
+}
+
+; VCode:
+; block0:
+;   cbnz w2, label1 ; b label2
+; block1:
+;   b label6
+; block2:
+;   cbnz w0, label4 ; b label3
+; block3:
+;   b label6
+; block4:
+;   add w8, w0, w1
+;   b label5
+; block5:
+;   subs wzr, w8, wzr
+;   csel x1, x8, x0, ne
+;   b label6
+; block6:
+;   madd w0, w1, w1, wzr
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   cbnz w2, #0x14
+; block1: ; offset 0x4
+;   cbz w0, #0x14
+; block2: ; offset 0x8
+;   add w8, w0, w1
+; block3: ; offset 0xc
+;   cmp w8, wzr
+;   csel x1, x8, x0, ne
+; block4: ; offset 0x14
+;   mul w0, w1, w1
+;   ret
+
+;; The second `select` tests a value that is not a parameter: nothing changes.
+function %other(i32, i32, i32) -> i32 {
+block0(v0: i32, v1: i32, v2: i32):
+    brif v2, block4(v1), block5
+
+block5:
+    brif v0, block1, block2
+
+block1:
+    v3 = iadd v0, v1
+    jump block3(v3, v0)
+
+block2:
+    v4 = iconst.i32 0
+    jump block3(v4, v1)
+
+block3(v5: i32, v6: i32):
+    v7 = select v5, v5, v6
+    v8 = select v1, v7, v5
+    jump block4(v8)
+
+block4(v9: i32):
+    v10 = imul v9, v9
+    return v10
+}
+
+; VCode:
+; block0:
+;   cbnz w2, label1 ; b label2
+; block1:
+;   b label6
+; block2:
+;   cbnz w0, label4 ; b label3
+; block3:
+;   movz w7, #0
+;   mov x0, x1
+;   b label5
+; block4:
+;   add w7, w0, w1
+;   b label5
+; block5:
+;   subs wzr, w7, wzr
+;   csel x0, x7, x0, ne
+;   subs wzr, w1, wzr
+;   csel x1, x0, x7, ne
+;   b label6
+; block6:
+;   madd w0, w1, w1, wzr
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   cbnz w2, #0x28
+; block1: ; offset 0x4
+;   cbnz w0, #0x14
+; block2: ; offset 0x8
+;   mov w7, #0
+;   mov x0, x1
+;   b #0x18
+; block3: ; offset 0x14
+;   add w7, w0, w1
+; block4: ; offset 0x18
+;   cmp w7, wzr
+;   csel x0, x7, x0, ne
+;   cmp w1, wzr
+;   csel x1, x0, x7, ne
+; block5: ; offset 0x28
+;   mul w0, w1, w1
+;   ret
+
