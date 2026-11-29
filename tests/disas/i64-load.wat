@@ -1,0 +1,31 @@
+;;! target = "x86_64"
+
+;; Test basic code generation for i32 memory WebAssembly instructions.
+
+(module
+  (memory 1)
+  (func (export "i64.load") (param i32) (result i64)
+    local.get 0
+    i64.load))
+
+;; function u0:0(i64 vmctx, i64, i32) -> i64 tail {
+;;     region0 = 123 ""
+;;     region1 = 25 ""
+;;     region2 = 215 ""
+;;     region3 = 105 ""
+;;     region4 = 171 ""
+;;     gv0 = vmctx
+;;     gv1 = load.i64 notrap aligned readonly can_move region0 gv0+8
+;;     gv2 = load.i64 notrap aligned region1 gv1+16
+;;     stack_limit = gv2
+;;
+;;                                 block0(v0: i64, v1: i64, v2: i32):
+;; @002e                               v3 = uextend.i64 v2
+;; @002e                               v4 = load.i64 notrap aligned readonly can_move region2 v0+56
+;; @002e                               v5 = iadd v4, v3
+;; @002e                               v6 = load.i64 little region4 v5
+;; @0031                               jump block1
+;;
+;;                                 block1:
+;; @0031                               return v6
+;; }
