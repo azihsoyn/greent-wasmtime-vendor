@@ -662,6 +662,39 @@ impl Module {
         &self.inner.code
     }
 
+    /// greent patch: whether an instance of this module can be shared by
+    /// several stores (`Store::adopt_shared_module`) without changing what
+    /// any thread observes. It needs a memory and every memory shared, which
+    /// is also what makes its mutable globals per-thread. It does not look at code, so instructions that
+    /// write tables (`table.set`, `table.grow`, `table.fill`, `table.copy`,
+    /// `table.init`, `elem.drop`) are the caller's to rule out.
+    pub fn check_shareable_instance(&self) -> Result<()> {
+        ensure!(
+            self.engine().tunables().pinned_store_context,
+            "sharing an instance needs Config::pinned_store_context"
+        );
+        let env = self.env_module();
+        ensure!(
+            !env.memories.is_empty() && env.memories.values().all(|m| m.shared),
+            "a shared instance needs a memory, and every memory must be shared"
+        );
+        Ok(())
+    }
+
+    /// greent patch: the `VMStoreContext::thread_globals` slot of the
+    /// exported global `name`, when compiled with `pinned_store_context`.
+    pub fn thread_global_slot(&self, name: &str) -> Option<u32> {
+        if !self.engine().tunables().pinned_store_context {
+            return None;
+        }
+        let env = self.env_module();
+        let index = env.exports.iter().find_map(|(atom, entity)| match entity {
+            wasmtime_environ::EntityIndex::Global(g) if &env.strings[*atom] == name => Some(*g),
+            _ => None,
+        })?;
+        env.thread_global_slot(env.defined_global_index(index)?)
+    }
+
     pub(crate) fn env_module(&self) -> &Arc<wasmtime_environ::Module> {
         self.compiled_module().module()
     }

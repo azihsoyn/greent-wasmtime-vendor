@@ -107,7 +107,7 @@ pub use crate::runtime::vm::gc::*;
 pub use crate::runtime::vm::imports::Imports;
 pub use crate::runtime::vm::instance::{
     GcHeapAllocationIndex, Instance, InstanceAllocationRequest, InstanceAllocator, InstanceHandle,
-    MemoryAllocationIndex, OnDemandInstanceAllocator, TableAllocationIndex,
+    MemoryAllocationIndex, OnDemandInstanceAllocator, TableAllocationIndex, ThreadTemplate,
 };
 #[cfg(feature = "pooling-allocator")]
 pub use crate::runtime::vm::instance::{
@@ -115,6 +115,7 @@ pub use crate::runtime::vm::instance::{
 };
 pub use crate::runtime::vm::interpreter::*;
 pub use crate::runtime::vm::memory::WATCH_CLEAN;
+pub(crate) use crate::runtime::vm::instance::PassiveElementSegment;
 #[cfg(feature = "debug")]
 pub use crate::runtime::vm::memory::WATCH_DEBUG;
 pub use crate::runtime::vm::memory::{Memory, ShadowMemory, SharedMemory};
@@ -383,6 +384,20 @@ impl ModuleRuntimeInfo {
         match self {
             ModuleRuntimeInfo::Module(m) => m.env_module(),
             ModuleRuntimeInfo::Bare(b) => &b.module,
+        }
+    }
+
+    /// greent patch: the `VMStoreContext::thread_globals` slot of a global,
+    /// when this module was compiled with `pinned_store_context`.
+    pub(crate) fn thread_global_slot(
+        &self,
+        index: wasmtime_environ::DefinedGlobalIndex,
+    ) -> Option<u32> {
+        match self {
+            ModuleRuntimeInfo::Module(m) if m.engine().tunables().pinned_store_context => {
+                m.env_module().thread_global_slot(index)
+            }
+            _ => None,
         }
     }
 

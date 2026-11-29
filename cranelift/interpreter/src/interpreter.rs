@@ -525,6 +525,8 @@ impl<'a> State<'a> for InterpreterState<'a> {
                         action_stack.push(ResolveAction::Resolve(base));
                     }
                     GlobalValueData::Symbol { .. } => unimplemented!(),
+                    // greent patch: the interpreter has no pinned register.
+                    GlobalValueData::PinnedReg => unimplemented!(),
                     GlobalValueData::DynScaleTargetConst { .. } => unimplemented!(),
                 },
                 Some(ResolveAction::Add(dv)) => {

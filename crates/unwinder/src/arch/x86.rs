@@ -42,6 +42,33 @@ pub unsafe fn resume_to_exception_handler(
     }
 }
 
+/// greent patch: `resume_to_exception_handler` that also sets r15, the pinned
+/// register, which the Rust frames being skipped may have used and never
+/// restore.
+pub unsafe fn resume_to_exception_handler_pinned(
+    pc: usize,
+    sp: usize,
+    fp: usize,
+    payload1: usize,
+    payload2: usize,
+    pinned: usize,
+) -> ! {
+    unsafe {
+        core::arch::asm!(
+            "mov rsp, rcx",
+            "mov rbp, rsi",
+            "jmp rdi",
+            in("rax") payload1,
+            in("rdx") payload2,
+            in("rcx") sp,
+            in("rsi") fp,
+            in("rdi") pc,
+            in("r15") pinned,
+            options(nostack, nomem, noreturn),
+        );
+    }
+}
+
 // And the current frame pointer points to the next older frame pointer.
 pub const NEXT_OLDER_FP_FROM_FP_OFFSET: usize = 0;
 

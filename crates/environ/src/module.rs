@@ -324,6 +324,19 @@ pub struct Module {
 
     /// WebAssembly exception and control tags.
     pub tags: TryPrimaryMap<TagIndex, Tag>,
+
+    /// greent patch: the defined mutable globals of a module whose memories
+    /// are all shared, which live in the `VMStoreContext` with
+    /// `pinned_store_context` (the first `NUM_THREAD_GLOBALS` inline, the rest
+    /// in `thread_globals_overflow`). Empty for other modules.
+    pub thread_globals: TryVec<DefinedGlobalIndex>,
+
+    /// greent patch: set for a module whose memories are all shared and whose
+    /// code writes tables (or drops element segments). With
+    /// `pinned_store_context` its defined tables and passive element segments
+    /// are per store: the `VMStoreContext`'s `thread_tables` points at their
+    /// `VMTableDefinition`s.
+    pub per_thread_tables: bool,
 }
 
 /// Initialization routines for creating an instance, encompassing imports,
@@ -401,6 +414,8 @@ impl Module {
             globals: Default::default(),
             global_initializers: Default::default(),
             tags: Default::default(),
+            thread_globals: Default::default(),
+            per_thread_tables: false,
         }
     }
 
@@ -517,6 +532,13 @@ impl Module {
     #[inline]
     pub fn global_index(&self, defined_global: DefinedGlobalIndex) -> GlobalIndex {
         GlobalIndex::new(self.num_imported_globals + defined_global.index())
+    }
+
+    /// greent patch: the `VMStoreContext::thread_globals` slot of `index`.
+    pub fn thread_global_slot(&self, index: DefinedGlobalIndex) -> Option<u32> {
+        // Pushed in index order while translating the global section.
+        let slot = self.thread_globals.binary_search(&index).ok()?;
+        Some(u32::try_from(slot).unwrap())
     }
 
     /// Convert a `GlobalIndex` into a `DefinedGlobalIndex`. Returns None if the
@@ -750,6 +772,8 @@ impl TypeTrace for Module {
             globals,
             global_initializers: _,
             tags,
+            thread_globals: _,
+            per_thread_tables: _,
         } = self;
 
         for t in types.values().copied() {
@@ -804,6 +828,8 @@ impl TypeTrace for Module {
             globals,
             global_initializers: _,
             tags,
+            thread_globals: _,
+            per_thread_tables: _,
         } = self;
 
         for t in types.values_mut() {

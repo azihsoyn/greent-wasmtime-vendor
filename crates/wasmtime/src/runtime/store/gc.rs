@@ -272,7 +272,7 @@ impl StoreOpaque {
     // which we do not want to expose the raw fields for piecewise
     // borrows.
     pub(crate) fn trim_gc_liveness_flags(&mut self, eager: bool) {
-        if let Some(gc_store) = self.gc_store.as_mut() {
+        if let Some(gc_store) = self.gc_store.as_deref_mut() {
             self.gc_data.gc_roots.trim_liveness_flags(gc_store, eager);
         }
     }
@@ -289,7 +289,7 @@ impl StoreOpaque {
         // Ignore a failed collection because of activations on other threads.
         // This just means we might try growing when it isn't needed.
         let _: Result<(), vm::ActivationsOnOtherThread> = self.do_gc(asyncness).await?;
-        let (allocatable_bytes, last_gc_heap_usage) = self.gc_store.as_ref().map_or((0, 0), |gc| {
+        let (allocatable_bytes, last_gc_heap_usage) = self.gc_store.as_deref().map_or((0, 0), |gc| {
             (
                 gc.gc_heap_allocatable_bytes(),
                 gc.last_post_gc_allocated_bytes.unwrap_or(0),
@@ -494,7 +494,7 @@ impl StoreOpaque {
     /// GC barriers are not required by the caller of this function.
     pub(crate) fn set_pending_exception(&mut self, exnref: &VMGcRef) -> crate::Error {
         debug_assert!(exnref.is_exnref(&**self.unwrap_gc_store_mut().gc_heap.get()));
-        let gc_store = self.gc_store.as_mut().unwrap();
+        let gc_store = self.gc_store.as_deref_mut().unwrap();
         match gc_store.write_gc_ref(&mut self.gc_data.pending_exception, Some(exnref)) {
             Ok(()) => ThrownException.into(),
             Err(e) => e,
@@ -568,7 +568,7 @@ impl StoreOpaque {
             Some(r) => r,
             None => return Ok(None),
         };
-        let cloned = self.gc_store.as_mut().unwrap().clone_gc_ref(pending);
+        let cloned = self.gc_store.as_deref_mut().unwrap().clone_gc_ref(pending);
         let mut nogc = AutoAssertNoGc::new(self);
         Ok(Some(crate::OwnedRooted::new(&mut nogc, cloned)?))
     }
@@ -615,7 +615,7 @@ impl StoreOpaque {
     /// Returns the current capacity of the GC heap in bytes, or 0 if the GC
     /// heap has not been initialized yet.
     pub(crate) fn gc_heap_capacity(&self) -> usize {
-        match self.gc_store.as_ref() {
+        match self.gc_store.as_deref() {
             Some(gc_store) => gc_store.gc_heap_capacity(),
             None => 0,
         }
@@ -636,7 +636,7 @@ impl StoreOpaque {
         }
 
         if log::log_enabled!(log::Level::Trace) {
-            let gc_store = self.gc_store.as_ref().unwrap();
+            let gc_store = self.gc_store.as_deref().unwrap();
             let capacity = gc_store.gc_heap_capacity();
             let live_set_size = gc_store.last_post_gc_allocated_bytes.unwrap_or(0);
             let utilization = live_set_size as f64 / capacity as f64 * 100.0;
@@ -689,7 +689,7 @@ impl StoreOpaque {
         }
 
         if log::log_enabled!(log::Level::Trace) {
-            let gc_store = self.gc_store.as_ref().unwrap();
+            let gc_store = self.gc_store.as_deref().unwrap();
             let capacity = gc_store.gc_heap_capacity();
             let live_set_size = gc_store.last_post_gc_allocated_bytes.unwrap_or(0);
             let utilization = live_set_size as f64 / capacity as f64 * 100.0;
@@ -1024,7 +1024,7 @@ impl StoreOpaque {
         limiter: Option<&mut StoreResourceLimiter<'_>>,
     ) -> Result<&mut GcStore> {
         if self.gc_store.is_some() {
-            return Ok(self.gc_store.as_mut().unwrap());
+            return Ok(self.gc_store.as_deref_mut().unwrap());
         }
         self.allocate_gc_store(limiter).await
     }
@@ -1096,7 +1096,7 @@ impl StoreOpaque {
             engine.tunables().gc_zeal_alloc_counter,
         );
         *self.vm_store_context.gc_heap.get_mut() = gc_store.vmmemory_definition();
-        Ok(self.gc_store.insert(gc_store))
+        Ok(self.gc_store.insert(alloc::boxed::Box::new(gc_store)))
     }
 
     /// The pending exception, without taking it.
@@ -1138,7 +1138,7 @@ impl StoreOpaque {
     pub(crate) fn exit_gc_lifo_scope(&mut self, scope: usize) {
         self.gc_data
             .gc_roots
-            .exit_lifo_scope(self.gc_store.as_mut(), scope);
+            .exit_lifo_scope(self.gc_store.as_deref_mut(), scope);
     }
 }
 

@@ -351,6 +351,7 @@ impl Metadata<'_> {
             // Only affects cold-block layout; a compiled artifact loads into an
             // engine configured either way.
             branch_hinting: _,
+            pinned_store_context,
         } = self.tunables;
 
         Self::check_collector(collector, other.collector)?;
@@ -384,6 +385,12 @@ impl Metadata<'_> {
             "epoch interruption",
         )?;
         Self::check_bool(mmu_interruption, other.mmu_interruption, "MMU interruption")?;
+        // greent patch: the code's register and global layout depend on it.
+        Self::check_bool(
+            pinned_store_context,
+            other.pinned_store_context,
+            "pinned store context",
+        )?;
         Self::check_bool(memory_may_move, other.memory_may_move, "memory may move")?;
         Self::check_bool(
             guard_before_linear_memory,

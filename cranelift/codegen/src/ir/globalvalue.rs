@@ -15,6 +15,9 @@ pub enum GlobalValueData {
     /// Value is the address of the VM context struct.
     VMContext,
 
+    /// Value is the contents of the pinned register (`enable_pinned_reg`).
+    PinnedReg,
+
     /// Value is pointed to by another global value.
     ///
     /// The `base` global value is assumed to contain a pointer. This global value is computed
@@ -95,7 +98,7 @@ impl GlobalValueData {
     /// Return the type of this global.
     pub fn global_type(&self, isa: &dyn TargetIsa) -> Type {
         match *self {
-            Self::VMContext { .. } | Self::Symbol { .. } => isa.pointer_type(),
+            Self::VMContext { .. } | Self::PinnedReg | Self::Symbol { .. } => isa.pointer_type(),
             Self::IAddImm { global_type, .. } | Self::Load { global_type, .. } => global_type,
             Self::DynScaleTargetConst { .. } => isa.pointer_type(),
         }
@@ -122,6 +125,7 @@ impl fmt::Display for DisplayGlobalValueData<'_> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match *self.data {
             GlobalValueData::VMContext => write!(f, "vmctx"),
+            GlobalValueData::PinnedReg => write!(f, "pinned_reg"),
             GlobalValueData::Load {
                 base,
                 offset,
@@ -169,6 +173,7 @@ impl fmt::Display for GlobalValueData {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match *self {
             Self::VMContext => write!(f, "vmctx"),
+            Self::PinnedReg => write!(f, "pinned_reg"),
             Self::Load {
                 base,
                 offset,

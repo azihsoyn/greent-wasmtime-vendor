@@ -593,6 +593,10 @@ impl ABIMachineSpec for AArch64MachineDeps {
         Inst::LoadAddr { rd: into_reg, mem }
     }
 
+    fn pinned_reg() -> Option<Reg> {
+        Some(crate::isa::aarch64::inst::regs::pinned_reg())
+    }
+
     fn get_stacklimit_reg(_call_conv: isa::CallConv) -> Reg {
         spilltmp_reg()
     }
