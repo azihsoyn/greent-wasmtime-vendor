@@ -7,6 +7,8 @@ use crate::{BuiltinFunctionSignatures, builder::LinkOptions, wasm_call_signature
 use crate::{CompiledFunction, ModuleTextBuilder, array_call_signature};
 use cranelift_codegen::binemit::CodeOffset;
 use cranelift_codegen::cursor::FuncCursor;
+use cranelift_codegen::dominator_tree::DominatorTree;
+use cranelift_codegen::flowgraph::ControlFlowGraph;
 use cranelift_codegen::inline::InlineCommand;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
@@ -17,6 +19,7 @@ use cranelift_codegen::isa::{
     OwnedTargetIsa, TargetIsa,
     unwind::{UnwindInfo, UnwindInfoKind},
 };
+use cranelift_codegen::loop_analysis::LoopAnalysis;
 use cranelift_codegen::print_errors::pretty_error;
 use cranelift_codegen::{
     CompiledCode, Context, MachBufferDebugTagList, MachBufferFrameLayout, MachCallSiteItem,
@@ -29,7 +32,7 @@ use object::{RelocationEncoding, RelocationFlags, RelocationKind, SectionKind};
 use std::any::Any;
 use std::borrow::Cow;
 use std::cmp;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::ops::Range;
 use std::path;
@@ -1496,6 +1499,21 @@ impl wasmtime_environ::Compiler for Compiler {
     }
 }
 
+/// greent patch: the calls of `func` in its loops, for the inlining heuristics
+/// (`CallSite::in_loop`).
+fn calls_in_loops(func: &ir::Function) -> HashSet<ir::Inst> {
+    let cfg = ControlFlowGraph::with_function(func);
+    let domtree = DominatorTree::with_function(func, &cfg);
+    let mut loops = LoopAnalysis::new();
+    loops.compute(func, &cfg, &domtree);
+    func.layout
+        .blocks()
+        .filter(|block| loops.innermost_loop(*block).is_some())
+        .flat_map(|block| func.layout.block_insts(block))
+        .filter(|inst| func.dfg.insts[*inst].opcode().is_call())
+        .collect()
+}
+
 impl InliningCompiler for Compiler {
     fn calls(&self, func_body: &CompiledFunctionBody, calls: &mut IndexSet<FuncKey>) -> Result<()> {
         // greent patch: code from the external compiler is final.
@@ -1555,11 +1573,14 @@ impl InliningCompiler for Compiler {
             .unwrap();
         let cx = code.as_mut().unwrap();
 
-        cx.codegen_context.inline(Inliner(get_callee))?;
+        let calls_in_loops = calls_in_loops(&cx.codegen_context.func);
+        cx.codegen_context
+            .inline(Inliner(get_callee, calls_in_loops))?;
         return Ok(());
 
         struct Inliner<'a>(
             &'a mut dyn FnMut(FuncKey, CallSite) -> Option<&'a CompiledFunctionBody>,
+            HashSet<ir::Inst>,
         );
 
         impl cranelift_codegen::inline::Inline for Inliner<'_> {
@@ -1589,7 +1610,8 @@ impl InliningCompiler for Compiler {
                     .layout
                     .inst_block(call_inst)
                     .is_some_and(|block| caller.layout.is_cold(block));
-                match (self.0)(callee, CallSite { is_cold }) {
+                let in_loop = self.1.contains(&call_inst);
+                match (self.0)(callee, CallSite { is_cold, in_loop }) {
                     None => InlineCommand::KeepCall,
                     Some(func_body) if func_body.code.is::<CompiledFunction>() => {
                         InlineCommand::KeepCall

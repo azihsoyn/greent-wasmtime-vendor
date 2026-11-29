@@ -518,6 +518,8 @@ pub struct CallSite {
     /// Whether this call site is in cold code (e.g. a block that has been
     /// hinted as unlikely to execute).
     pub is_cold: bool,
+    /// greent patch: whether this call site is in a loop.
+    pub in_loop: bool,
 }
 
 /// An inlining compiler.

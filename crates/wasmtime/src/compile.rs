@@ -333,6 +333,7 @@ struct InlineHeuristicParams<'a> {
     callee_key: FuncKey,
     callee_needs_gc_heap: bool,
     call_site_is_cold: bool,
+    call_site_in_loop: bool,
 }
 
 /// The collection of things we need to compile for a Wasm module or component.
@@ -872,6 +873,7 @@ the use case.
                                 callee_key,
                                 callee_needs_gc_heap,
                                 call_site_is_cold: call_site.is_cold,
+                                call_site_in_loop: call_site.in_loop,
                             }) {
                                 caller_size = caller_size.saturating_add(callee_size);
                                 Some(callee)
@@ -937,6 +939,7 @@ the use case.
             callee_key,
             callee_needs_gc_heap,
             call_site_is_cold,
+            call_site_in_loop,
         }: InlineHeuristicParams,
     ) -> bool {
         log::trace!(
@@ -947,7 +950,8 @@ the use case.
              \tcallee = {callee_key:?}\n\
              \t\tsize = {callee_size}\n\
              \t\tneeds_gc_heap = {callee_needs_gc_heap}\n\
-             \tcall_site_is_cold = {call_site_is_cold}"
+             \tcall_site_is_cold = {call_site_is_cold}\n\
+             \tcall_site_in_loop = {call_site_in_loop}"
         );
 
         debug_assert!(
@@ -1034,9 +1038,39 @@ the use case.
             return true;
         }
 
+        // greent patch: a large module has thousands of calls that run once or
+        // never. Copying large callees into all of them made compiling several
+        // times slower, and only the calls in loops paid that back.
+        if let (
+            FuncKey::DefinedWasmFunction(caller_module, _),
+            FuncKey::DefinedWasmFunction(callee_module, _),
+        ) = (caller_key, callee_key)
+        {
+            let max = max_callee_size_outside_loops();
+            if caller_module == callee_module && !call_site_in_loop && callee_size > max {
+                log::trace!("  --> not inlining: a large callee outside loops");
+                return false;
+            }
+        }
+
         log::trace!("  --> inlining: did not find a reason we should not");
         true
     }
+}
+
+/// greent patch: the largest callee, in CLIF instructions, that is inlined into
+/// a function of its module where the call is not in a loop
+/// (`GREENT_CRANELIFT_INLINE_MAX`; 0 for no limit).
+fn max_callee_size_outside_loops() -> u32 {
+    static MAX: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MAX.get_or_init(|| {
+        let max = std::env::var("GREENT_CRANELIFT_INLINE_MAX");
+        match max.ok().and_then(|v| v.parse().ok()) {
+            None => 600,
+            Some(0) => u32::MAX,
+            Some(max) => max,
+        }
+    })
 }
 
 /// greent patch: whether the engine's settings allow calls within the module to
