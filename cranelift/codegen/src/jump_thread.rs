@@ -82,6 +82,9 @@ fn used_elsewhere(func: &Function, live: &FxHashSet<crate::ir::Block>) -> FxHash
 struct Small {
     term: Inst,
     consts: Vec<Inst>,
+    /// What feeds the test, last first. The branch may also pass these values
+    /// to its targets (Wasm's `local.tee` before a `br_if`).
+    chain: Vec<Inst>,
     test: Option<(Value, bool)>,
 }
 
@@ -157,7 +160,7 @@ fn small_block(
             _ => return None,
         }
     }
-    Some(Small { term, consts, test })
+    Some(Small { term, consts, chain, test })
 }
 
 fn values_of(call: &BlockCall, func: &Function) -> Option<Vec<Value>> {
@@ -203,7 +206,7 @@ pub fn do_jump_threading(func: &mut Function) -> bool {
             if target == pred || Some(target) == entry {
                 continue;
             }
-            let Some(Small { term, consts, test }) = small_block(func, target, &elsewhere) else {
+            let Some(Small { term, consts, chain, test }) = small_block(func, target, &elsewhere) else {
                 continue;
             };
             let Some(args) = values_of(&destination, func) else {
@@ -226,6 +229,24 @@ pub fn do_jump_threading(func: &mut Function) -> bool {
                 let ty = pos.func.dfg.value_type(old);
                 let new = pos.ins().iconst(ty, imm);
                 map.insert(old, new);
+            }
+            for &i in chain.iter().rev() {
+                let old = pos.func.dfg.first_result(i);
+                let copy = pos.func.dfg.clone_inst(i);
+                let args: Vec<_> = pos
+                    .func
+                    .dfg
+                    .inst_values(copy)
+                    .map(|v| {
+                        let v = pos.func.dfg.resolve_aliases(v);
+                        *map.get(&v).unwrap_or(&v)
+                    })
+                    .collect();
+                pos.func
+                    .dfg
+                    .overwrite_inst_values(copy, args.into_iter());
+                pos.insert_inst(copy);
+                map.insert(old, pos.func.dfg.first_result(copy));
             }
             let func = pos.func;
             let sub = |v: Value| {
