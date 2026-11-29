@@ -78,6 +78,11 @@ pub struct GcStore {
     /// grow-or-collect heuristic.
     pub last_post_gc_allocated_bytes: Option<usize>,
 
+    /// greent patch: the last collection this store asked for of its shared
+    /// heap was another store's, which it only waited for: others may have
+    /// filled the heap again before this store retried its allocation.
+    pub waited_for_shared_collection: bool,
+
     /// An allocation counter that triggers GC when it reaches zero.
     ///
     /// Decremented on every allocation and when it hits zero, a GC is
@@ -129,6 +134,7 @@ impl GcStore {
             #[cfg(feature = "stack-switching")]
             cont_ref_table,
             last_post_gc_allocated_bytes: None,
+            waited_for_shared_collection: false,
             #[cfg(gc_zeal)]
             gc_zeal_alloc_counter,
             #[cfg(gc_zeal)]

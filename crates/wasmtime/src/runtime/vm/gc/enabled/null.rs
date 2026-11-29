@@ -64,6 +64,10 @@ struct NullHeap {
 
     /// The actual storage for the GC heap.
     memory: Option<crate::vm::Memory>,
+
+    /// greent patch: the keys of the waitqueues in this heap, which the null
+    /// collector gives back only when the heap is detached.
+    waitqueues: WaitqueueKeys,
 }
 
 /// The common header for all arrays in the null collector.
@@ -107,6 +111,20 @@ unsafe impl GcHeapObject for VMNullExternRef {
     }
 }
 
+/// greent patch: the representation of a waitqueue in the null collector.
+#[repr(C)]
+struct VMNullWaitqueue {
+    header: VMGcHeader,
+    key: u32,
+}
+
+unsafe impl GcHeapObject for VMNullWaitqueue {
+    #[inline]
+    fn is(header: &VMGcHeader) -> bool {
+        header.kind() == Some(VMGcKind::WaitqueueRef)
+    }
+}
+
 impl VMNullExternRef {
     /// Convert a generic `externref` to a typed reference to our concrete
     /// `externref` type.
@@ -127,6 +145,7 @@ impl NullHeap {
             no_gc_count: 0,
             vmctx_data: SendSyncUnsafeCell::new(VMNullHeapData::detached()),
             memory: None,
+            waitqueues: WaitqueueKeys::default(),
         })
     }
 
@@ -210,10 +229,12 @@ unsafe impl GcHeap for NullHeap {
             vmctx_data,
             no_gc_count,
             memory,
+            waitqueues,
         } = self;
 
         *vmctx_data.get_mut() = VMNullHeapData::detached();
         *no_gc_count = 0;
+        waitqueues.give_back_all();
 
         memory.take().unwrap()
     }
@@ -286,6 +307,25 @@ unsafe impl GcHeap for NullHeap {
             Some(id) => Ok(id),
             None => bail_bug!("invalid `ExternRefHostDataId`"),
         }
+    }
+
+    fn alloc_waitqueue(&mut self, key: u32) -> Result<Result<VMGcRef, u64>> {
+        let header = VMGcHeader::waitqueue();
+        let gc_ref = match self.alloc(header, Layout::new::<VMNullWaitqueue>())? {
+            Ok(r) => r,
+            Err(bytes_needed) => return Ok(Err(bytes_needed)),
+        };
+        self.index_mut::<VMNullWaitqueue>(gc_ref.as_typed_unchecked())?
+            .key = key;
+        self.waitqueues.insert(key);
+        Ok(Ok(gc_ref))
+    }
+
+    fn waitqueue_key(&self, gc_ref: &VMGcRef) -> Result<u32> {
+        let Some(typed) = gc_ref.as_typed::<VMNullWaitqueue>(self) else {
+            bail_bug!("not a waitqueue");
+        };
+        Ok(self.index(typed)?.key)
     }
 
     fn object_size(&self, gc_ref: &VMGcRef) -> Result<usize> {

@@ -320,12 +320,11 @@ pub fn read_field_at_addr(
             WasmValType::F64 => builder.ins().load(ir::types::F64, flags, addr, 0),
             WasmValType::V128 => builder.ins().load(ir::types::I8X16, flags, addr, 0),
             WasmValType::Ref(r) => match r.heap_type.top() {
-                WasmHeapTopType::Any | WasmHeapTopType::Extern | WasmHeapTopType::Exn => {
-                    gc_compiler(func_env)?
-                        .translate_read_gc_reference(func_env, builder, r, addr, flags)?
-                }
-                // An i31-tagged key with no object behind it: no barriers.
-                WasmHeapTopType::Waitqueue => builder.ins().load(ir::types::I32, flags, addr, 0),
+                WasmHeapTopType::Any
+                | WasmHeapTopType::Extern
+                | WasmHeapTopType::Exn
+                | WasmHeapTopType::Waitqueue => gc_compiler(func_env)?
+                    .translate_read_gc_reference(func_env, builder, r, addr, flags)?,
                 WasmHeapTopType::Func => {
                     let expected_ty = match r.heap_type {
                         WasmHeapType::Func => ModuleInternedTypeIndex::reserved_value(),
@@ -517,16 +516,16 @@ pub fn write_field_at_addr(
             builder.ins().istore16(flags, new_val, field_addr, 0);
         }
         WasmStorageType::Val(WasmValType::Ref(r)) => match r.heap_type.top() {
-            WasmHeapTopType::Waitqueue => {
-                builder.ins().store(flags, new_val, field_addr, 0);
-            }
             WasmHeapTopType::Func => {
                 // Convert the raw `funcref` into a `FuncRefTableId` for use in
                 // the GC heap and store the id in the field.
                 let func_ref_id = intern_func_ref(func_env, builder, r, new_val)?;
                 builder.ins().store(flags, func_ref_id, field_addr, 0);
             }
-            WasmHeapTopType::Extern | WasmHeapTopType::Any | WasmHeapTopType::Exn => {
+            WasmHeapTopType::Extern
+            | WasmHeapTopType::Any
+            | WasmHeapTopType::Exn
+            | WasmHeapTopType::Waitqueue => {
                 gc_compiler(func_env)?.translate_write_gc_reference(
                     func_env,
                     builder,
@@ -2051,9 +2050,10 @@ impl FuncEnvironment<'_> {
             // emitting dynamic checks for it, and the caller shouldn't call
             // this function. Should have been caught by the assertion at the
             // start of the function.
-            WasmHeapType::I31 | WasmHeapType::Waitqueue | WasmHeapType::NoWaitqueue => {
-                unreachable!()
-            }
+            WasmHeapType::I31 => unreachable!(),
+
+            // A waitqueue is an object of its own `VMGcKind`.
+            WasmHeapType::Waitqueue | WasmHeapType::NoWaitqueue => false,
 
             // Could potentially be an i31.
             WasmHeapType::Any | WasmHeapType::Eq => true,

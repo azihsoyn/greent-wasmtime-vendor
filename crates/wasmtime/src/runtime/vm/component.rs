@@ -359,6 +359,15 @@ impl InstanceState {
     }
 }
 
+/// greent patch: who called a `shared` builtin (`enter_host_shared`).
+#[cfg(feature = "component-model-async")]
+pub struct SharedCaller {
+    /// The component instance's context.
+    pub vmctx: NonNull<VMComponentContext>,
+    /// The component instance, if the running store is the component's own.
+    pub instance: Option<Instance>,
+}
+
 /// Runtime representation of a component instance and all state necessary for
 /// the instance itself.
 ///
@@ -551,6 +560,83 @@ impl ComponentInstance {
         unsafe {
             catch_unwind_and_record_trap(store, CallKind::Component, |store| f(store, instance))
         }
+    }
+
+    /// greent patch: as `enter_host_from_wasm`, for the `shared` builtins
+    /// of shared-everything-threads, which wasm running in another store may
+    /// call (an instance shared through `Config::pinned_store_context`). The
+    /// store is the one running the wasm, and nothing takes the component
+    /// instance mutably unless that store is the component's
+    /// (`SharedCaller::instance`).
+    ///
+    /// # Safety
+    ///
+    /// As for `enter_host_from_wasm`.
+    #[cfg(feature = "component-model-async")]
+    pub unsafe fn enter_host_shared<R>(
+        vmctx: NonNull<VMComponentContext>,
+        f: impl FnOnce(&mut dyn VMStore, SharedCaller) -> R,
+    ) -> R::Abi
+    where
+        R: HostResult,
+    {
+        // SAFETY: per this function's contract; the store pointer and the id
+        // never change after instantiation.
+        let (owner, id) = unsafe {
+            let ptr = Self::from_vmctx(vmctx);
+            (ptr.as_ref().store.0, ptr.as_ref().id)
+        };
+        // SAFETY: called from wasm, which runs on behalf of this store.
+        let running = unsafe { crate::store::StoreOpaque::running_pinned_store() }.unwrap_or(owner);
+        // SAFETY: the running store is this thread's to use.
+        let store = unsafe { &mut *running.as_ptr() };
+        let instance = core::ptr::addr_eq(running.as_ptr(), owner.as_ptr())
+            .then(|| Instance::from_wasmtime(store, id));
+        let caller = SharedCaller { vmctx, instance };
+        // SAFETY: as in `enter_host_from_wasm`.
+        unsafe {
+            catch_unwind_and_record_trap(store, CallKind::Component, |store| f(store, caller))
+        }
+    }
+
+    /// greent patch: the function at `func_idx` in the funcref table
+    /// `table_idx` of the component instance at `vmctx`, checked against the
+    /// start function type `func_ty`, for `thread.spawn-indirect shared` from
+    /// any store. Reads only what instantiation wrote, and the table, which a
+    /// shared spawn's validation made shared.
+    ///
+    /// # Safety
+    ///
+    /// `vmctx` must be a live component instance's.
+    #[cfg(feature = "component-model-async")]
+    pub unsafe fn shared_spawn_target(
+        vmctx: NonNull<VMComponentContext>,
+        table_idx: RuntimeTableIndex,
+        func_idx: u32,
+        func_ty: wasmtime_environ::ModuleInternedTypeIndex,
+    ) -> Result<NonNull<crate::runtime::vm::VMFuncRef>> {
+        // SAFETY: per this function's contract.
+        let component = unsafe { Self::from_vmctx(vmctx).as_ref() };
+        let Some(expected) = component.component().signatures().shared_type(func_ty) else {
+            crate::bail_bug!("thread.spawn-indirect start function type should be registered");
+        };
+        let import = component.runtime_table(table_idx);
+        // SAFETY: the table's instance lives as long as the component's, and
+        // with `pinned_store_context` its tables are not lazily initialized.
+        let table = unsafe {
+            vm::Instance::from_vmctx(import.vmctx.as_non_null())
+                .as_ref()
+                .get_defined_table(import.index)
+        };
+        let callee = table
+            .get_func(u64::from(func_idx))?
+            .flatten()
+            .ok_or(crate::Trap::ThreadNewIndirectUninitialized)?;
+        // SAFETY: a table's funcrefs are valid.
+        if unsafe { callee.as_ref().type_index } != expected {
+            bail!(crate::Trap::ThreadNewIndirectInvalidType);
+        }
+        Ok(callee)
     }
 
     /// Returns the `InstanceId` associated with the `vmctx` provided.

@@ -25,6 +25,12 @@ impl<T> OnceLock<T> {
     }
 
     #[inline]
+    #[allow(dead_code, reason = "used by some features only")]
+    pub fn get(&self) -> Option<&T> {
+        self.0.get()
+    }
+
+    #[inline]
     pub fn get_or_try_init<E>(&self, f: impl FnOnce() -> Result<T, E>) -> Result<&T, E> {
         self.0.get_or_try_init(f)
     }

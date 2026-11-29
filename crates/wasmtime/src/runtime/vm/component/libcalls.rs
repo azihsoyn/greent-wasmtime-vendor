@@ -8,6 +8,8 @@ use crate::component::concurrent::WaitResult;
 use crate::prelude::*;
 #[cfg(feature = "component-model-async")]
 use crate::runtime::component::concurrent::{ResourcePair, ResumeThread, SuspensionTarget};
+#[cfg(feature = "component-model-async")]
+use crate::runtime::vm::component::SharedCaller;
 use crate::runtime::vm::component::{ComponentInstance, VMComponentContext};
 use crate::runtime::vm::{HostResultHasUnwindSentinel, VMStore, VmSafe};
 use core::cell::Cell;
@@ -87,6 +89,7 @@ mod trampolines {
     use super::{ComponentInstance, VMComponentContext};
     use core::ptr::NonNull;
 
+    #[allow(unused_macro_rules, reason = "the shared builtins need component-model-async")]
     macro_rules! shims {
         (
             $(
@@ -105,7 +108,7 @@ mod trampolines {
                         $(shims!(@validate_param $pname $param);)*
 
                         let ret = unsafe {
-                            ComponentInstance::enter_host_from_wasm(vmctx, |store, instance| {
+                            shims!(@enter $name vmctx |store, instance| {
                                 shims!(@invoke $name(store, instance,) $($pname)*)
                             })
                         };
@@ -120,6 +123,20 @@ mod trampolines {
                     )?
                 }
             )*
+        );
+
+        // greent patch: the `shared` builtins may run in another store.
+        (@enter thread_spawn_indirect_shared $vmctx:ident $f:expr) => (
+            ComponentInstance::enter_host_shared($vmctx, $f)
+        );
+        (@enter thread_spawn_ref_shared $vmctx:ident $f:expr) => (
+            ComponentInstance::enter_host_shared($vmctx, $f)
+        );
+        (@enter thread_available_parallelism_shared $vmctx:ident $f:expr) => (
+            ComponentInstance::enter_host_shared($vmctx, $f)
+        );
+        (@enter $name:ident $vmctx:ident $f:expr) => (
+            ComponentInstance::enter_host_from_wasm($vmctx, $f)
         );
 
         // Helper macro to convert a 2-tuple automatically when the last
@@ -1315,6 +1332,147 @@ fn thread_new_indirect(
         func_idx,
         context as i32,
     )
+}
+
+/// greent patch: `thread.spawn-indirect` is `thread.new-indirect` followed by
+/// `thread.resume-later`.
+#[cfg(feature = "component-model-async")]
+fn thread_spawn_indirect(
+    store: &mut dyn VMStore,
+    instance: Instance,
+    caller: u32,
+    func_ty_id: u32,
+    func_table_idx: u32,
+    func_idx: u32,
+    context: u32,
+) -> Result<u32> {
+    let thread = thread_new_indirect(
+        store,
+        instance,
+        caller,
+        func_ty_id,
+        func_table_idx,
+        func_idx,
+        context,
+    )?;
+    thread_resume_later(store, instance, caller, thread)?;
+    Ok(thread)
+}
+
+/// greent patch: `thread.spawn-ref`, as `thread_spawn_indirect` with the start
+/// function given as a reference (whose type validation checked).
+#[cfg(feature = "component-model-async")]
+unsafe fn thread_spawn_ref(
+    store: &mut dyn VMStore,
+    instance: Instance,
+    caller: u32,
+    func_ref: *mut u8,
+    context: u32,
+) -> Result<u32> {
+    let func_ref = NonNull::new(func_ref.cast::<crate::runtime::vm::VMFuncRef>())
+        .ok_or(crate::Trap::ThreadNewIndirectUninitialized)?;
+    let thread = store.component_async_store().thread_new_ref(
+        instance,
+        RuntimeComponentInstanceIndex::from_u32(caller),
+        func_ref,
+        context as i32,
+    )?;
+    thread_resume_later(store, instance, caller, thread)?;
+    Ok(thread)
+}
+
+/// greent patch: spawned threads share their caller's store and run one at a
+/// time, so one of them runs in parallel.
+#[cfg(feature = "component-model-async")]
+fn thread_available_parallelism(_store: &mut dyn VMStore, _instance: Instance) -> Result<u32> {
+    Ok(1)
+}
+
+/// greent patch: `thread.available-parallelism shared`.
+#[cfg(feature = "component-model-async")]
+fn thread_available_parallelism_shared(
+    store: &mut dyn VMStore,
+    _caller: SharedCaller,
+) -> Result<u32> {
+    Ok(store
+        .shared_thread_spawner
+        .as_ref()
+        .map_or(1, |s| s.available_parallelism()))
+}
+
+/// greent patch: `thread.spawn-ref shared`.
+#[cfg(feature = "component-model-async")]
+unsafe fn thread_spawn_ref_shared(
+    store: &mut dyn VMStore,
+    caller: SharedCaller,
+    caller_instance: u32,
+    func_ref: *mut u8,
+    context: u32,
+) -> Result<u32> {
+    let func_ref = NonNull::new(func_ref.cast::<crate::runtime::vm::VMFuncRef>())
+        .ok_or(crate::Trap::ThreadNewIndirectUninitialized)?;
+    // SAFETY: the reference came from wasm running in this store.
+    unsafe { spawn_shared(store, caller, caller_instance, func_ref, context) }
+}
+
+/// greent patch: `thread.spawn-indirect shared`.
+#[cfg(feature = "component-model-async")]
+fn thread_spawn_indirect_shared(
+    store: &mut dyn VMStore,
+    caller: SharedCaller,
+    caller_instance: u32,
+    func_ty_id: u32,
+    func_table_idx: u32,
+    func_idx: u32,
+    context: u32,
+) -> Result<u32> {
+    // SAFETY: the context is of the component instance whose builtin this is.
+    let func_ref = unsafe {
+        ComponentInstance::shared_spawn_target(
+            caller.vmctx,
+            RuntimeTableIndex::from_u32(func_table_idx),
+            func_idx,
+            wasmtime_environ::ModuleInternedTypeIndex::from_u32(func_ty_id),
+        )?
+    };
+    // SAFETY: a table entry of this component's.
+    unsafe { spawn_shared(store, caller, caller_instance, func_ref, context) }
+}
+
+/// greent patch: a thread in parallel through the store's spawner if it has
+/// one and the function's core instance can be shared; else a cooperative
+/// thread of the component's store, if this is it.
+///
+/// # Safety
+///
+/// `func_ref` must be a valid function reference of this engine.
+#[cfg(feature = "component-model-async")]
+unsafe fn spawn_shared(
+    store: &mut dyn VMStore,
+    caller: SharedCaller,
+    caller_instance: u32,
+    func_ref: NonNull<crate::runtime::vm::VMFuncRef>,
+    context: u32,
+) -> Result<u32> {
+    if let Some(spawner) = store.shared_thread_spawner.clone()
+        // SAFETY: per this function's contract.
+        && let Some(thread) = unsafe { crate::component::SharedThread::new(func_ref, context as i32) }
+    {
+        let index = spawner.spawn(thread)?;
+        ensure!(index > 0, "a shared thread's index must be positive");
+        return Ok(index);
+    }
+    let Some(instance) = caller.instance else {
+        bail!("a thread in another store cannot spawn a thread that is not shared")
+    };
+    let thread = store.component_async_store().thread_new_ref(
+        instance,
+        RuntimeComponentInstanceIndex::from_u32(caller_instance),
+        func_ref,
+        context as i32,
+    )?;
+    thread_resume_later(store, instance, caller_instance, thread)?;
+    Ok(thread)
 }
 
 #[cfg(feature = "component-model-async")]
