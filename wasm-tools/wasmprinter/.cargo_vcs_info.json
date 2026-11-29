@@ -1,0 +1,6 @@
+{
+  "git": {
+    "sha1": "9929c14cfcaf56a0024eb43f7e41495bcda14cbc"
+  },
+  "path_in_vcs": "crates/wasmprinter"
+}
