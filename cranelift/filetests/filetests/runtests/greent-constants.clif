@@ -1,0 +1,74 @@
+test interpret
+test run
+set opt_level=speed
+target aarch64
+target x86_64
+
+function %two_runs() -> i64 {
+block0:
+    v0 = iconst.i64 0x5c5c_5c5c_5c5c_5c5c
+    return v0
+}
+; run: %two_runs() == 0x5c5c5c5c5c5c5c5c
+
+function %one_half() -> i64 {
+block0:
+    v0 = iconst.i64 0xfefe_fefe_fefe_feff
+    return v0
+}
+; run: %one_half() == 0xfefefefefefefeff
+
+function %middle_half() -> i64 {
+block0:
+    v0 = iconst.i64 0x0ff0_1234_0ff0_0ff0
+    return v0
+}
+; run: %middle_half() == 0x0ff012340ff00ff0
+
+function %runs_around() -> i64 {
+block0:
+    v0 = iconst.i64 0xc000_3ffc_0001_ff03
+    return v0
+}
+; run: %runs_around() == 0xc0003ffc0001ff03
+
+function %all_bits(i32) -> i8 {
+block0(v0: i32):
+    v1 = iconst.i32 0x8080_8080
+    v2 = band v0, v1
+    v3 = icmp eq v2, v1
+    return v3
+}
+; run: %all_bits(0x80808080) == 1
+; run: %all_bits(0xffffffff) == 1
+; run: %all_bits(0x80808000) == 0
+; run: %all_bits(0) == 0
+
+function %not_all_bits(i64) -> i8 {
+block0(v0: i64):
+    v1 = iconst.i64 0x8080_8080_8080_8080
+    v2 = band v0, v1
+    v3 = icmp ne v2, v1
+    return v3
+}
+; run: %not_all_bits(0x8080808080808080) == 0
+; run: %not_all_bits(0x8080808000808080) == 1
+; run: %not_all_bits(-1) == 0
+
+function %sum_in_loop(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 0
+    jump block1(v0, v1)
+block1(v2: i64, v3: i64):
+    v4 = iconst.i64 0x5c5c_5c5c_5c5c_5c5c
+    v5 = bxor v2, v4
+    v6 = iconst.i64 0x1234_5678_9abc
+    v7 = imul v5, v6
+    v8 = iadd v3, v7
+    v91 = iconst.i64 -1
+    v9 = iadd v2, v91
+    brif v9, block1(v9, v8), block2
+block2:
+    return v8
+}
+; run: %sum_in_loop(1) == 0xf6f70299ecfbc64c

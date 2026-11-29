@@ -5657,6 +5657,25 @@
       (MInst.AluRRR (ALUOp.AndS) (operand_size ty) (writable_zero_reg) a b))
     (cond_code cc)))
 
+;; greent patch (on unless `GREENT_CRANELIFT_ALL_BITS=0`): whether all bits of a
+;; mask are set, `a & c == c`, as `~a & c == 0`, which doesn't need `c` in a
+;; register.
+(decl pure partial all_bits_mask (Type u64 u64) ImmLogic)
+(extern constructor all_bits_mask all_bits_mask)
+(decl all_bits_flags (Type Value ImmLogic) ProducesFlags)
+(rule (all_bits_flags ty a mask)
+      (tst_imm ty (orr_not ty (zero_reg) a) mask))
+(rule 12 (emit_icmp (IntCC.Equal)
+                    (band _ a @ (value_type (ty_32_or_64 ty)) (u64_from_iconst m))
+                    (u64_from_iconst c))
+      (if-let mask (all_bits_mask ty m c))
+  (CondResult.Cond (all_bits_flags ty a mask) (Cond.Eq)))
+(rule 12 (emit_icmp (IntCC.NotEqual)
+                    (band _ a @ (value_type (ty_32_or_64 ty)) (u64_from_iconst m))
+                    (u64_from_iconst c))
+      (if-let mask (all_bits_mask ty m c))
+  (CondResult.Cond (all_bits_flags ty a mask) (Cond.Ne)))
+
 ;; greent patch (on unless `GREENT_CRANELIFT_CMN=0`): compare with a small negative
 ;; constant as `cmn` with its negation (the same flags) instead of
 ;; materializing it.

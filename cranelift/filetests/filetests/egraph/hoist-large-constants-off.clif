@@ -31,12 +31,12 @@ block2:
 ;     v4 = iconst.i64 0x1234_5678_9abc
 ;     v6 = iconst.i64 1000
 ;     v8 = iconst.i64 -1000
+;     v16 = iconst.i64 0x1234_5678_9abc
 ;     jump block1(v0, v1)
 ;
 ; block1(v2: i32, v3: i64):
 ;     v14 = iconst.i32 1
 ;     v15 = isub v2, v14  ; v14 = 1
-;     v16 = iconst.i64 0x1234_5678_9abc
 ;     v17 = imul v3, v16  ; v16 = 0x1234_5678_9abc
 ;     v18 = iconst.i64 1000
 ;     v19 = imul v3, v18  ; v18 = 1000
@@ -73,12 +73,12 @@ block2:
 ;     v10 = iconst.i32 1
 ;     v4 = iconst.i32 -1640531535
 ;     v6 = iconst.i32 -1000
+;     v14 = iconst.i32 -1640531535
 ;     jump block1(v0, v1)
 ;
 ; block1(v2: i32, v3: i32):
 ;     v12 = iconst.i32 1
 ;     v13 = isub v2, v12  ; v12 = 1
-;     v14 = iconst.i32 -1640531535
 ;     v15 = imul v3, v14  ; v14 = -1640531535
 ;     v16 = iconst.i32 -1000
 ;     v17 = umulhi v3, v16  ; v16 = -1000

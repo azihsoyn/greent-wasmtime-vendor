@@ -310,6 +310,15 @@ impl Context for IsleContext<'_, '_, MInst, AArch64Backend> {
         UImm5::maybe_from_u8(u8::try_from(x).ok()?)
     }
 
+    /// greent patch: `m`, when it is also `c` and `cmp` can't have it as an
+    /// immediate.
+    fn all_bits_mask(&mut self, ty: Type, m: u64, c: u64) -> Option<ImmLogic> {
+        if m != c || Imm12::maybe_from_u64(c).is_some() || !all_bits_enabled() {
+            return None;
+        }
+        ImmLogic::maybe_from_u64(c, ty)
+    }
+
     fn test_band_enabled(&mut self) -> bool {
         test_band_enabled()
     }
@@ -562,6 +571,11 @@ impl Context for IsleContext<'_, '_, MInst, AArch64Backend> {
             (OperandSize::Size64, ImmExtend::Zero) if bits < 64 => value & !(u64::MAX << bits),
             _ => value,
         };
+
+        // greent patch (on unless `GREENT_CRANELIFT_SHORT_CONST=0`).
+        if let Some((a, b)) = short_const(value) {
+            return self.emit_short_const(a, b);
+        }
 
         // Divide the value into 16-bit slices that we can manipulate using
         // `movz`, `movn`, and `movk`.
@@ -1108,6 +1122,25 @@ impl Context for IsleContext<'_, '_, MInst, AArch64Backend> {
 }
 
 impl IsleContext<'_, '_, MInst, AArch64Backend> {
+    /// greent patch: see `short_const`.
+    fn emit_short_const(&mut self, first: ImmLogic, then: Then) -> Reg {
+        let size = OperandSize::Size64;
+        let orr = |ctx: &mut Self, rn, imml| {
+            let rd = ctx.temp_writable_reg(I64);
+            ctx.lower_ctx.emit(MInst::AluRRImmLogic { alu_op: crate::isa::aarch64::inst::ALUOp::Orr, size, rd, rn, imml });
+            rd.to_reg()
+        };
+        let rn = orr(self, zero_reg(), first);
+        match then {
+            Then::Orr(imml) => orr(self, rn, imml),
+            Then::MovK(imm) => {
+                let rd = self.temp_writable_reg(I64);
+                self.lower_ctx.emit(MInst::MovK { rd, rn, imm, size });
+                rd.to_reg()
+            }
+        }
+    }
+
     /// greent patch: the opcode, the shifted value and the constant amount of
     /// the instruction that defines `val`, when one operand alone names `val`.
     fn shift_by_const(&self, val: Value) -> Option<(Opcode, Value, u64)> {
@@ -1139,6 +1172,67 @@ fn imm24(ty: Type, c: Imm64, neg: bool) -> Option<(Imm12, Imm12)> {
         return None;
     }
     Some((Imm12::maybe_from_u64(v & 0xfff000)?, Imm12::maybe_from_u64(v & 0xfff)?))
+}
+
+/// greent patch: the second of two instructions that make a constant, after an
+/// `orr` of the zero register and a logical immediate.
+enum Then {
+    /// Another `orr` of a logical immediate.
+    Orr(ImmLogic),
+    /// The halfword that differs.
+    MovK(MoveWideConst),
+}
+
+/// greent patch: a constant that takes three or four instructions with `movz`,
+/// `movn` and `movk`, in two. Such constants work on the bytes of a word at a
+/// time: 0x5c5c5c5c5c5c5c5c, 0xfefefefefefefeff.
+fn short_const(value: u64) -> Option<(ImmLogic, Then)> {
+    let half = |i: u32| (value >> (16 * i)) & 0xffff;
+    let others = |fill: u64| (0..4).filter(|&i| half(i) != fill).count();
+    if value >> 32 == 0 || others(0) < 3 || others(0xffff) < 3 || !short_const_enabled() {
+        return None;
+    }
+    for i in 0..4 {
+        let rest = value & !(0xffff << (16 * i));
+        for j in 0..4 {
+            if let Some(imm) = ImmLogic::maybe_from_u64(rest | (half(j) << (16 * i)), I64) {
+                let bits = half(i) as u16;
+                return Some((imm, Then::MovK(MoveWideConst { bits, shift: i as u8 })));
+            }
+        }
+    }
+    // A logical immediate is a run of ones, repeated. Take one of two runs away.
+    let size = [8, 16, 32].into_iter().find(|&n| value.rotate_right(n) == value).unwrap_or(64);
+    // The lowest bit of a run, and the bits from there to the next zero.
+    let starts = value & !value.rotate_left(1);
+    let start = starts.trailing_zeros();
+    let len = (!value.rotate_right(start)).trailing_zeros();
+    let one = ((1u64 << len) - 1).rotate_left(start);
+    let run = (0..64 / size).fold(0, |all, i| all | one.rotate_left(i * size));
+    let a = ImmLogic::maybe_from_u64(run, I64)?;
+    let b = ImmLogic::maybe_from_u64(value & !run, I64)?;
+    Some((a, Then::Orr(b)))
+}
+
+/// greent patch: whether `value`, an I32 or I64, takes one instruction to put in
+/// a register, or is an immediate of an addition.
+pub(crate) fn one_instruction_constant(value: u64, ty: Type) -> bool {
+    let not = !value & (u64::MAX >> (64 - ty.bits()));
+    MoveWideConst::maybe_from_u64(value).is_some()
+        || MoveWideConst::maybe_from_u64(not).is_some()
+        || Imm12::maybe_from_u64(value).is_some()
+        || ImmLogic::maybe_from_u64(value, ty).is_some()
+}
+
+#[cfg(feature = "std")]
+fn short_const_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_SHORT_CONST").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn short_const_enabled() -> bool {
+    true
 }
 
 #[cfg(feature = "std")]
@@ -1300,6 +1394,17 @@ fn sadd_overflow_enabled() -> bool {
     true
 }
 
+#[cfg(feature = "std")]
+fn all_bits_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_ALL_BITS").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn all_bits_enabled() -> bool {
+    true
+}
+
 /// greent patch: whether `icmp cc (band a b), 0` lowers to `tst a, b` for signed `cc`.
 #[cfg(feature = "std")]
 fn test_band_enabled() -> bool {
@@ -1310,4 +1415,47 @@ fn test_band_enabled() -> bool {
 #[cfg(not(feature = "std"))]
 fn test_band_enabled() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the two instructions of `short_const` make is the constant.
+    #[test]
+    fn short_consts() {
+        let check = |value: u64| {
+            let Some((first, then)) = short_const(value) else { return false };
+            let made = match then {
+                Then::Orr(second) => first.value() | second.value(),
+                Then::MovK(MoveWideConst { bits, shift }) => {
+                    let shift = 16 * u32::from(shift);
+                    first.value() & !(0xffff << shift) | u64::from(bits) << shift
+                }
+            };
+            assert_eq!(made, value, "{value:#x}");
+            true
+        };
+        assert!(check(0x5c5c_5c5c_5c5c_5c5c));
+        assert!(check(0xfefe_fefe_fefe_feff));
+        assert!(check(0xdfdf_dfdf_dfdf_dfe0));
+        assert!(!check(0x1234_5678_9abc_def0));
+        for byte in 0..=0xffu64 {
+            check(byte * 0x0101_0101_0101_0101);
+        }
+        for half in 0..=0xffffu64 {
+            check(half * 0x0001_0001_0001_0001);
+            check(half * 0x0001_0001_0001_0001 ^ 0x0f0f);
+        }
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..100_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            // Two runs of ones.
+            let run = |x: u64| (u64::MAX >> (x % 63 + 1)).rotate_left((x >> 6) as u32 % 64);
+            check(run(x) | run(x >> 12));
+            check(run(x) ^ run(x >> 12) ^ (x >> 48));
+        }
+    }
 }

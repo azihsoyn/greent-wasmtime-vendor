@@ -264,7 +264,7 @@ fn rewrite(
 }
 
 /// Removes the sums that no access needs any more.
-fn remove_unused(func: &mut Function, loops: &LoopAnalysis, changed: &[Loop]) {
+pub(crate) fn remove_unused(func: &mut Function, loops: &LoopAnalysis, changed: &[Loop]) {
     let mut uses: FxHashMap<Value, u32> = FxHashMap::default();
     for block in func.layout.blocks() {
         for inst in func.layout.block_insts(block) {
@@ -296,7 +296,7 @@ fn remove_unused(func: &mut Function, loops: &LoopAnalysis, changed: &[Loop]) {
 }
 
 /// `v` as `x + c`.
-fn sum(func: &Function, v: Value) -> Option<(Value, i32)> {
+pub(crate) fn sum(func: &Function, v: Value) -> Option<(Value, i32)> {
     let InstructionData::Binary { opcode: Opcode::Iadd, args: [x, y] } =
         func.dfg.insts[func.dfg.value_def(v).inst()?]
     else {

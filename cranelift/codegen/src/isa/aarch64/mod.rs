@@ -27,6 +27,7 @@ mod lower;
 pub mod settings;
 
 use self::inst::EmitInfo;
+pub(crate) use self::lower::isle::one_instruction_constant;
 
 /// An AArch64 backend.
 pub struct AArch64Backend {

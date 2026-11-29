@@ -598,7 +598,7 @@ fn low_zeros(
 
 /// An upper bound below 2^32 of the unsigned value of `v`, a 32-bit integer,
 /// if one is easy to see. Looks at most `depth` instructions back.
-fn max_value(dfg: &crate::ir::DataFlowGraph, v: Value, depth: usize) -> Option<u64> {
+pub(crate) fn max_value(dfg: &crate::ir::DataFlowGraph, v: Value, depth: usize) -> Option<u64> {
     const MAX: u64 = u32::MAX as u64;
     let inst = match dfg.value_def(v) {
         ValueDef::Union(x, y) => {

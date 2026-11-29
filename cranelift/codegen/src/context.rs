@@ -227,6 +227,14 @@ impl Context {
                 isa.triple().architecture,
                 target_lexicon::Architecture::Aarch64(_)
             ) {
+                // greent patch: constants in small loops (`loop_const.rs`).
+                #[cfg(feature = "arm64")]
+                crate::loop_const::do_loop_constants(
+                    &mut self.func,
+                    &self.cfg,
+                    &self.loop_analysis,
+                    crate::isa::aarch64::one_instruction_constant,
+                );
                 crate::share_addend::do_share_addends(&mut self.func);
                 // greent patch: the order within blocks (`schedule.rs`).
                 crate::schedule::do_schedule(&mut self.func, isa.flags().schedule_for());

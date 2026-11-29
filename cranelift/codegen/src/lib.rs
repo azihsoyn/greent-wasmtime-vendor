@@ -90,6 +90,8 @@ mod egraph;
 mod inst_predicates;
 mod jump_thread;
 mod loop_address;
+#[cfg(feature = "arm64")]
+mod loop_const;
 mod schedule;
 mod share_addend;
 mod isle_prelude;

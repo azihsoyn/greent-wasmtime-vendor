@@ -1,0 +1,90 @@
+test compile precise-output
+set opt_level=speed
+target aarch64
+
+;; greent patch: `a & c == c` without `c` in a register.
+function %ne(i32) -> i8 {
+block0(v0: i32):
+    v1 = iconst.i32 0x8080_8080
+    v2 = band v0, v1
+    v3 = icmp ne v2, v1
+    return v3
+}
+
+; VCode:
+; block0:
+;   orn w2, wzr, w0
+;   ands wzr, w2, #2155905152
+;   cset x0, ne
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mvn w2, w0
+;   tst w2, #0x80808080
+;   cset x0, ne
+;   ret
+
+function %eq(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 0x8080_8080_8080_8080
+    v2 = band v0, v1
+    v3 = icmp eq v2, v1
+    brif v3, block1, block2
+block1:
+    v4 = iconst.i64 7
+    return v4
+block2:
+    return v0
+}
+
+; VCode:
+; block0:
+;   orn x3, xzr, x0
+;   ands xzr, x3, #9259542123273814144
+;   b.eq label2 ; b label1
+; block1:
+;   ret
+; block2:
+;   movz x0, #7
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mvn x3, x0
+;   tst x3, #-0x7f7f7f7f7f7f7f80
+;   b.eq #0x10
+; block1: ; offset 0xc
+;   ret
+; block2: ; offset 0x10
+;   mov x0, #7
+;   ret
+
+;; Another constant.
+function %other(i32) -> i8 {
+block0(v0: i32):
+    v1 = iconst.i32 0x8080_8080
+    v2 = band v0, v1
+    v4 = iconst.i32 0x8080_8000
+    v3 = icmp ne v2, v4
+    return v3
+}
+
+; VCode:
+; block0:
+;   and w5, w0, #2155905152
+;   movz w6, #32768
+;   movk w6, w6, #32896, LSL #16
+;   subs wzr, w5, w6
+;   cset x0, ne
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   and w5, w0, #0x80808080
+;   mov w6, #0x8000
+;   movk w6, #0x8080, lsl #16
+;   cmp w5, w6
+;   cset x0, ne
+;   ret
+
