@@ -78,6 +78,12 @@ pub struct GcStore {
     /// grow-or-collect heuristic.
     pub last_post_gc_allocated_bytes: Option<usize>,
 
+    /// greent patch: how many collections in a row found the heap at
+    /// `capacity_at_last_gc`, for the grow-or-collect heuristic.
+    pub collections_at_capacity: u32,
+    /// greent patch: the allocatable bytes at the last collection.
+    pub capacity_at_last_gc: usize,
+
     /// greent patch: the last collection this store asked for of its shared
     /// heap was another store's, which it only waited for: others may have
     /// filled the heap again before this store retried its allocation.
@@ -134,6 +140,8 @@ impl GcStore {
             #[cfg(feature = "stack-switching")]
             cont_ref_table,
             last_post_gc_allocated_bytes: None,
+            collections_at_capacity: 0,
+            capacity_at_last_gc: 0,
             waited_for_shared_collection: false,
             #[cfg(gc_zeal)]
             gc_zeal_alloc_counter,
@@ -174,6 +182,13 @@ impl GcStore {
         };
         let collection = self.gc_heap.get_mut().gc(roots, &mut trace_state);
         collect_async(collection, asyncness, yield_fn).await?;
+        let capacity = self.gc_heap.get().allocatable_bytes();
+        if capacity == self.capacity_at_last_gc {
+            self.collections_at_capacity += 1;
+        } else {
+            self.capacity_at_last_gc = capacity;
+            self.collections_at_capacity = 1;
+        }
         self.last_post_gc_allocated_bytes = Some({
             let size = self.gc_heap.get().allocated_bytes();
             log::trace!("After collection, GC heap's allocated bytes = {size:#x} bytes");
