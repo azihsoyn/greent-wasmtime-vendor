@@ -23,6 +23,7 @@ struct Builder {
     cache_store: Option<Arc<dyn CacheStore>>,
     clif_dir: Option<path::PathBuf>,
     wmemcheck: bool,
+    external: Option<Arc<dyn wasmtime_environ::ExternalFunctionCompiler>>,
 }
 
 #[derive(Clone, Default)]
@@ -47,6 +48,7 @@ pub fn builder(triple: Option<Triple>) -> Result<Box<dyn CompilerBuilder>> {
         clif_dir: None,
         wmemcheck: false,
         emit_debug_checks: false,
+        external: None,
     };
 
     builder.set("enable_verifier", "false").unwrap();
@@ -144,6 +146,7 @@ impl CompilerBuilder for Builder {
             self.linkopts.clone(),
             self.clif_dir.clone(),
             self.wmemcheck,
+            self.external.clone(),
         )))
     }
 
@@ -161,6 +164,14 @@ impl CompilerBuilder for Builder {
 
     fn wmemcheck(&mut self, enable: bool) {
         self.wmemcheck = enable;
+    }
+
+    fn external_function_compiler(
+        &mut self,
+        compiler: Arc<dyn wasmtime_environ::ExternalFunctionCompiler>,
+    ) -> Result<()> {
+        self.external = Some(compiler);
+        Ok(())
     }
 }
 

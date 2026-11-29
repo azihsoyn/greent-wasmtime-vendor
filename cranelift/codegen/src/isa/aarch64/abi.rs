@@ -1261,6 +1261,9 @@ impl ABIMachineSpec for AArch64MachineDeps {
             // register restores" for this ABI (so as to work with
             // Wasmtime).
             (isa::CallConv::PreserveAll, true) => ALL_CLOBBERS,
+            // greent patch: Wasmtime's unwinder restores no registers, and
+            // wasm functions use System V with an external compiler.
+            (isa::CallConv::SystemV, true) => ALL_CLOBBERS,
             (isa::CallConv::SystemV, _) => DEFAULT_AAPCS_CLOBBERS,
             // On Mach-O, the compact unwind info properly describes how are callee-save
             // registers restored during unwinding.

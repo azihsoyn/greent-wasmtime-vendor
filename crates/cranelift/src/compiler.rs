@@ -90,6 +90,8 @@ pub struct Compiler {
     cache_store: Option<Arc<dyn CacheStore>>,
     clif_dir: Option<path::PathBuf>,
     pub(crate) wmemcheck: bool,
+    /// greent patch: compiles defined wasm functions where it can.
+    external: Option<Arc<dyn wasmtime_environ::ExternalFunctionCompiler>>,
 }
 
 impl Drop for Compiler {
@@ -136,6 +138,7 @@ impl Compiler {
         linkopts: LinkOptions,
         clif_dir: Option<path::PathBuf>,
         wmemcheck: bool,
+        external: Option<Arc<dyn wasmtime_environ::ExternalFunctionCompiler>>,
     ) -> Compiler {
         let _ = wmemcheck;
         Compiler {
@@ -147,6 +150,7 @@ impl Compiler {
             cache_store,
             clif_dir,
             wmemcheck,
+            external,
         }
     }
 
@@ -549,6 +553,40 @@ impl wasmtime_environ::Compiler for Compiler {
             .signature
             .unwrap_module_type_index();
         let wasm_func_ty = types[sig].unwrap_func();
+
+        // greent patch: `external_wasm_abi` is off when the configuration rules
+        // the external compiler out (see `Config::validate`).
+        if let Some(external) = &self.external
+            && self.tunables.external_wasm_abi
+            && !self.isa.flags().enable_nan_canonicalization()
+        {
+            // The external compiler only sees valid bodies. This
+            // validates with borrowed resources, leaving `input.validator` for
+            // Cranelift's translation if the external compiler declines.
+            let v = &input.validator;
+            let mut validator = wasmparser::FuncToValidate {
+                resources: &v.resources,
+                index: v.index,
+                ty: v.ty,
+                features: v.features,
+            }
+            .into_validator(Default::default());
+            validator
+                .validate(&input.body)
+                .map_err(|e| CompileError::Wasm(e.into()))?;
+            if let Some(code) = external.compile(
+                translation,
+                types,
+                &self.tunables,
+                def_func_index,
+                input.body.clone(),
+            ) {
+                return Ok(CompiledFunctionBody {
+                    code: box_dyn_any_compiled_function(self.external_function(code)),
+                    needs_gc_heap: false,
+                });
+            }
+        }
 
         let mut compiler = self.function_compiler();
 
@@ -1064,7 +1102,10 @@ impl wasmtime_environ::Compiler for Compiler {
 
 impl InliningCompiler for Compiler {
     fn calls(&self, func_body: &CompiledFunctionBody, calls: &mut IndexSet<FuncKey>) -> Result<()> {
-        debug_assert!(!func_body.code.is::<CompiledFunction>());
+        // greent patch: code from the external compiler is final.
+        if func_body.code.is::<CompiledFunction>() {
+            return Ok(());
+        }
         debug_assert!(func_body.code.is::<Option<Box<CompilerContext>>>());
         let cx = func_body
             .code
@@ -1088,7 +1129,9 @@ impl InliningCompiler for Compiler {
     }
 
     fn size(&self, func_body: &CompiledFunctionBody) -> u32 {
-        debug_assert!(!func_body.code.is::<CompiledFunction>());
+        if func_body.code.is::<CompiledFunction>() {
+            return u32::MAX;
+        }
         debug_assert!(func_body.code.is::<Option<Box<CompilerContext>>>());
         let cx = func_body
             .code
@@ -1106,7 +1149,9 @@ impl InliningCompiler for Compiler {
         func_body: &mut CompiledFunctionBody,
         get_callee: &'a mut dyn FnMut(FuncKey, CallSite) -> Option<&'a CompiledFunctionBody>,
     ) -> Result<()> {
-        debug_assert!(!func_body.code.is::<CompiledFunction>());
+        if func_body.code.is::<CompiledFunction>() {
+            return Ok(());
+        }
         debug_assert!(func_body.code.is::<Option<Box<CompilerContext>>>());
         let code = func_body
             .code
@@ -1150,8 +1195,10 @@ impl InliningCompiler for Compiler {
                     .is_some_and(|block| caller.layout.is_cold(block));
                 match (self.0)(callee, CallSite { is_cold }) {
                     None => InlineCommand::KeepCall,
+                    Some(func_body) if func_body.code.is::<CompiledFunction>() => {
+                        InlineCommand::KeepCall
+                    }
                     Some(func_body) => {
-                        debug_assert!(!func_body.code.is::<CompiledFunction>());
                         debug_assert!(func_body.code.is::<Option<Box<CompilerContext>>>());
                         let cx = func_body
                             .code
@@ -1177,7 +1224,9 @@ impl InliningCompiler for Compiler {
         symbol: &str,
     ) -> Result<()> {
         log::trace!("finish compiling {symbol:?}");
-        debug_assert!(!func_body.code.is::<CompiledFunction>());
+        if func_body.code.is::<CompiledFunction>() {
+            return Ok(());
+        }
         debug_assert!(func_body.code.is::<Option<Box<CompilerContext>>>());
         let cx = func_body
             .code
@@ -1400,6 +1449,47 @@ impl Compiler {
             ));
         }
         results
+    }
+
+    /// greent patch: code from the external compiler as a `CompiledFunction`.
+    fn external_function(&self, code: wasmtime_environ::ExternalCode) -> CompiledFunction {
+        let call_kind = match self.isa.triple().architecture {
+            target_lexicon::Architecture::Aarch64(_) => (cranelift_codegen::binemit::Reloc::Arm64Call, 0),
+            _ => (cranelift_codegen::binemit::Reloc::X86CallPCRel4, -4),
+        };
+        let mut name_map = PrimaryMap::new();
+        let relocs = code
+            .calls
+            .iter()
+            .map(|&(offset, key)| {
+                let (namespace, index) = key.into_raw_parts();
+                let name = name_map.push(ir::UserExternalName { namespace, index });
+                cranelift_codegen::MachReloc {
+                    offset,
+                    kind: call_kind.0,
+                    target: cranelift_codegen::RelocTarget::ExternalName(ir::ExternalName::User(name)),
+                    addend: call_kind.1,
+                }
+            })
+            .collect();
+        let traps = code
+            .traps
+            .iter()
+            .map(|&(offset, trap)| cranelift_codegen::MachTrap {
+                offset,
+                code: crate::env_trap_to_clif(trap),
+            })
+            .collect();
+        let buffer = cranelift_codegen::MachBufferFinalized::from_external(
+            &code.code,
+            relocs,
+            traps,
+            code.alignment,
+        );
+        let mut func = CompiledFunction::new(buffer, name_map, code.alignment);
+        let len = u32::try_from(code.code.len()).unwrap();
+        func.set_address_map(0, len, false);
+        func
     }
 
     fn function_compiler(&self) -> FunctionCompiler<'_> {
