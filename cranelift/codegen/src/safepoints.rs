@@ -9,6 +9,20 @@ use alloc::vec::Vec;
 use core::ops::{Index, IndexMut};
 use smallvec::SmallVec;
 
+/// greent patch: whether to run `SafepointSpiller::move_site_spills_aside`.
+/// `GREENT_CRANELIFT_COLD_SITES=0` turns it off, for comparisons.
+fn cold_sites_enabled() -> bool {
+    #[cfg(feature = "std")]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_COLD_SITES").is_none_or(|v| v != "0"))
+    }
+    #[cfg(not(feature = "std"))]
+    {
+        false
+    }
+}
+
 #[derive(Clone, Copy)]
 #[repr(u8)]
 enum SlotSize {
@@ -664,6 +678,101 @@ impl StackSlots {
     }
 }
 
+/// greent patch: gives several definitions of a value one name at each use, with
+/// block parameters where they meet. It makes no attempt at having few of them:
+/// the constant-phi pass that follows removes those that always get one value.
+struct Renamer {
+    /// The terminators that branch to each block, once each.
+    preds: SecondaryMap<ir::Block, SmallVec<[Inst; 4]>>,
+    /// The original definitions.
+    values: Vec<ir::Value>,
+    /// The definition of a value (by its index in `values`) that reaches the
+    /// end of a block, where known.
+    ends: HashMap<(ir::Block, usize), ir::Value>,
+    /// The block parameters added, in order, that no branch passes yet.
+    params: Vec<(ir::Block, usize)>,
+}
+
+impl Renamer {
+    fn new(func: &Function, values: Vec<ir::Value>) -> Self {
+        let mut preds: SecondaryMap<ir::Block, SmallVec<[Inst; 4]>> = SecondaryMap::new();
+        for block in func.layout.blocks() {
+            let Some(term) = func.layout.last_inst(block) else { continue };
+            for call in func.dfg.insts[term]
+                .branch_destination(&func.dfg.jump_tables, &func.dfg.exception_tables)
+            {
+                let preds = &mut preds[call.block(&func.dfg.value_lists)];
+                if preds.last() != Some(&term) {
+                    preds.push(term);
+                }
+            }
+        }
+        let mut ends = HashMap::new();
+        for (var, &v) in values.iter().enumerate() {
+            let block = match func.dfg.value_def(v) {
+                ir::ValueDef::Result(inst, _) => func.layout.inst_block(inst).unwrap(),
+                ir::ValueDef::Param(block, _) => block,
+                ir::ValueDef::Union(..) => unreachable!("only the egraph pass makes unions"),
+            };
+            ends.insert((block, var), v);
+        }
+        Renamer { preds, values, ends, params: Vec::new() }
+    }
+
+    /// The definition of `var` at the end of `block`.
+    fn at_end(&mut self, func: &mut Function, block: ir::Block, var: usize) -> ir::Value {
+        let mut passed: SmallVec<[ir::Block; 8]> = SmallVec::new();
+        let mut at = block;
+        let value = loop {
+            if let Some(&v) = self.ends.get(&(at, var)) {
+                break v;
+            }
+            passed.push(at);
+            match *self.preds[at].as_slice() {
+                // Only unreachable code gets to a block without predecessors,
+                // or around a loop of blocks with one each.
+                [] => break self.values[var],
+                [_] if passed.len() > func.dfg.num_blocks() => break self.values[var],
+                [pred] => at = func.layout.inst_block(pred).unwrap(),
+                _ => {
+                    let ty = func.dfg.value_type(self.values[var]);
+                    let param = func.dfg.append_block_param(at, ty);
+                    func.dfg.set_needs_stack_map(param);
+                    self.params.push((at, var));
+                    break param;
+                }
+            }
+        };
+        for at in passed {
+            self.ends.insert((at, var), value);
+        }
+        value
+    }
+
+    /// Pass each block parameter its value in every branch to its block. Last,
+    /// as it changes the operands of branches.
+    fn pass_arguments(mut self, func: &mut Function) {
+        let mut i = 0;
+        // `at_end` may add more.
+        while let Some(&(block, var)) = self.params.get(i) {
+            i += 1;
+            for n in 0..self.preds[block].len() {
+                let term = self.preds[block][n];
+                let from = func.layout.inst_block(term).unwrap();
+                let value = self.at_end(func, from, var);
+                let dfg = &mut func.dfg;
+                for call in dfg.insts[term]
+                    .branch_destination_mut(&mut dfg.jump_tables, &mut dfg.exception_tables)
+                {
+                    if call.block(&dfg.value_lists) == block {
+                        call.append_argument(value, &mut dfg.value_lists);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A pass to rewrite a function's instructions to spill and reload values that
 /// are live across safepoints.
 ///
@@ -703,12 +812,203 @@ impl SafepointSpiller {
 
         self.clear();
         self.liveness.run(func);
+        // greent patch: spills at patchable sites move to where the patched
+        // branch goes. The function changes, and so do the values that need
+        // stack maps.
+        if self.move_site_spills_aside(func, pointer_type) {
+            self.liveness.run(func);
+        }
         self.rewrite(func, pointer_type);
 
         log::trace!(
             "after inserting safepoint spills and reloads:\n{}",
             func.display()
         );
+    }
+
+    /// greent patch: whether `inst` is a GC safepoint site, a call that stays
+    /// NOPs until a collection patches it in (`Tunables::gc_safepoint_sites` in
+    /// Wasmtime). Breakpoints are patchable too, but pass an argument.
+    fn is_site(func: &Function, inst: ir::Inst) -> bool {
+        let ir::InstructionData::Call { func_ref, .. } = func.dfg.insts[inst] else {
+            return false;
+        };
+        let callee = &func.dfg.ext_funcs[func_ref];
+        callee.patchable && func.dfg.signatures[callee.signature].params.is_empty()
+    }
+
+    /// greent patch: a site is a safepoint, so the values live across it would
+    /// be spilled where they are defined and reloaded where they are used,
+    /// though the site is almost never patched in.
+    ///
+    /// For values that are live across sites and across no other safepoint,
+    /// this makes the site a branch to a cold block that spills them, calls
+    /// what the site called, reloads them and comes back:
+    ///
+    /// ```text
+    ///     brif patched_in, cold, next
+    /// cold:
+    ///     store v, slot
+    ///     call gc_safepoint    ; stack map: slot
+    ///     v1 = load slot
+    ///     jump next
+    /// next:                    ; uses of v become uses of phi(v, v1)
+    /// ```
+    ///
+    /// A collection may move the object, so no use of `v` may be left that can
+    /// run after the call. Values live across another safepoint too are in
+    /// slots anyway. They stay as they are, and the call in the cold block gets
+    /// stack map entries for them like any other safepoint.
+    ///
+    /// Returns whether it changed the function.
+    fn move_site_spills_aside(
+        &mut self,
+        func: &mut Function,
+        pointer_type: ir::Type,
+    ) -> bool {
+        if !cold_sites_enabled() {
+            return false;
+        }
+        let mut sites = Vec::new();
+        let mut elsewhere: EntitySet<ir::Value> = EntitySet::new();
+        for (&inst, live) in self.liveness.safepoints.iter() {
+            if Self::is_site(func, inst) {
+                sites.push((inst, live.clone()));
+            } else {
+                elsewhere.extend(live.iter().copied());
+            }
+        }
+        for (_, live) in &mut sites {
+            live.retain(|v| !elsewhere.contains(*v));
+        }
+        sites.retain(|(_, live)| !live.is_empty());
+        if sites.is_empty() {
+            return false;
+        }
+        sites.sort_unstable_by_key(|(inst, _)| *inst);
+
+        // The values that get several definitions, numbered.
+        let mut vars: HashMap<ir::Value, usize> = HashMap::new();
+        let mut values = Vec::new();
+        for (_, live) in &sites {
+            for &v in live {
+                vars.entry(v).or_insert_with(|| {
+                    values.push(v);
+                    values.len() - 1
+                });
+            }
+        }
+
+        // Split the blocks. The slots are used only within a cold block, so
+        // all of them can use the same ones.
+        let mut slots: Vec<(ir::Type, ir::StackSlot)> = Vec::new();
+        // Each cold block, and the branch to it. Not the branch's block: a
+        // later split of that block moves the branch to a new one.
+        let mut cold_blocks: HashMap<ir::Block, ir::Inst> = HashMap::new();
+        let mut reloads = Vec::new();
+        for (n, (site, live)) in sites.iter().enumerate() {
+            let block = func.layout.inst_block(*site).unwrap();
+            let srcloc = func.srcloc(*site);
+            let ir::InstructionData::Call { func_ref, .. } = func.dfg.insts[*site] else {
+                unreachable!()
+            };
+            let next = func.dfg.make_block();
+            let cold = func.dfg.make_block();
+            let after = func.layout.next_inst(*site).unwrap();
+            func.layout.split_block(next, after);
+            if func.layout.is_cold(block) {
+                func.layout.set_cold(next);
+            }
+            func.layout.insert_block_after(cold, next);
+            func.layout.set_cold(cold);
+            func.layout.remove_inst(*site);
+
+            let mut callee = func.dfg.ext_funcs[func_ref].clone();
+            callee.patchable = false;
+            let callee = func.import_function(callee);
+
+            let mut pos = FuncCursor::new(func).at_bottom(block).with_srcloc(srcloc);
+            let flag = pos.ins().patched_in(i64::try_from(n).unwrap());
+            let branch = pos.ins().brif(flag, cold, &[], next, &[]);
+
+            let mut pos = FuncCursor::new(func).at_bottom(cold).with_srcloc(srcloc);
+            let mut used = vec![false; slots.len()];
+            let mut places = Vec::new();
+            for &v in live {
+                let ty = pos.func.dfg.value_type(v);
+                let i = match (0..slots.len()).find(|&i| !used[i] && slots[i].0 == ty) {
+                    Some(i) => i,
+                    None => {
+                        let slot = pos.func.create_sized_stack_slot(ir::StackSlotData::new(
+                            ir::StackSlotKind::ExplicitSlot,
+                            ty.bytes(),
+                            ty.bytes().ilog2().try_into().unwrap(),
+                        ));
+                        self.stack_slots.assign_region(pos.func, slot);
+                        slots.push((ty, slot));
+                        used.push(false);
+                        slots.len() - 1
+                    }
+                };
+                used[i] = true;
+                let slot = slots[i].1;
+                let mut flags = ir::MemFlagsData::trusted();
+                flags.set_alias_region(self.stack_slots.region(slot));
+                let addr = pos.ins().stack_addr(pointer_type, slot, 0);
+                pos.ins().store(flags, v, addr, 0);
+                places.push((v, ty, slot, flags));
+            }
+            let call = pos.ins().call(callee, &[]);
+            for &(v, ty, slot, flags) in &places {
+                pos.func.dfg.append_user_stack_map_entry(
+                    call,
+                    ir::UserStackMapEntry { ty, slot, offset: 0 },
+                );
+                let addr = pos.ins().stack_addr(pointer_type, slot, 0);
+                let reload = pos.ins().load(ty, flags, addr, 0);
+                pos.func.dfg.set_needs_stack_map(reload);
+                reloads.push((vars[&v], reload, cold));
+            }
+            pos.ins().jump(next, &[]);
+            cold_blocks.insert(cold, branch);
+        }
+
+        // Rebuild SSA form for the values, which now have several definitions.
+        let mut ssa = Renamer::new(func, values);
+        for (var, reload, cold) in reloads {
+            ssa.ends.insert((cold, var), reload);
+        }
+        // A block has at most one definition of each value, and only the cold
+        // blocks use a value before it: they store what the block that branches
+        // to them had.
+        let blocks: Vec<ir::Block> = func.layout.blocks().collect();
+        let mut operands: SmallVec<[ir::Value; 8]> = SmallVec::new();
+        for &block in &blocks {
+            let from = match cold_blocks.get(&block) {
+                Some(&branch) => func.layout.inst_block(branch).unwrap(),
+                None => block,
+            };
+            let mut next_inst = func.layout.first_inst(block);
+            while let Some(inst) = next_inst {
+                operands.clear();
+                operands.extend(func.dfg.inst_values(inst));
+                let mut renamed = false;
+                for operand in &mut operands {
+                    let v = func.dfg.resolve_aliases(*operand);
+                    if let Some(&var) = vars.get(&v) {
+                        *operand = ssa.at_end(func, from, var);
+                        renamed |= *operand != v;
+                    }
+                }
+                if renamed {
+                    func.dfg
+                        .overwrite_inst_values(inst, operands.iter().copied());
+                }
+                next_inst = func.layout.next_inst(inst);
+            }
+        }
+        ssa.pass_arguments(func);
+        true
     }
 
     /// Spill this value to a stack slot if it has been declared that it must be

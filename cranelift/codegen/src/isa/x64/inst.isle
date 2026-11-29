@@ -164,6 +164,11 @@
                   (taken MachLabel)
                   (not_taken MachLabel))
 
+       ;; greent patch: a jump to `taken` that the embedder turns into a NOP
+       ;; and back (`patched_in`), then a jump to `not_taken`.
+       (PatchableBr (taken MachLabel)
+                    (not_taken MachLabel))
+
        ;; Jump-table sequence, as one compound instruction (see note in lower.rs
        ;; for rationale).
        ;;

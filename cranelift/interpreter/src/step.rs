@@ -1339,6 +1339,8 @@ where
         Opcode::GetExceptionHandlerAddress => unimplemented!("GetExceptionHandlerAddress"),
 
         Opcode::SequencePoint => unimplemented!("SequencePoint"),
+        // greent patch: nothing patches interpreted code.
+        Opcode::PatchedIn => assign(DataValue::I8(0)),
     })
 }
 

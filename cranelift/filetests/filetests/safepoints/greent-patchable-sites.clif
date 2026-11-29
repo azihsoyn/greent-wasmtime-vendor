@@ -1,0 +1,156 @@
+test safepoints
+target x86_64
+
+; greent patch: two patchable GC safepoint sites in one block, both crossed by
+; its parameter. Each becomes a branch to a cold block that spills and reloads.
+
+function %two_sites(i32) -> i32 system_v {
+    stack_map_regions = 0..8
+    sig0 = () preserve_all
+    fn0 = colocated patchable u0:0 sig0
+
+block0(v0 needs_stack_map: i32):
+    call fn0()
+    call fn0()
+    return v0
+}
+
+; function %two_sites(i32) -> i32 system_v {
+;     ss0 = explicit_slot 4, align = 4
+;     region0 = 0 "stack map"
+;     sig0 = () preserve_all
+;     fn0 = colocated patchable u0:0 sig0
+;     fn1 = colocated u0:0 sig0
+;     fn2 = colocated u0:0 sig0
+;     stack_map_regions = 0..8
+;
+; block0(v0: i32):
+;     v1 = patched_in 0
+;     brif v1, block2, block1(v0)  ; v1 = 0
+;
+; block1(v10: i32):
+;     v5 = patched_in 1
+;     brif v5, block4, block3(v10)  ; v5 = 1
+;
+; block3(v9: i32):
+;     return v9
+;
+; block4 cold:
+;     v6 = stack_addr.i64 ss0
+;     store.i32 notrap aligned region0 v10, v6
+;     call fn2(), stack_map=[i32 @ ss0+0]
+;     v7 = stack_addr.i64 ss0
+;     v8 = load.i32 notrap aligned region0 v7
+;     jump block3(v8)
+;
+; block2 cold:
+;     v2 = stack_addr.i64 ss0
+;     store.i32 notrap aligned region0 v0, v2
+;     call fn1(), stack_map=[i32 @ ss0+0]
+;     v3 = stack_addr.i64 ss0
+;     v4 = load.i32 notrap aligned region0 v3
+;     jump block1(v4)
+; }
+
+function %site_in_loop(i32, i32) -> i32 system_v {
+    stack_map_regions = 0..8
+    sig0 = () preserve_all
+    fn0 = colocated patchable u0:0 sig0
+
+block0(v0 needs_stack_map: i32, v1: i32):
+    jump block1(v1)
+
+block1(v2: i32):
+    call fn0()
+    v3 = iadd v0, v2
+    v4 = iadd v2, v3
+    brif v4, block1(v4), block2
+
+block2:
+    return v0
+}
+
+; function %site_in_loop(i32, i32) -> i32 system_v {
+;     ss0 = explicit_slot 4, align = 4
+;     region0 = 0 "stack map"
+;     sig0 = () preserve_all
+;     fn0 = colocated patchable u0:0 sig0
+;     fn1 = colocated u0:0 sig0
+;     stack_map_regions = 0..8
+;
+; block0(v0: i32, v1: i32):
+;     jump block1(v1, v0)
+;
+; block1(v2: i32, v10: i32):
+;     v5 = patched_in 0
+;     brif v5, block4, block3(v10)  ; v5 = 0
+;
+; block3(v9: i32):
+;     v3 = iadd v9, v2
+;     v4 = iadd.i32 v2, v3
+;     brif v4, block1(v4, v9), block2
+;
+; block4 cold:
+;     v6 = stack_addr.i64 ss0
+;     store.i32 notrap aligned region0 v10, v6
+;     call fn1(), stack_map=[i32 @ ss0+0]
+;     v7 = stack_addr.i64 ss0
+;     v8 = load.i32 notrap aligned region0 v7
+;     jump block3(v8)
+;
+; block2:
+;     return v9
+; }
+
+function %site_and_call(i32, i32) -> i32 system_v {
+    stack_map_regions = 0..8
+    sig0 = () preserve_all
+    sig1 = () system_v
+    fn0 = colocated patchable u0:0 sig0
+    fn1 = colocated u0:1 sig1
+
+block0(v0 needs_stack_map: i32, v1 needs_stack_map: i32):
+    call fn0()
+    v9 = iconst.i32 1
+    v2 = iadd v1, v9
+    call fn1()
+    v3 = iadd v0, v2
+    return v3
+}
+
+; function %site_and_call(i32, i32) -> i32 system_v {
+;     ss0 = explicit_slot 4, align = 4
+;     ss1 = explicit_slot 4, align = 4
+;     region0 = 0 "stack map"
+;     region1 = 1 "stack map"
+;     sig0 = () preserve_all
+;     sig1 = () system_v
+;     fn0 = colocated patchable u0:0 sig0
+;     fn1 = colocated u0:1 sig1
+;     fn2 = colocated u0:0 sig0
+;     stack_map_regions = 0..8
+;
+; block0(v0: i32, v1: i32):
+;     v17 = stack_addr.i64 ss1
+;     store notrap aligned region1 v0, v17
+;     v10 = patched_in 0
+;     brif v10, block2, block1(v1)  ; v10 = 0
+;
+; block1(v14: i32):
+;     v9 = iconst.i32 1
+;     v2 = iadd v14, v9  ; v9 = 1
+;     call fn1(), stack_map=[i32 @ ss1+0]
+;     v15 = stack_addr.i64 ss1
+;     v16 = load.i32 notrap aligned region1 v15
+;     v3 = iadd v16, v2
+;     return v3
+;
+; block2 cold:
+;     v11 = stack_addr.i64 ss0
+;     store.i32 notrap aligned region0 v1, v11
+;     call fn2(), stack_map=[i32 @ ss0+0, i32 @ ss1+0]
+;     v12 = stack_addr.i64 ss0
+;     v13 = load.i32 notrap aligned region0 v12
+;     jump block1(v13)
+; }
+

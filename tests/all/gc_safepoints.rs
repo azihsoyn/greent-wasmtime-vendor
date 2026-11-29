@@ -29,6 +29,7 @@ fn new_engine(sites: bool) -> Result<Engine> {
         .collector(Collector::Copying)
         .epoch_interruption(true)
         .async_preemption(true)
+        .pinned_store_context(sites)
         .gc_safepoint_sites(sites);
     Engine::new(&config)
 }
