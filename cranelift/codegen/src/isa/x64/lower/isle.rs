@@ -286,6 +286,10 @@ pub(crate) fn lower_branch(
 }
 
 impl Context for IsleContext<'_, '_, MInst, X64Backend> {
+    fn test_band_enabled(&mut self) -> bool {
+        test_band_enabled()
+    }
+
     isle_lower_prelude_methods!();
     isle_assembler_methods!();
 
@@ -2113,3 +2117,15 @@ const I8X16_USHR_MASKS: [u8; 128] = [
     0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03,
     0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
 ];
+
+/// greent patch: whether `icmp cc (band a b), 0` lowers to `test a, b`.
+#[cfg(feature = "std")]
+fn test_band_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_TEST_BAND").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn test_band_enabled() -> bool {
+    true
+}

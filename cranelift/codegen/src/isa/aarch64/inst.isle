@@ -5432,6 +5432,21 @@
       (if-let true (sadd_overflow_enabled))
   (sadd_overflow_cond ty a b s))
 
+;; greent patch (on unless `GREENT_CRANELIFT_TEST_BAND=0`): compare `a & b`
+;; with 0 as `tst a, b` (`ands xzr, a, b`). `ands` sets N and Z from `a & b`
+;; and clears C and V. `cmp (a & b), #0` also leaves V clear, so the signed
+;; conditions read the same, but it sets C, so the unsigned ones do not.
+;; Below the `adds` rules (10, 11), which take this pattern when enabled.
+(decl pure test_band_enabled () bool)
+(extern constructor test_band_enabled test_band_enabled)
+(rule 8 (emit_icmp cc (band _ a @ (value_type (ty_32_or_64 ty)) b) (u64_from_iconst 0))
+      (if (signed_cond_code cc))
+      (if-let true (test_band_enabled))
+  (CondResult.Cond
+    (ProducesFlags.ProducesFlagsSideEffect
+      (MInst.AluRRR (ALUOp.AndS) (operand_size ty) (writable_zero_reg) a b))
+    (cond_code cc)))
+
 ;; greent patch (on unless `GREENT_CRANELIFT_CMN=0`): compare with a small negative
 ;; constant as `cmn` with its negation (the same flags) instead of
 ;; materializing it.
