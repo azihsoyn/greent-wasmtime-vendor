@@ -334,7 +334,8 @@ impl Val {
             ValType::F64 => Val::F64(raw.get_f64()),
             ValType::V128 => Val::V128(raw.get_v128().into()),
             ValType::Ref(ref_ty) => {
-                let ref_ = match ref_ty.heap_type() {
+                let ref_ = match &ref_ty.heap_type().unshared() {
+                    HeapType::Shared(_) => unreachable!("unshared() is never Shared"),
                     // SAFETY: it's a safety contract of this function that the
                     // funcref is valid and owned by the provided store.
                     HeapType::Func | HeapType::ConcreteFunc(_) => unsafe {
@@ -1700,7 +1701,15 @@ impl Ref {
         if self.is_null() && !ty.is_nullable() {
             return Ok(false);
         }
-        Ok(match (self, ty.heap_type()) {
+        // A null is the same in the shared and unshared hierarchies. A
+        // non-null value is shared only if its (concrete) type is.
+        if let Ref::Any(Some(a)) = self {
+            return Ok(a.ty_(store)?.matches(ty.heap_type()));
+        }
+        if !self.is_null() && ty.heap_type().is_shared() != self.is_shared(store)? {
+            return Ok(false);
+        }
+        Ok(match (self, &ty.heap_type().unshared()) {
             (Ref::Extern(Some(e)), HeapType::Extern) => {
                 e.try_gc_ref(store)?;
                 true
@@ -1735,6 +1744,17 @@ impl Ref {
             (Ref::Exn(None), HeapType::Exn) => true,
             (Ref::Exn(None), HeapType::NoExn) => true,
             (Ref::Exn(_), _) => false,
+        })
+    }
+
+    /// Whether this non-null reference has a shared type: only a function of
+    /// a shared type can be (host-created extern and exception references are
+    /// never shared).
+    fn is_shared(&self, store: &StoreOpaque) -> Result<bool> {
+        Ok(match self {
+            Ref::Func(Some(f)) => f.load_ty(store).is_shared(),
+            Ref::Any(Some(a)) => a.ty_(store)?.is_shared(),
+            _ => false,
         })
     }
 

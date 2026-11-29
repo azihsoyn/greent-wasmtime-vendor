@@ -4,7 +4,6 @@ use crate::{
     WasmCompositeType, WasmExnType, WasmFieldType, WasmFuncType, WasmHeapType, WasmResult,
     WasmStorageType, WasmStructType, WasmSubType, WasmValType,
     collections::{TryClone as _, TryCow},
-    wasm_unsupported,
 };
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -403,12 +402,9 @@ impl ModuleTypesBuilder {
     ///
     /// # Errors
     ///
-    /// For now, fails with an unsupported error if the type is shared.
+    /// Never fails: a shared type is laid out as the unshared one.
     pub fn unwrap_struct(&self, ty: ModuleInternedTypeIndex) -> WasmResult<&WasmStructType> {
         let composite_type = &self.types[ty].composite_type;
-        if composite_type.shared {
-            return Err(wasm_unsupported!("shared structs are not yet implemented"));
-        }
         Ok(composite_type.inner.unwrap_struct())
     }
 
@@ -420,12 +416,9 @@ impl ModuleTypesBuilder {
     ///
     /// # Errors
     ///
-    /// For now, fails with an unsupported error if the type is shared.
+    /// Never fails: a shared type is laid out as the unshared one.
     pub fn unwrap_array(&self, interned_ty: ModuleInternedTypeIndex) -> WasmResult<&WasmArrayType> {
         let composite_type = &self.types[interned_ty].composite_type;
-        if composite_type.shared {
-            return Err(wasm_unsupported!("shared arrays are not yet implemented"));
-        }
         Ok(composite_type.inner.unwrap_array())
     }
 
@@ -437,14 +430,9 @@ impl ModuleTypesBuilder {
     ///
     /// # Errors
     ///
-    /// For now, fails with an unsupported error if the type is shared.
+    /// Never fails: a shared type is laid out as the unshared one.
     pub fn unwrap_exn(&self, interned_ty: ModuleInternedTypeIndex) -> WasmResult<&WasmExnType> {
         let composite_type = &self.types[interned_ty].composite_type;
-        if composite_type.shared {
-            return Err(wasm_unsupported!(
-                "shared exceptions are not yet implemented"
-            ));
-        }
         Ok(composite_type.inner.unwrap_exn())
     }
 
@@ -456,14 +444,9 @@ impl ModuleTypesBuilder {
     ///
     /// # Errors
     ///
-    /// For now, fails with an unsupported error if the type is shared.
+    /// Never fails: a shared type is laid out as the unshared one.
     pub fn unwrap_func(&self, interned_ty: ModuleInternedTypeIndex) -> WasmResult<&WasmFuncType> {
         let composite_type = &self.types[interned_ty].composite_type;
-        if composite_type.shared {
-            return Err(wasm_unsupported!(
-                "shared functions are not yet implemented"
-            ));
-        }
         Ok(composite_type.inner.unwrap_func())
     }
 
@@ -568,7 +551,6 @@ where
                 // array vs struct vs func reference. In this case, we can use
                 // the validator's type context.
                 if let Some(ty) = self.types.types.get(interned) {
-                    assert!(!ty.composite_type.shared);
                     match &ty.composite_type.inner {
                         WasmCompositeInnerType::Array(_) => WasmHeapType::ConcreteArray(index),
                         WasmCompositeInnerType::Func(_) => WasmHeapType::ConcreteFunc(index),
@@ -578,7 +560,6 @@ where
                     }
                 } else if let Some((wasmparser_types, _)) = self.rec_group_context.as_ref() {
                     let wasmparser_ty = &wasmparser_types[id].composite_type;
-                    assert!(!wasmparser_ty.shared);
                     match &wasmparser_ty.inner {
                         wasmparser::CompositeInnerType::Array(_) => {
                             WasmHeapType::ConcreteArray(index)
@@ -609,7 +590,6 @@ where
                 // indirectly get one by looking it up inside the current rec
                 // group.
                 if let Some(ty) = self.types.types.get(interned) {
-                    assert!(!ty.composite_type.shared);
                     match &ty.composite_type.inner {
                         WasmCompositeInnerType::Array(_) => WasmHeapType::ConcreteArray(index),
                         WasmCompositeInnerType::Func(_) => WasmHeapType::ConcreteFunc(index),
@@ -624,7 +604,6 @@ where
                         .nth(rec_group_index)
                         .unwrap();
                     let wasmparser_ty = &parser_types[id].composite_type;
-                    assert!(!wasmparser_ty.shared);
                     match &wasmparser_ty.inner {
                         wasmparser::CompositeInnerType::Array(_) => {
                             WasmHeapType::ConcreteArray(index)

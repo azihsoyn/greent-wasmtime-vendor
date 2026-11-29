@@ -698,14 +698,19 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
 
                 for entry in globals {
                     let wasmparser::Global { ty, init_expr } = entry?;
+                    let init_offset = init_expr.get_binary_reader().original_position();
                     let (initializer, escaped) = ConstExpr::from_wasmparser(self, init_expr)?;
                     for f in escaped {
                         self.flag_func_escaped(f);
                     }
                     let ty = self.convert_global_type(&ty)?;
+                    if ty.shared {
+                        self.check_shared_const_expr(&initializer, init_offset)?;
+                    }
                     let index = self.result.module.globals.push(ty)?;
                     let defined_index = self.result.module.defined_global_index(index).unwrap();
-                    if ty.mutability && per_thread_globals {
+                    // A shared global is one value for every thread.
+                    if ty.mutability && !ty.shared && per_thread_globals {
                         self.result.module.thread_globals.push(defined_index)?;
                     }
                     match initializer.const_eval() {
@@ -796,10 +801,16 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
                         }
                         ElementItems::Expressions(ty, items) => {
                             let ty = self.convert_ref_type(ty)?;
+                            let shared = self.ref_type_is_shared(&ty);
                             let mut exprs =
                                 Vec::with_capacity(usize::try_from(items.count()).unwrap());
                             for expr in items {
-                                let (expr, escaped) = ConstExpr::from_wasmparser(self, expr?)?;
+                                let expr = expr?;
+                                let expr_offset = expr.get_binary_reader().original_position();
+                                let (expr, escaped) = ConstExpr::from_wasmparser(self, expr)?;
+                                if shared {
+                                    self.check_shared_const_expr(&expr, expr_offset)?;
+                                }
                                 exprs.push(expr);
                                 for func in escaped {
                                     self.flag_func_escaped(func);
@@ -818,8 +829,12 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
                             offset_expr,
                         } => {
                             let table_index = TableIndex::from_u32(table_index.unwrap_or(0));
+                            let expr_offset = offset_expr.get_binary_reader().original_position();
                             let (offset, escaped) = ConstExpr::from_wasmparser(self, offset_expr)?;
                             debug_assert!(escaped.is_empty());
+                            if self.result.module.tables[table_index].shared {
+                                self.check_shared_const_expr(&offset, expr_offset)?;
+                            }
 
                             // The spec's instantiation evaluates the
                             // expressions of all element segments before
@@ -1179,6 +1194,39 @@ and for re-adding support for interface types you can see this issue:
                 EntityIndex::Tag(self.result.module.tags.push(ty).panic_on_oom())
             }
         }
+    }
+
+    /// greent patch: whether a reference type is in the shared hierarchy.
+    fn ref_type_is_shared(&self, ty: &crate::WasmRefType) -> bool {
+        match ty.heap_type {
+            WasmHeapType::Shared(_) => true,
+            WasmHeapType::ConcreteFunc(i)
+            | WasmHeapType::ConcreteArray(i)
+            | WasmHeapType::ConcreteStruct(i)
+            | WasmHeapType::ConcreteCont(i)
+            | WasmHeapType::ConcreteExn(i) => {
+                self.types[i.unwrap_module_type_index()].composite_type.shared
+            }
+            _ => false,
+        }
+    }
+
+    /// greent patch: shared-everything-threads requires a constant
+    /// expression that initializes shared state to read only shared globals.
+    /// wasmparser does not check this yet.
+    fn check_shared_const_expr(&self, expr: &ConstExpr, offset: u64) -> WasmResult<()> {
+        for op in expr.ops() {
+            if let ConstOp::GlobalGet(index) = op {
+                if !self.result.module.globals[*index].shared {
+                    return Err(crate::WasmError::InvalidWebAssembly {
+                        message: "invalid type: shared initializer reads an unshared global"
+                            .into(),
+                        offset,
+                    });
+                }
+            }
+        }
+        Ok(())
     }
 
     fn flag_func_escaped(&mut self, func: FuncIndex) {

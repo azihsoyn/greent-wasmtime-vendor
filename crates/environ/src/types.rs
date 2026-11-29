@@ -490,6 +490,78 @@ pub enum WasmHeapType {
     Struct,
     ConcreteStruct(EngineOrModuleTypeIndex),
     None,
+
+    /// The shared counterpart of an abstract type (the shared-everything-threads
+    /// proposal). Shared and unshared types are separate hierarchies, but a
+    /// shared reference is represented exactly as its unshared counterpart, so
+    /// code that only cares about the representation works on
+    /// [`WasmHeapType::unshared`].
+    Shared(WasmAbstractHeapType),
+}
+
+/// An abstract heap type, without its `shared` flag.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[expect(missing_docs, reason = "self-describing variants")]
+pub enum WasmAbstractHeapType {
+    Extern,
+    NoExtern,
+    Func,
+    NoFunc,
+    Exn,
+    NoExn,
+    Cont,
+    NoCont,
+    Any,
+    Eq,
+    I31,
+    Array,
+    Struct,
+    None,
+}
+
+impl WasmAbstractHeapType {
+    /// The unshared heap type of this kind.
+    #[inline]
+    pub fn unshared(self) -> WasmHeapType {
+        match self {
+            Self::Extern => WasmHeapType::Extern,
+            Self::NoExtern => WasmHeapType::NoExtern,
+            Self::Func => WasmHeapType::Func,
+            Self::NoFunc => WasmHeapType::NoFunc,
+            Self::Exn => WasmHeapType::Exn,
+            Self::NoExn => WasmHeapType::NoExn,
+            Self::Cont => WasmHeapType::Cont,
+            Self::NoCont => WasmHeapType::NoCont,
+            Self::Any => WasmHeapType::Any,
+            Self::Eq => WasmHeapType::Eq,
+            Self::I31 => WasmHeapType::I31,
+            Self::Array => WasmHeapType::Array,
+            Self::Struct => WasmHeapType::Struct,
+            Self::None => WasmHeapType::None,
+        }
+    }
+
+    /// The abstract kind of an unshared abstract heap type.
+    #[inline]
+    pub fn of(ty: WasmHeapType) -> Option<Self> {
+        Some(match ty {
+            WasmHeapType::Extern => Self::Extern,
+            WasmHeapType::NoExtern => Self::NoExtern,
+            WasmHeapType::Func => Self::Func,
+            WasmHeapType::NoFunc => Self::NoFunc,
+            WasmHeapType::Exn => Self::Exn,
+            WasmHeapType::NoExn => Self::NoExn,
+            WasmHeapType::Cont => Self::Cont,
+            WasmHeapType::NoCont => Self::NoCont,
+            WasmHeapType::Any => Self::Any,
+            WasmHeapType::Eq => Self::Eq,
+            WasmHeapType::I31 => Self::I31,
+            WasmHeapType::Array => Self::Array,
+            WasmHeapType::Struct => Self::Struct,
+            WasmHeapType::None => Self::None,
+            _ => return None,
+        })
+    }
 }
 
 impl From<WasmHeapTopType> for WasmHeapType {
@@ -540,6 +612,7 @@ impl fmt::Display for WasmHeapType {
             Self::ConcreteExn(i) => write!(f, "exn {i}"),
             Self::NoExn => write!(f, "noexn"),
             Self::None => write!(f, "none"),
+            Self::Shared(t) => write!(f, "(shared {})", t.unshared()),
         }
     }
 }
@@ -570,7 +643,8 @@ impl TypeTrace for WasmHeapType {
             | Self::Struct
             | Self::Exn
             | Self::NoExn
-            | Self::None => Ok(()),
+            | Self::None
+            | Self::Shared(_) => Ok(()),
         }
     }
 
@@ -599,12 +673,23 @@ impl TypeTrace for WasmHeapType {
             | Self::Struct
             | Self::Exn
             | Self::NoExn
-            | Self::None => Ok(()),
+            | Self::None
+            | Self::Shared(_) => Ok(()),
         }
     }
 }
 
 impl WasmHeapType {
+    /// This type with a shared abstract type replaced by its unshared
+    /// counterpart, which is represented the same.
+    #[inline]
+    pub fn unshared(self) -> WasmHeapType {
+        match self {
+            Self::Shared(t) => t.unshared(),
+            t => t,
+        }
+    }
+
     /// Is this a type that is represented as a `VMGcRef`?
     #[inline]
     pub fn is_vmgcref_type(&self) -> bool {
@@ -627,19 +712,21 @@ impl WasmHeapType {
     /// GC heap?
     #[inline]
     pub fn is_vmgcref_type_and_not_i31(&self) -> bool {
-        self.is_vmgcref_type() && *self != Self::I31
+        self.is_vmgcref_type() && self.unshared() != Self::I31
     }
 
     /// Is this heap type the top of its type hierarchy?
     #[inline]
     pub fn is_top(&self) -> bool {
-        *self == Self::from(self.top())
+        self.unshared() == Self::from(self.top())
     }
 
     /// Get this type's top type.
     #[inline]
     pub fn top(&self) -> WasmHeapTopType {
         match self {
+            WasmHeapType::Shared(t) => t.unshared().top(),
+
             WasmHeapType::Extern | WasmHeapType::NoExtern => WasmHeapTopType::Extern,
 
             WasmHeapType::Func | WasmHeapType::ConcreteFunc(_) | WasmHeapType::NoFunc => {
@@ -668,13 +755,15 @@ impl WasmHeapType {
     /// Is this heap type the bottom of its type hierarchy?
     #[inline]
     pub fn is_bottom(&self) -> bool {
-        *self == Self::from(self.bottom())
+        self.unshared() == Self::from(self.bottom())
     }
 
     /// Get this type's bottom type.
     #[inline]
     pub fn bottom(&self) -> WasmHeapBottomType {
         match self {
+            WasmHeapType::Shared(t) => t.unshared().bottom(),
+
             WasmHeapType::Extern | WasmHeapType::NoExtern => WasmHeapBottomType::NoExtern,
 
             WasmHeapType::Func | WasmHeapType::ConcreteFunc(_) | WasmHeapType::NoFunc => {
@@ -1426,108 +1515,83 @@ impl fmt::Display for WasmSubType {
     }
 }
 
-/// Implicitly define all of these helper functions to handle only unshared
-/// types; essentially, these act like `is_unshared_*` functions until shared
-/// support is implemented.
+/// Shared and unshared composite types are laid out and called the same way
+/// (the shared-everything-threads proposal only restricts what a shared type
+/// may refer to), so these look through `shared`.
 #[expect(missing_docs, reason = "self-describing functions")]
 impl WasmSubType {
     #[inline]
     pub fn is_func(&self) -> bool {
-        self.composite_type.inner.is_func() && !self.composite_type.shared
+        self.composite_type.inner.is_func()
     }
 
     #[inline]
     pub fn as_func(&self) -> Option<&WasmFuncType> {
-        if self.composite_type.shared {
-            None
-        } else {
-            self.composite_type.inner.as_func()
-        }
+        self.composite_type.inner.as_func()
     }
 
     #[inline]
     pub fn unwrap_func(&self) -> &WasmFuncType {
-        assert!(!self.composite_type.shared);
         self.composite_type.inner.unwrap_func()
     }
 
     #[inline]
     pub fn is_array(&self) -> bool {
-        self.composite_type.inner.is_array() && !self.composite_type.shared
+        self.composite_type.inner.is_array()
     }
 
     #[inline]
     pub fn as_array(&self) -> Option<&WasmArrayType> {
-        if self.composite_type.shared {
-            None
-        } else {
-            self.composite_type.inner.as_array()
-        }
+        self.composite_type.inner.as_array()
     }
 
     #[inline]
     pub fn unwrap_array(&self) -> &WasmArrayType {
-        assert!(!self.composite_type.shared);
         self.composite_type.inner.unwrap_array()
     }
 
     #[inline]
     pub fn is_struct(&self) -> bool {
-        self.composite_type.inner.is_struct() && !self.composite_type.shared
+        self.composite_type.inner.is_struct()
     }
 
     #[inline]
     pub fn as_struct(&self) -> Option<&WasmStructType> {
-        if self.composite_type.shared {
-            None
-        } else {
-            self.composite_type.inner.as_struct()
-        }
+        self.composite_type.inner.as_struct()
     }
 
     #[inline]
     pub fn unwrap_struct(&self) -> &WasmStructType {
-        assert!(!self.composite_type.shared);
         self.composite_type.inner.unwrap_struct()
     }
 
     #[inline]
     pub fn is_cont(&self) -> bool {
-        self.composite_type.inner.is_cont() && !self.composite_type.shared
+        self.composite_type.inner.is_cont()
     }
 
     #[inline]
     pub fn as_cont(&self) -> Option<&WasmContType> {
-        if self.composite_type.shared {
-            None
-        } else {
-            self.composite_type.inner.as_cont()
-        }
+        self.composite_type.inner.as_cont()
     }
 
     #[inline]
     pub fn unwrap_cont(&self) -> &WasmContType {
-        assert!(!self.composite_type.shared);
         self.composite_type.inner.unwrap_cont()
     }
 
     #[inline]
     pub fn is_exn(&self) -> bool {
-        self.composite_type.inner.is_exn() && !self.composite_type.shared
+        self.composite_type.inner.is_exn()
     }
 
     #[inline]
     pub fn as_exn(&self) -> Option<&WasmExnType> {
-        if self.composite_type.shared {
-            None
-        } else {
-            self.composite_type.inner.as_exn()
-        }
+        self.composite_type.inner.as_exn()
     }
 
     #[inline]
     pub fn unwrap_exn(&self) -> &WasmExnType {
-        assert!(!self.composite_type.shared);
         self.composite_type.inner.unwrap_exn()
     }
 }
@@ -1927,6 +1991,9 @@ pub struct Global {
     pub wasm_ty: crate::WasmValType,
     /// A flag indicating whether the value may change at runtime.
     pub mutability: bool,
+    /// Whether threads share the global (shared-everything-threads); an
+    /// unshared global is per thread where threads run one instance.
+    pub shared: bool,
 }
 
 impl TypeTrace for Global {
@@ -1937,6 +2004,7 @@ impl TypeTrace for Global {
         let Global {
             wasm_ty,
             mutability: _,
+            shared: _,
         } = self;
         wasm_ty.trace(func)
     }
@@ -1948,6 +2016,7 @@ impl TypeTrace for Global {
         let Global {
             wasm_ty,
             mutability: _,
+            shared: _,
         } = self;
         wasm_ty.trace_mut(func)
     }
@@ -2117,6 +2186,8 @@ impl ConstOp {
             O::RefFunc { function_index } => Self::RefFunc(FuncIndex::from_u32(function_index)),
             O::GlobalGet { global_index } => Self::GlobalGet(GlobalIndex::from_u32(global_index)),
             O::RefI31 => Self::RefI31,
+            // Shared and unshared `i31ref`s have the same representation.
+            O::RefI31Shared => Self::RefI31,
             O::I32Add => Self::I32Add,
             O::I32Sub => Self::I32Sub,
             O::I32Mul => Self::I32Mul,
@@ -2271,6 +2342,8 @@ pub struct Table {
     pub limits: Limits,
     /// The table elements' Wasm type.
     pub ref_type: WasmRefType,
+    /// Whether threads share the table (shared-everything-threads).
+    pub shared: bool,
 }
 
 impl TypeTrace for Table {
@@ -2282,6 +2355,7 @@ impl TypeTrace for Table {
             ref_type: wasm_ty,
             idx_type: _,
             limits: _,
+            shared: _,
         } = self;
         wasm_ty.trace(func)
     }
@@ -2294,6 +2368,7 @@ impl TypeTrace for Table {
             ref_type: wasm_ty,
             idx_type: _,
             limits: _,
+            shared: _,
         } = self;
         wasm_ty.trace_mut(func)
     }
@@ -2588,6 +2663,7 @@ pub trait TypeConvert {
         Ok(Global {
             wasm_ty: self.convert_valtype(ty.content_type)?,
             mutability: ty.mutable,
+            shared: ty.shared,
         })
     }
 
@@ -2605,6 +2681,7 @@ pub trait TypeConvert {
             idx_type,
             limits,
             ref_type: self.convert_ref_type(ty.element_type)?,
+            shared: ty.shared,
         })
     }
 
@@ -2740,6 +2817,10 @@ pub trait TypeConvert {
                 wasmparser::AbstractHeapType::Exn => WasmHeapType::Exn,
                 wasmparser::AbstractHeapType::NoExn => WasmHeapType::NoExn,
             },
+            wasmparser::HeapType::Abstract { ty, shared: true } => {
+                let unshared = self.convert_heap_type(wasmparser::HeapType::Abstract { ty, shared: false })?;
+                WasmHeapType::Shared(WasmAbstractHeapType::of(unshared).unwrap())
+            }
             _ => return Err(wasm_unsupported!("unsupported heap type {ty:?}")),
         })
     }
