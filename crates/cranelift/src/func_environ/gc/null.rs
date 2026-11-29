@@ -67,12 +67,7 @@ impl NullCompiler {
 
         // Load the bump "pointer" (it is actually an index into the GC heap,
         // not a raw pointer).
-        let vmctx = func_env.vmctx_val(&mut builder.cursor());
-        let ptr_to_next = func_env
-            .alias_regions
-            .vmctx()
-            .gc_heap_data()
-            .load(&mut builder.cursor(), vmctx);
+        let ptr_to_next = func_env.get_gc_heap_data_ptr(builder);
         let next = func_env
             .alias_regions
             .vm_null_heap_data()

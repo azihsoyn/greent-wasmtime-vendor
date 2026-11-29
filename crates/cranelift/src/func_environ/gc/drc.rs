@@ -100,12 +100,7 @@ impl DrcCompiler {
         debug_assert_eq!(builder.func.dfg.value_type(gc_ref), ir::types::I32);
         debug_assert_eq!(builder.func.dfg.value_type(reserved), ir::types::I32);
 
-        let vmctx = func_env.vmctx_val(&mut builder.cursor());
-        let heap_data = func_env
-            .alias_regions
-            .vmctx()
-            .gc_heap_data()
-            .load(&mut builder.cursor(), vmctx);
+        let heap_data = func_env.get_gc_heap_data_ptr(builder);
 
         // Load the current first list element, which will be our new next list
         // element.
@@ -165,12 +160,7 @@ impl DrcCompiler {
         builder.insert_block_after(gc_block, current_block);
         builder.insert_block_after(continue_block, gc_block);
 
-        let vmctx = func_env.vmctx_val(&mut builder.cursor());
-        let heap_data = func_env
-            .alias_regions
-            .vmctx()
-            .gc_heap_data()
-            .load(&mut builder.cursor(), vmctx);
+        let heap_data = func_env.get_gc_heap_data_ptr(builder);
         let current_len = func_env
             .alias_regions
             .vm_drc_heap_data()

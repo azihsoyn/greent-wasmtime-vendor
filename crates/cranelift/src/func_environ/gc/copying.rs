@@ -24,17 +24,12 @@ use wasmtime_environ::{
 pub struct CopyingCompiler;
 
 impl CopyingCompiler {
-    /// Load the pointer to the `VMCopyingHeapData` from vmctx.
+    /// Load the pointer to this store's `VMCopyingHeapData`.
     fn load_vmcopying_heap_data_ptr(
         func_env: &mut FuncEnvironment<'_>,
         builder: &mut FunctionBuilder,
     ) -> ir::Value {
-        let vmctx = func_env.vmctx_val(&mut builder.cursor());
-        func_env
-            .alias_regions
-            .vmctx()
-            .gc_heap_data()
-            .load(&mut builder.cursor(), vmctx)
+        func_env.get_gc_heap_data_ptr(builder)
     }
 
     /// Load the current bump pointer and active-space end from a `*mut

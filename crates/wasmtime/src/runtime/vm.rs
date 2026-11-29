@@ -129,6 +129,8 @@ pub(crate) use crate::runtime::vm::instance::PassiveElementSegment;
 pub use crate::runtime::vm::libcalls::{PreemptTrap, preempt_running_wasm};
 #[cfg(feature = "debug")]
 pub use crate::runtime::vm::memory::WATCH_DEBUG;
+#[cfg(feature = "gc-copying")]
+pub use crate::runtime::vm::memory::LocalMemory;
 pub use crate::runtime::vm::memory::{Memory, ShadowMemory, SharedMemory};
 pub use crate::runtime::vm::mmap_vec::MmapVec;
 pub use crate::runtime::vm::provenance::*;
