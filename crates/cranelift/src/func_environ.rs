@@ -596,6 +596,24 @@ impl<'module_environment> FuncEnvironment<'module_environment> {
         }
         let slot = self.module.thread_global_slot(index)?;
         let ctx = pos.ins().get_pinned_reg(self.pointer_type());
+        if let Some(copy) = self.module.thread_global_copy_offset() {
+            // This instance's slots start this many bytes into the overflow
+            // (`Module::thread_global_copy_offset`), set at instantiation.
+            let vmctx = self.vmctx_val(pos);
+            let at = i32::try_from(self.offsets.globals().at(copy)).unwrap();
+            let mut flags = ir::MemFlagsData::trusted();
+            flags.set_readonly(true);
+            flags.set_can_move(true);
+            let start = pos.ins().load(self.pointer_type(), flags, vmctx, at);
+            let overflow = self
+                .alias_regions
+                .vm_store_context()
+                .thread_globals_overflow()
+                .load(pos, ctx);
+            let base = pos.ins().iadd(overflow, start);
+            let offset = (slot - self.module.thread_global_base) * wasmtime_environ::THREAD_GLOBAL_BYTES;
+            return Some((base, i32::try_from(offset).unwrap()));
+        }
         let inline = u32::try_from(wasmtime_environ::NUM_THREAD_GLOBALS).unwrap();
         if slot < inline {
             let offset = u32::from(wasmtime_environ::PtrSize::vm_store_context(&self.offsets.ptr).thread_globals())
