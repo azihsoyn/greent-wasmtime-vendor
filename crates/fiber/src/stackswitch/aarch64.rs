@@ -65,6 +65,55 @@ pub(crate) unsafe extern "C" fn wasmtime_fiber_switch_(top_of_stack: *mut u8 /* 
     );
 }
 
+// greent patch: switch from one suspended-to-be fiber directly to another,
+// handing over the resumer (the SP saved in `from`'s slot) to `to`.
+#[inline(never)]
+pub(crate) unsafe extern "C" fn wasmtime_fiber_handoff(from_top: *mut u8, to_top: *mut u8) {
+    unsafe { wasmtime_fiber_handoff_(from_top, to_top) }
+}
+
+#[unsafe(naked)]
+unsafe extern "C" fn wasmtime_fiber_handoff_(from_top: *mut u8 /* x0 */, to_top: *mut u8 /* x1 */) {
+    naked_asm!(
+        "
+            .cfi_startproc
+            stp x29, x30, [sp, -16]!
+            stp x27, x28, [sp, -16]!
+            stp x25, x26, [sp, -16]!
+            stp x23, x24, [sp, -16]!
+            stp x21, x22, [sp, -16]!
+            stp x19, x20, [sp, -16]!
+            stp d14, d15, [sp, -16]!
+            stp d12, d13, [sp, -16]!
+            stp d10, d11, [sp, -16]!
+            stp d8, d9, [sp, -16]!
+
+            // x8 = resumer SP parked in from's slot; from's slot = from's SP.
+            ldr x8, [x0, -0x10]
+            mov x9, sp
+            str x9, [x0, -0x10]
+            // x10 = to's saved SP; to's slot = resumer SP.
+            ldr x10, [x1, -0x10]
+            str x8, [x1, -0x10]
+
+            mov sp, x10
+            ldp d8, d9, [sp], 16
+            ldp d10, d11, [sp], 16
+            ldp d12, d13, [sp], 16
+            ldp d14, d15, [sp], 16
+
+            ldp x19, x20, [sp], 16
+            ldp x21, x22, [sp], 16
+            ldp x23, x24, [sp], 16
+            ldp x25, x26, [sp], 16
+            ldp x27, x28, [sp], 16
+            ldp x29, x30, [sp], 16
+            ret
+            .cfi_endproc
+        ",
+    );
+}
+
 pub(crate) unsafe fn wasmtime_fiber_init(
     top_of_stack: *mut u8,
     entry_point: extern "C" fn(*mut u8, *mut u8) -> *mut u8,

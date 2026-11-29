@@ -243,6 +243,36 @@ impl<'a, Resume, Yield, Return> Fiber<'a, Resume, Yield, Return> {
     }
 
     /// Returns whether this fiber has finished executing.
+    /// greent patch: like `resume`, but with `Suspend::handoff` the fiber that
+    /// switches back may be a different one, so `done` is left untouched and
+    /// the caller fixes it on whichever fiber actually came back (`set_done`).
+    pub fn resume_any(&self, val: Resume) -> Result<Return, Yield> {
+        assert!(!self.done.get(), "cannot resume a finished fiber");
+        let result = Cell::new(RunResult::Resuming(val));
+        self.inner.resume(&self.stack().0, &result);
+        match result.into_inner() {
+            RunResult::Resuming(_) | RunResult::Executing => unreachable!(),
+            RunResult::Yield(y) => Err(y),
+            RunResult::Returned(r) => Ok(r),
+            #[cfg(feature = "std")]
+            RunResult::Panicked(_payload) => {
+                use std::panic;
+                panic::resume_unwind(_payload);
+            }
+        }
+    }
+
+    /// greent patch: see `resume_any`.
+    pub fn set_done(&self, done: bool) {
+        self.done.set(done);
+    }
+
+    /// greent patch: clears the result-cell pointer a fiber still holds after
+    /// returning to a resumer it inherited through `Suspend::handoff`.
+    pub fn clear_resume_slot(&self) {
+        self.inner.clear_resume_slot(&self.stack().0);
+    }
+
     pub fn done(&self) -> bool {
         self.done.get()
     }
@@ -272,6 +302,23 @@ impl<Resume, Yield, Return> Suspend<Resume, Yield, Return> {
     pub fn suspend(&mut self, value: Yield) -> Resume {
         self.inner
             .switch::<Resume, Yield, Return>(RunResult::Yield(value))
+    }
+
+    /// greent patch: suspend the running fiber and switch directly to the
+    /// suspended fiber `to`, resuming it with `val`; `to` inherits this fiber's
+    /// resumer. Returns this fiber's resume value once it is resumed again.
+    ///
+    /// # Safety
+    ///
+    /// `to` must be suspended (not running, not finished) and must not be
+    /// resumed by anyone else concurrently. The caller is responsible for any
+    /// state its resumer expects to see swapped (see wasmtime's `fiber.rs`).
+    #[cfg(all(unix, any(target_arch = "aarch64", target_arch = "x86_64"), not(asan)))]
+    pub unsafe fn handoff(&mut self, to: &Fiber<'_, Resume, Yield, Return>, val: Resume) -> Resume {
+        unsafe {
+            self.inner
+                .handoff::<Resume, Yield, Return>(to.stack().top().unwrap(), val)
+        }
     }
 
     fn execute(
