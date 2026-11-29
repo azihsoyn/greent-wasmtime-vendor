@@ -4590,6 +4590,39 @@ impl FuncEnvironment<'_> {
             }
         }
 
+        // greent patch: a copy of at most 16 bytes whose length is only known
+        // at run time is done inline, as two possibly overlapping loads and
+        // then two stores, instead of through the libcall.
+        if let BulkOp::MemoryCopy {
+            dst,
+            src,
+            len,
+            const_len: None,
+            src_entity,
+            dst_entity,
+        } = op
+        {
+            if inline_dynamic_copy() {
+                let src_region = self.bulk_copy_alias_region(builder.func, src_entity);
+                let dst_region = self.bulk_copy_alias_region(builder.func, dst_entity);
+                let libcall = builder.create_block();
+                let done = builder.create_block();
+                self.emit_small_dynamic_copy(
+                    builder, dst, src, len, src_region, dst_region, libcall, done,
+                );
+                builder.switch_to_block(libcall);
+                builder.seal_block(libcall);
+                let mut pos = builder.cursor();
+                let vmctx = self.vmctx_val(&mut pos);
+                let memory_copy = self.builtin_functions.memory_copy(&mut builder.func);
+                self.call_builtin(builder, memory_copy, &[vmctx, dst, src, len]);
+                builder.ins().jump(done, &[]);
+                builder.switch_to_block(done);
+                builder.seal_block(done);
+                return Ok(());
+            }
+        }
+
         let mut pos = builder.cursor();
         let vmctx = self.vmctx_val(&mut pos);
 
@@ -5663,6 +5696,76 @@ impl FuncEnvironment<'_> {
         for (&(off, _), val) in chunks.iter().zip(vals) {
             builder.ins().store(store_flags, val, dst_addr, off);
         }
+    }
+
+    /// greent patch: copies `len` bytes, if `len` is at most
+    /// `INLINE_DYNAMIC_COPY_MAX`, from `src_addr` to `dst_addr` and jumps to
+    /// `done`; jumps to `libcall` otherwise. Each size class loads both of its
+    /// (possibly overlapping) chunks before storing them, so overlapping
+    /// ranges are copied as by `memmove`. Under Spectre guards `len` is 0 past
+    /// a mispredicted bounds check, which copies nothing.
+    fn emit_small_dynamic_copy(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        dst_addr: ir::Value,
+        src_addr: ir::Value,
+        len: ir::Value,
+        src_region: ir::AliasRegion,
+        dst_region: ir::AliasRegion,
+        libcall: ir::Block,
+        done: ir::Block,
+    ) {
+        let load_flags = ir::MemFlagsData::new()
+            .with_notrap()
+            .with_endianness(Endianness::Little)
+            .with_alias_region(Some(src_region));
+        let store_flags = ir::MemFlagsData::new()
+            .with_notrap()
+            .with_endianness(Endianness::Little)
+            .with_alias_region(Some(dst_region));
+        let small = builder.ins().icmp_imm_u(
+            IntCC::UnsignedLessThanOrEqual,
+            len,
+            INLINE_DYNAMIC_COPY_MAX,
+        );
+        let classes = builder.create_block();
+        builder.ins().brif(small, classes, &[], libcall, &[]);
+        builder.set_cold_block(libcall);
+        builder.switch_to_block(classes);
+        builder.seal_block(classes);
+        // Widths from the largest: a length in [w, 2w] is a chunk at 0 and a
+        // chunk at len - w.
+        for (width, ty) in [
+            (8i64, ir::types::I64),
+            (4, ir::types::I32),
+            (2, ir::types::I16),
+        ] {
+            let this = builder.create_block();
+            let next = builder.create_block();
+            let fits = builder
+                .ins()
+                .icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, len, width);
+            builder.ins().brif(fits, this, &[], next, &[]);
+            builder.switch_to_block(this);
+            builder.seal_block(this);
+            let tail_src = builder.ins().iadd(src_addr, len);
+            let tail_dst = builder.ins().iadd(dst_addr, len);
+            let off = -i32::try_from(width).unwrap();
+            let head = builder.ins().load(ty, load_flags, src_addr, 0);
+            let tail = builder.ins().load(ty, load_flags, tail_src, off);
+            builder.ins().store(store_flags, head, dst_addr, 0);
+            builder.ins().store(store_flags, tail, tail_dst, off);
+            builder.ins().jump(done, &[]);
+            builder.switch_to_block(next);
+            builder.seal_block(next);
+        }
+        let one = builder.create_block();
+        builder.ins().brif(len, one, &[], done, &[]);
+        builder.switch_to_block(one);
+        builder.seal_block(one);
+        let byte = builder.ins().load(ir::types::I8, load_flags, src_addr, 0);
+        builder.ins().store(store_flags, byte, dst_addr, 0);
+        builder.ins().jump(done, &[]);
     }
 
     /// For bulk operations (copies, fills, etc) this is an extra check layered
@@ -7553,6 +7656,16 @@ enum DeferredBulkUnits {
 }
 
 /// Operations to [`FuncEnvironment::raw_bulk_memory_operation`].
+/// greent patch: the longest `memory.copy` with a run-time length that is
+/// done inline (`emit_small_dynamic_copy`).
+const INLINE_DYNAMIC_COPY_MAX: i64 = 16;
+
+/// greent patch: `GREENT_CRANELIFT_INLINE_COPY=0` sends every copy with a
+/// run-time length to the libcall.
+fn inline_dynamic_copy() -> bool {
+    std::env::var("GREENT_CRANELIFT_INLINE_COPY").map_or(true, |v| v != "0")
+}
+
 #[derive(Clone)]
 enum BulkOp {
     /// A `memory.copy` operation, copying memory from `src` to `dst`.
