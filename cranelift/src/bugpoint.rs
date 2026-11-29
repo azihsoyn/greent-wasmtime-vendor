@@ -590,7 +590,9 @@ impl Mutator for RemoveUnusedEntities {
 
                 for (_global_value, global_value_data) in func.global_values.iter() {
                     match *global_value_data {
-                        GlobalValueData::VMContext | GlobalValueData::Symbol { .. } => {}
+                        GlobalValueData::VMContext
+                        | GlobalValueData::PinnedReg
+                        | GlobalValueData::Symbol { .. } => {}
                         // These can create cyclic references, which cause complications. Just skip
                         // the global value removal for now.
                         // FIXME Handle them in a better way.
