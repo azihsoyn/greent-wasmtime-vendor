@@ -240,6 +240,7 @@ impl<'data> Translator<'_, 'data> {
                 self.types.module_types_builder(),
                 static_module_index,
             )
+            .in_component()
             .translate(Parser::new(0), wasm)
             .context("failed to validate a fused adapter module")?;
 

@@ -1168,6 +1168,30 @@ pub enum Trampoline {
         start_func_ty_idx: ModuleInternedTypeIndex,
         /// The index of the table that stores the start function.
         start_func_table_idx: RuntimeTableIndex,
+        /// greent patch: `thread.spawn-indirect`, which also makes the new
+        /// thread ready.
+        spawn: bool,
+        /// greent patch: the spawn's `shared` immediate: the thread may run in
+        /// parallel, in another store (`SharedThreadSpawner`).
+        shared: bool,
+    },
+
+    /// greent patch: the `thread.spawn-ref` builtin of
+    /// shared-everything-threads.
+    ThreadSpawnRef {
+        /// The specific component instance which is calling the intrinsic.
+        instance: RuntimeComponentInstanceIndex,
+        /// The `shared` immediate, as for `ThreadNewIndirect`.
+        shared: bool,
+    },
+
+    /// greent patch: the `thread.available-parallelism` builtin of
+    /// shared-everything-threads.
+    ThreadAvailableParallelism {
+        /// The specific component instance which is calling the intrinsic.
+        instance: RuntimeComponentInstanceIndex,
+        /// The `shared` immediate: callable from another store's thread.
+        shared: bool,
     },
 
     /// Intrinsic used to implement the `thread.resume-later` component model
@@ -1285,7 +1309,10 @@ impl Trampoline {
             EnterSyncCall => format!("enter-sync-call"),
             ExitSyncCall => format!("exit-sync-call"),
             ThreadIndex { .. } => format!("thread-index"),
-            ThreadNewIndirect { .. } => format!("thread-new-indirect"),
+            ThreadNewIndirect { spawn: false, .. } => format!("thread-new-indirect"),
+            ThreadNewIndirect { spawn: true, .. } => format!("thread-spawn-indirect"),
+            ThreadSpawnRef { .. } => format!("thread-spawn-ref"),
+            ThreadAvailableParallelism { .. } => format!("thread-available-parallelism"),
             ThreadResumeLater { .. } => format!("thread-resume-later"),
             ThreadSuspend { .. } => format!("thread-suspend"),
             ThreadYield { .. } => format!("thread-yield"),
