@@ -72,7 +72,7 @@
 //!     ("Relax verification to allow I8X16 to act as a default vector type")
 
 use crate::bounds_checks::{BoundsCheck, bounds_check_and_compute_addr};
-use crate::func_environ::{Extension, FuncEnvironment};
+use crate::func_environ::{AtomicFieldOp, Extension, FuncEnvironment};
 use crate::translate::environ::StructFieldsVec;
 use crate::translate::stack::{ControlStackFrame, ElseData};
 use crate::translate::translation_utils::{
@@ -3374,45 +3374,438 @@ pub fn translate_operator(
             environ.stacks.pushn(&switch_return_values)
         }
 
-        Operator::GlobalAtomicGet { .. }
-        | Operator::GlobalAtomicSet { .. }
-        | Operator::GlobalAtomicRmwAdd { .. }
-        | Operator::GlobalAtomicRmwSub { .. }
-        | Operator::GlobalAtomicRmwOr { .. }
-        | Operator::GlobalAtomicRmwXor { .. }
-        | Operator::GlobalAtomicRmwAnd { .. }
-        | Operator::GlobalAtomicRmwXchg { .. }
-        | Operator::GlobalAtomicRmwCmpxchg { .. }
-        | Operator::TableAtomicGet { .. }
-        | Operator::TableAtomicSet { .. }
-        | Operator::TableAtomicRmwXchg { .. }
-        | Operator::TableAtomicRmwCmpxchg { .. }
-        | Operator::StructAtomicGet { .. }
-        | Operator::StructAtomicGetS { .. }
-        | Operator::StructAtomicGetU { .. }
-        | Operator::StructAtomicSet { .. }
-        | Operator::StructAtomicRmwAdd { .. }
-        | Operator::StructAtomicRmwSub { .. }
-        | Operator::StructAtomicRmwOr { .. }
-        | Operator::StructAtomicRmwXor { .. }
-        | Operator::StructAtomicRmwAnd { .. }
-        | Operator::StructAtomicRmwXchg { .. }
-        | Operator::StructAtomicRmwCmpxchg { .. }
-        | Operator::ArrayAtomicGet { .. }
-        | Operator::ArrayAtomicGetS { .. }
-        | Operator::ArrayAtomicGetU { .. }
-        | Operator::ArrayAtomicSet { .. }
-        | Operator::ArrayAtomicRmwAdd { .. }
-        | Operator::ArrayAtomicRmwSub { .. }
-        | Operator::ArrayAtomicRmwOr { .. }
-        | Operator::ArrayAtomicRmwXor { .. }
-        | Operator::ArrayAtomicRmwAnd { .. }
-        | Operator::ArrayAtomicRmwXchg { .. }
-        | Operator::ArrayAtomicRmwCmpxchg { .. }
-        | Operator::RefI31Shared { .. } => {
-            return Err(wasm_unsupported!(
-                "shared-everything-threads operators are not yet implemented"
-            ));
+        Operator::GlobalAtomicGet { global_index, .. } => {
+            let index = GlobalIndex::from_u32(*global_index);
+            let val = match environ.global_atomic_addr(builder, index) {
+                Some((addr, ty)) => builder.ins().atomic_load(ty, MemFlagsData::trusted(), addr),
+                None => {
+                    builder.ins().fence();
+                    let val = environ.translate_global_get(builder, index)?;
+                    builder.ins().fence();
+                    val
+                }
+            };
+            environ.stacks.push1(val);
+        }
+        Operator::GlobalAtomicSet { global_index, .. } => {
+            let index = GlobalIndex::from_u32(*global_index);
+            let val = environ.stacks.pop1();
+            match environ.global_atomic_addr(builder, index) {
+                Some((addr, _)) => {
+                    builder.ins().atomic_store(MemFlagsData::trusted(), val, addr);
+                }
+                None => {
+                    builder.ins().fence();
+                    environ.translate_global_set(builder, index, val)?;
+                    builder.ins().fence();
+                }
+            }
+        }
+        Operator::GlobalAtomicRmwAdd { global_index, .. } => {
+            translate_global_atomic_rmw(AtomicRmwOp::Add, *global_index, builder, environ)?
+        }
+        Operator::GlobalAtomicRmwSub { global_index, .. } => {
+            translate_global_atomic_rmw(AtomicRmwOp::Sub, *global_index, builder, environ)?
+        }
+        Operator::GlobalAtomicRmwAnd { global_index, .. } => {
+            translate_global_atomic_rmw(AtomicRmwOp::And, *global_index, builder, environ)?
+        }
+        Operator::GlobalAtomicRmwOr { global_index, .. } => {
+            translate_global_atomic_rmw(AtomicRmwOp::Or, *global_index, builder, environ)?
+        }
+        Operator::GlobalAtomicRmwXor { global_index, .. } => {
+            translate_global_atomic_rmw(AtomicRmwOp::Xor, *global_index, builder, environ)?
+        }
+        Operator::GlobalAtomicRmwXchg { global_index, .. } => {
+            translate_global_atomic_rmw(AtomicRmwOp::Xchg, *global_index, builder, environ)?
+        }
+        Operator::GlobalAtomicRmwCmpxchg { global_index, .. } => {
+            let index = GlobalIndex::from_u32(*global_index);
+            let (expected, replacement) = environ.stacks.pop2();
+            let old = match environ.global_atomic_addr(builder, index) {
+                Some((addr, _)) => {
+                    builder
+                        .ins()
+                        .atomic_cas(MemFlagsData::trusted(), addr, expected, replacement)
+                }
+                // An `eqref` global: compared by identity, which is the raw
+                // reference.
+                None => {
+                    builder.ins().fence();
+                    let old = environ.translate_global_get(builder, index)?;
+                    let equal = builder.ins().icmp(IntCC::Equal, old, expected);
+                    let set_block = builder.create_block();
+                    let done_block = builder.create_block();
+                    builder.ins().brif(equal, set_block, &[], done_block, &[]);
+                    builder.seal_block(set_block);
+                    builder.switch_to_block(set_block);
+                    environ.translate_global_set(builder, index, replacement)?;
+                    builder.ins().jump(done_block, &[]);
+                    builder.seal_block(done_block);
+                    builder.switch_to_block(done_block);
+                    builder.ins().fence();
+                    old
+                }
+            };
+            environ.stacks.push1(old);
+        }
+        Operator::TableAtomicGet { table_index, .. } => {
+            let table_index = TableIndex::from_u32(*table_index);
+            let index = environ.stacks.pop1();
+            builder.ins().fence();
+            let result = environ.translate_table_get(builder, table_index, index)?;
+            builder.ins().fence();
+            environ.stacks.push1(result);
+        }
+        Operator::TableAtomicSet { table_index, .. } => {
+            let table_index = TableIndex::from_u32(*table_index);
+            let (index, value) = environ.stacks.pop2();
+            builder.ins().fence();
+            environ.translate_table_set(builder, table_index, value, index)?;
+            builder.ins().fence();
+        }
+        Operator::TableAtomicRmwXchg { table_index, .. } => {
+            let table_index = TableIndex::from_u32(*table_index);
+            let (index, value) = environ.stacks.pop2();
+            builder.ins().fence();
+            let old = environ.translate_table_get(builder, table_index, index)?;
+            environ.translate_table_set(builder, table_index, value, index)?;
+            builder.ins().fence();
+            environ.stacks.push1(old);
+        }
+        Operator::TableAtomicRmwCmpxchg { table_index, .. } => {
+            let table_index = TableIndex::from_u32(*table_index);
+            let (index, expected, replacement) = environ.stacks.pop3();
+            builder.ins().fence();
+            let old = environ.translate_table_get(builder, table_index, index)?;
+            let equal = builder.ins().icmp(IntCC::Equal, old, expected);
+            let set_block = builder.create_block();
+            let done_block = builder.create_block();
+            builder.ins().brif(equal, set_block, &[], done_block, &[]);
+            builder.seal_block(set_block);
+            builder.switch_to_block(set_block);
+            environ.translate_table_set(builder, table_index, replacement, index)?;
+            builder.ins().jump(done_block, &[]);
+            builder.seal_block(done_block);
+            builder.switch_to_block(done_block);
+            builder.ins().fence();
+            environ.stacks.push1(old);
+        }
+        // A spin-wait hint; doing nothing is a valid implementation.
+        Operator::Pause => {}
+        Operator::RefI31Shared => {
+            let val = environ.stacks.pop1();
+            let i31ref = environ.translate_ref_i31(builder.cursor(), val)?;
+            environ.stacks.push1(i31ref);
+        }
+
+        Operator::StructAtomicGet {
+            struct_type_index,
+            field_index,
+            ..
+        } => {
+            
+            let struct_ref = environ.stacks.pop1();
+            let result = environ.translate_struct_atomic(
+                builder,
+                TypeIndex::from_u32(*struct_type_index),
+                *field_index,
+                struct_ref,
+                AtomicFieldOp::Get(None),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::StructAtomicGetS {
+            struct_type_index,
+            field_index,
+            ..
+        } => {
+            
+            let struct_ref = environ.stacks.pop1();
+            let result = environ.translate_struct_atomic(
+                builder,
+                TypeIndex::from_u32(*struct_type_index),
+                *field_index,
+                struct_ref,
+                AtomicFieldOp::Get(Some(Extension::Sign)),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::StructAtomicGetU {
+            struct_type_index,
+            field_index,
+            ..
+        } => {
+            
+            let struct_ref = environ.stacks.pop1();
+            let result = environ.translate_struct_atomic(
+                builder,
+                TypeIndex::from_u32(*struct_type_index),
+                *field_index,
+                struct_ref,
+                AtomicFieldOp::Get(Some(Extension::Zero)),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::StructAtomicSet {
+            struct_type_index,
+            field_index,
+            ..
+        } => {
+            let val = environ.stacks.pop1();
+            let struct_ref = environ.stacks.pop1();
+            let result = environ.translate_struct_atomic(
+                builder,
+                TypeIndex::from_u32(*struct_type_index),
+                *field_index,
+                struct_ref,
+                AtomicFieldOp::Set(val),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::StructAtomicRmwAdd {
+            struct_type_index,
+            field_index,
+            ..
+        } => {
+            let val = environ.stacks.pop1();
+            let struct_ref = environ.stacks.pop1();
+            let result = environ.translate_struct_atomic(
+                builder,
+                TypeIndex::from_u32(*struct_type_index),
+                *field_index,
+                struct_ref,
+                AtomicFieldOp::Rmw(AtomicRmwOp::Add, val),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::StructAtomicRmwSub {
+            struct_type_index,
+            field_index,
+            ..
+        } => {
+            let val = environ.stacks.pop1();
+            let struct_ref = environ.stacks.pop1();
+            let result = environ.translate_struct_atomic(
+                builder,
+                TypeIndex::from_u32(*struct_type_index),
+                *field_index,
+                struct_ref,
+                AtomicFieldOp::Rmw(AtomicRmwOp::Sub, val),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::StructAtomicRmwAnd {
+            struct_type_index,
+            field_index,
+            ..
+        } => {
+            let val = environ.stacks.pop1();
+            let struct_ref = environ.stacks.pop1();
+            let result = environ.translate_struct_atomic(
+                builder,
+                TypeIndex::from_u32(*struct_type_index),
+                *field_index,
+                struct_ref,
+                AtomicFieldOp::Rmw(AtomicRmwOp::And, val),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::StructAtomicRmwOr {
+            struct_type_index,
+            field_index,
+            ..
+        } => {
+            let val = environ.stacks.pop1();
+            let struct_ref = environ.stacks.pop1();
+            let result = environ.translate_struct_atomic(
+                builder,
+                TypeIndex::from_u32(*struct_type_index),
+                *field_index,
+                struct_ref,
+                AtomicFieldOp::Rmw(AtomicRmwOp::Or, val),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::StructAtomicRmwXor {
+            struct_type_index,
+            field_index,
+            ..
+        } => {
+            let val = environ.stacks.pop1();
+            let struct_ref = environ.stacks.pop1();
+            let result = environ.translate_struct_atomic(
+                builder,
+                TypeIndex::from_u32(*struct_type_index),
+                *field_index,
+                struct_ref,
+                AtomicFieldOp::Rmw(AtomicRmwOp::Xor, val),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::StructAtomicRmwXchg {
+            struct_type_index,
+            field_index,
+            ..
+        } => {
+            let val = environ.stacks.pop1();
+            let struct_ref = environ.stacks.pop1();
+            let result = environ.translate_struct_atomic(
+                builder,
+                TypeIndex::from_u32(*struct_type_index),
+                *field_index,
+                struct_ref,
+                AtomicFieldOp::Rmw(AtomicRmwOp::Xchg, val),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::StructAtomicRmwCmpxchg {
+            struct_type_index,
+            field_index,
+            ..
+        } => {
+            let (expected, replacement) = environ.stacks.pop2();
+            let struct_ref = environ.stacks.pop1();
+            let result = environ.translate_struct_atomic(
+                builder,
+                TypeIndex::from_u32(*struct_type_index),
+                *field_index,
+                struct_ref,
+                AtomicFieldOp::Cmpxchg(expected, replacement),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::ArrayAtomicGet { array_type_index, .. } => {
+            
+            let (array, index) = environ.stacks.pop2();
+            let result = environ.translate_array_atomic(
+                builder,
+                TypeIndex::from_u32(*array_type_index),
+                array,
+                index,
+                AtomicFieldOp::Get(None),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::ArrayAtomicGetS { array_type_index, .. } => {
+            
+            let (array, index) = environ.stacks.pop2();
+            let result = environ.translate_array_atomic(
+                builder,
+                TypeIndex::from_u32(*array_type_index),
+                array,
+                index,
+                AtomicFieldOp::Get(Some(Extension::Sign)),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::ArrayAtomicGetU { array_type_index, .. } => {
+            
+            let (array, index) = environ.stacks.pop2();
+            let result = environ.translate_array_atomic(
+                builder,
+                TypeIndex::from_u32(*array_type_index),
+                array,
+                index,
+                AtomicFieldOp::Get(Some(Extension::Zero)),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::ArrayAtomicSet { array_type_index, .. } => {
+            let val = environ.stacks.pop1();
+            let (array, index) = environ.stacks.pop2();
+            let result = environ.translate_array_atomic(
+                builder,
+                TypeIndex::from_u32(*array_type_index),
+                array,
+                index,
+                AtomicFieldOp::Set(val),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::ArrayAtomicRmwAdd { array_type_index, .. } => {
+            let val = environ.stacks.pop1();
+            let (array, index) = environ.stacks.pop2();
+            let result = environ.translate_array_atomic(
+                builder,
+                TypeIndex::from_u32(*array_type_index),
+                array,
+                index,
+                AtomicFieldOp::Rmw(AtomicRmwOp::Add, val),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::ArrayAtomicRmwSub { array_type_index, .. } => {
+            let val = environ.stacks.pop1();
+            let (array, index) = environ.stacks.pop2();
+            let result = environ.translate_array_atomic(
+                builder,
+                TypeIndex::from_u32(*array_type_index),
+                array,
+                index,
+                AtomicFieldOp::Rmw(AtomicRmwOp::Sub, val),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::ArrayAtomicRmwAnd { array_type_index, .. } => {
+            let val = environ.stacks.pop1();
+            let (array, index) = environ.stacks.pop2();
+            let result = environ.translate_array_atomic(
+                builder,
+                TypeIndex::from_u32(*array_type_index),
+                array,
+                index,
+                AtomicFieldOp::Rmw(AtomicRmwOp::And, val),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::ArrayAtomicRmwOr { array_type_index, .. } => {
+            let val = environ.stacks.pop1();
+            let (array, index) = environ.stacks.pop2();
+            let result = environ.translate_array_atomic(
+                builder,
+                TypeIndex::from_u32(*array_type_index),
+                array,
+                index,
+                AtomicFieldOp::Rmw(AtomicRmwOp::Or, val),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::ArrayAtomicRmwXor { array_type_index, .. } => {
+            let val = environ.stacks.pop1();
+            let (array, index) = environ.stacks.pop2();
+            let result = environ.translate_array_atomic(
+                builder,
+                TypeIndex::from_u32(*array_type_index),
+                array,
+                index,
+                AtomicFieldOp::Rmw(AtomicRmwOp::Xor, val),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::ArrayAtomicRmwXchg { array_type_index, .. } => {
+            let val = environ.stacks.pop1();
+            let (array, index) = environ.stacks.pop2();
+            let result = environ.translate_array_atomic(
+                builder,
+                TypeIndex::from_u32(*array_type_index),
+                array,
+                index,
+                AtomicFieldOp::Rmw(AtomicRmwOp::Xchg, val),
+            )?;
+            environ.stacks.pushn(result.as_slice());
+        }
+        Operator::ArrayAtomicRmwCmpxchg { array_type_index, .. } => {
+            let (expected, replacement) = environ.stacks.pop2();
+            let (array, index) = environ.stacks.pop2();
+            let result = environ.translate_array_atomic(
+                builder,
+                TypeIndex::from_u32(*array_type_index),
+                array,
+                index,
+                AtomicFieldOp::Cmpxchg(expected, replacement),
+            )?;
+            environ.stacks.pushn(result.as_slice());
         }
 
         Operator::I64MulWideS => {
@@ -4013,6 +4406,32 @@ fn translate_atomic_rmw(
         res = builder.ins().uextend(widened_ty, res);
     }
     environ.stacks.push1(res);
+    Ok(())
+}
+
+/// greent patch: `global.atomic.rmw.*`. Only `xchg` can reach the fallback,
+/// on an `anyref` global.
+fn translate_global_atomic_rmw(
+    op: AtomicRmwOp,
+    global_index: u32,
+    builder: &mut FunctionBuilder,
+    environ: &mut FuncEnvironment<'_>,
+) -> WasmResult<()> {
+    let index = GlobalIndex::from_u32(global_index);
+    let arg = environ.stacks.pop1();
+    let old = match environ.global_atomic_addr(builder, index) {
+        Some((addr, ty)) => builder
+            .ins()
+            .atomic_rmw(ty, MemFlagsData::trusted(), op, addr, arg),
+        None => {
+            builder.ins().fence();
+            let old = environ.translate_global_get(builder, index)?;
+            environ.translate_global_set(builder, index, arg)?;
+            builder.ins().fence();
+            old
+        }
+    };
+    environ.stacks.push1(old);
     Ok(())
 }
 

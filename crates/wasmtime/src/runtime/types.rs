@@ -828,6 +828,11 @@ pub enum HeapType {
     ///
     /// This is the bottom type for the exception objects type hierarchy.
     NoExn,
+
+    /// The shared counterpart of an abstract heap type (the
+    /// shared-everything-threads proposal). Shared types form hierarchies of
+    /// their own, parallel to the unshared ones.
+    Shared(wasmtime_environ::WasmAbstractHeapType),
 }
 
 /// A top heap type.
@@ -887,6 +892,7 @@ impl From<HeapBottomType> for HeapType {
 impl Display for HeapType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            HeapType::Shared(_) => write!(f, "(shared {})", self.unshared()),
             HeapType::Extern => write!(f, "extern"),
             HeapType::NoExtern => write!(f, "noextern"),
             HeapType::Func => write!(f, "func"),
@@ -1095,6 +1101,7 @@ impl HeapType {
     #[inline]
     pub fn top(&self) -> HeapTopType {
         match self {
+            HeapType::Shared(_) => self.unshared().top(),
             HeapType::Func | HeapType::ConcreteFunc(_) | HeapType::NoFunc => HeapTopType::Func,
 
             HeapType::Extern | HeapType::NoExtern => HeapTopType::Extern,
@@ -1132,6 +1139,7 @@ impl HeapType {
     #[inline]
     pub fn bottom(&self) -> HeapBottomType {
         match self {
+            HeapType::Shared(_) => self.unshared().bottom(),
             HeapType::Extern | HeapType::NoExtern => HeapBottomType::NoExtern,
 
             HeapType::Func | HeapType::ConcreteFunc(_) | HeapType::NoFunc => HeapBottomType::NoFunc,
@@ -1173,7 +1181,14 @@ impl HeapType {
     /// Panics if either type is associated with a different engine from the
     /// other.
     pub fn matches(&self, other: &HeapType) -> bool {
-        match (self, other) {
+        // Shared and unshared types are separate hierarchies.
+        if self.is_shared() != other.is_shared() {
+            return false;
+        }
+        match (&self.unshared(), &other.unshared()) {
+            (HeapType::Shared(_), _) | (_, HeapType::Shared(_)) => {
+                unreachable!("unshared() is never Shared")
+            }
             (HeapType::Extern, HeapType::Extern) => true,
             (HeapType::Extern, _) => false,
 
@@ -1302,7 +1317,8 @@ impl HeapType {
             | HeapType::NoCont
             | HeapType::Exn
             | HeapType::NoExn
-            | HeapType::None => true,
+            | HeapType::None
+            | HeapType::Shared(_) => true,
             HeapType::ConcreteFunc(ty) => ty.comes_from_same_engine(engine),
             HeapType::ConcreteArray(ty) => ty.comes_from_same_engine(engine),
             HeapType::ConcreteStruct(ty) => ty.comes_from_same_engine(engine),
@@ -1338,11 +1354,13 @@ impl HeapType {
             }
             HeapType::Exn => WasmHeapType::Exn,
             HeapType::NoExn => WasmHeapType::NoExn,
+            HeapType::Shared(t) => WasmHeapType::Shared(*t),
         }
     }
 
     pub(crate) fn from_wasm_type(engine: &Engine, ty: &WasmHeapType) -> HeapType {
         match ty {
+            WasmHeapType::Shared(t) => HeapType::Shared(*t),
             WasmHeapType::Extern => HeapType::Extern,
             WasmHeapType::NoExtern => HeapType::NoExtern,
             WasmHeapType::Func => HeapType::Func,
@@ -1389,8 +1407,45 @@ impl HeapType {
         }
     }
 
+    /// Whether this is a shared type (the shared-everything-threads proposal):
+    /// a shared abstract type or a concrete type declared `shared`.
+    pub fn is_shared(&self) -> bool {
+        match self {
+            HeapType::Shared(_) => true,
+            _ => self
+                .as_registered_type()
+                .is_some_and(|t| t.composite_type.shared),
+        }
+    }
+
+    /// This type with a shared abstract type replaced by its unshared
+    /// counterpart, which is represented the same.
+    pub fn unshared(&self) -> HeapType {
+        use wasmtime_environ::WasmAbstractHeapType as A;
+        match self {
+            HeapType::Shared(t) => match t {
+                A::Extern => HeapType::Extern,
+                A::NoExtern => HeapType::NoExtern,
+                A::Func => HeapType::Func,
+                A::NoFunc => HeapType::NoFunc,
+                A::Exn => HeapType::Exn,
+                A::NoExn => HeapType::NoExn,
+                A::Cont => HeapType::Cont,
+                A::NoCont => HeapType::NoCont,
+                A::Any => HeapType::Any,
+                A::Eq => HeapType::Eq,
+                A::I31 => HeapType::I31,
+                A::Array => HeapType::Array,
+                A::Struct => HeapType::Struct,
+                A::None => HeapType::None,
+            },
+            t => t.clone(),
+        }
+    }
+
     pub(crate) fn as_registered_type(&self) -> Option<&RegisteredType> {
         match self {
+            HeapType::Shared(_) => None,
             HeapType::ConcreteCont(c) => Some(&c.registered_type),
             HeapType::ConcreteFunc(f) => Some(&f.registered_type),
             HeapType::ConcreteArray(a) => Some(&a.registered_type),
@@ -1427,7 +1482,7 @@ impl HeapType {
     pub(crate) fn is_vmgcref_type_and_points_to_object(&self) -> bool {
         self.is_vmgcref_type()
             && !matches!(
-                self,
+                self.unshared(),
                 HeapType::I31 | HeapType::NoExtern | HeapType::NoFunc | HeapType::None
             )
     }
@@ -1435,6 +1490,7 @@ impl HeapType {
     pub(crate) fn into_registered_type(self) -> Option<RegisteredType> {
         use HeapType::*;
         match self {
+            Shared(_) => Option::None,
             ConcreteFunc(ty) => Some(ty.registered_type),
             ConcreteArray(ty) => Some(ty.registered_type),
             ConcreteStruct(ty) => Some(ty.registered_type),
@@ -2407,6 +2463,12 @@ impl Display for FuncType {
 }
 
 impl FuncType {
+    /// Whether this function type is declared `shared` (the
+    /// shared-everything-threads proposal).
+    pub fn is_shared(&self) -> bool {
+        self.registered_type.composite_type.shared
+    }
+
     /// Creates a new function type from the given parameters and results.
     ///
     /// The function type returned will represent a function which takes
@@ -3023,6 +3085,7 @@ impl ExnType {
 pub struct GlobalType {
     content: ValType,
     mutability: Mutability,
+    shared: bool,
 }
 
 impl GlobalType {
@@ -3032,7 +3095,20 @@ impl GlobalType {
         GlobalType {
             content,
             mutability,
+            shared: false,
         }
+    }
+
+    /// The same type, shared between threads or not (the
+    /// shared-everything-threads proposal).
+    pub fn with_shared(mut self, shared: bool) -> GlobalType {
+        self.shared = shared;
+        self
+    }
+
+    /// Returns whether threads share this global.
+    pub fn is_shared(&self) -> bool {
+        self.shared
     }
 
     /// Returns the value type of this global descriptor.
@@ -3054,7 +3130,7 @@ impl GlobalType {
         } else {
             Mutability::Const
         };
-        GlobalType::new(ty, mutability)
+        GlobalType::new(ty, mutability).with_shared(global.shared)
     }
     /// Construct a new global import with this type’s default value.
     ///
@@ -3160,6 +3236,7 @@ impl TableType {
                 idx_type: IndexType::I32,
                 limits,
                 ref_type,
+                shared: false,
             },
         })
     }
@@ -3191,6 +3268,7 @@ impl TableType {
                 ref_type,
                 idx_type: IndexType::I64,
                 limits: Limits { min, max },
+                shared: false,
             },
         })
     }
@@ -3206,6 +3284,18 @@ impl TableType {
     /// Returns the element value type of this table.
     pub fn element(&self) -> &RefType {
         &self.element
+    }
+
+    /// The same type, shared between threads or not (the
+    /// shared-everything-threads proposal).
+    pub fn with_shared(mut self, shared: bool) -> TableType {
+        self.ty.shared = shared;
+        self
+    }
+
+    /// Returns whether threads share this table.
+    pub fn is_shared(&self) -> bool {
+        self.ty.shared
     }
 
     /// Returns minimum number of elements this table must have

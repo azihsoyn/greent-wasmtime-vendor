@@ -212,7 +212,8 @@ impl Global {
                     ._get_numeric(store)
                     .expect("numeric globals always have a numeric value"),
                 ValType::Ref(ref_ty) => {
-                    let reference: Ref = match ref_ty.heap_type() {
+                    let reference: Ref = match &ref_ty.heap_type().unshared() {
+                        HeapType::Shared(_) => unreachable!("unshared() is never Shared"),
                         HeapType::Func | HeapType::ConcreteFunc(_) => Ref::Func(
                             definition
                                 .get_func_ref()
@@ -415,6 +416,7 @@ impl Global {
                 const TY: wasmtime_environ::Global = wasmtime_environ::Global {
                     mutability: true,
                     wasm_ty: wasmtime_environ::WasmValType::I32,
+                    shared: false,
                 };
                 &TY
             }
