@@ -65,6 +65,9 @@ pub struct ExternalCode {
     pub calls: Vec<(u32, FuncKey)>,
     /// The instructions that may trap, and the trap each raises.
     pub traps: Vec<(u32, crate::Trap)>,
+    /// The offset in the wasm module that code came from, as (start, end,
+    /// module offset), sorted. Code in no range has no known origin.
+    pub srclocs: Vec<(u32, u32, u32)>,
 }
 
 /// An error while compiling WebAssembly to machine code.
