@@ -1205,6 +1205,19 @@ impl MachInst for Inst {
         }
     }
 
+    fn is_uncond_jump(&self) -> bool {
+        matches!(
+            self,
+            Inst::Jump {
+                dest: BranchTarget::Label(_)
+            }
+        )
+    }
+
+    fn is_jump_table_seq(&self) -> bool {
+        matches!(self, Inst::JTSequence { .. })
+    }
+
     fn is_mem_access(&self) -> bool {
         match self {
             &Inst::ULoad8 { .. }
