@@ -294,6 +294,10 @@ impl Context for IsleContext<'_, '_, MInst, AArch64Backend> {
         if n == 0 { None } else { Imm12::maybe_from_u64(n) }
     }
 
+    fn store_zero_enabled(&mut self) -> bool {
+        store_zero_enabled()
+    }
+
     /// greent patch: `c - 1` (`inc` false) or `c + 1` (`inc` true), when it
     /// takes fewer instructions to materialize than `c` and does not wrap
     /// around in `ty` (signed or unsigned).
@@ -1109,6 +1113,17 @@ fn cmp_const_enabled() -> bool {
 
 #[cfg(not(feature = "std"))]
 fn cmp_const_enabled() -> bool {
+    true
+}
+
+#[cfg(feature = "std")]
+fn store_zero_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_STORE_ZERO").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn store_zero_enabled() -> bool {
     true
 }
 

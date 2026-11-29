@@ -3829,6 +3829,16 @@
             (_ Unit (emit (MInst.LoadP64 dst1 dst2 amode flags))))
         (value_regs dst1 dst2)))
 
+;; greent patch (on unless `GREENT_CRANELIFT_STORE_ZERO=0`): a stored value, which
+;; is the zero register for a constant 0.
+(decl store_src (Value) Reg)
+(rule (store_src value) value)
+(rule 1 (store_src (u64_from_iconst 0))
+      (if-let true (store_zero_enabled))
+  (zero_reg))
+(decl pure store_zero_enabled () bool)
+(extern constructor store_zero_enabled store_zero_enabled)
+
 ;; Helpers for generating various store instructions with varying
 ;; widths.
 (attr aarch64_store8 (veri chain))

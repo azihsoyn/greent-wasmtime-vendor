@@ -1,0 +1,145 @@
+test compile precise-output
+set unwind_info=false
+target aarch64
+
+;; A stored constant 0 comes from the zero register.
+
+function %store_i8(i64) {
+block0(v0: i64):
+  v1 = iconst.i8 0
+  store.i8 v1, v0
+  return
+}
+
+; VCode:
+; block0:
+;   strb wzr, [x0]
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   strb wzr, [x0] ; trap: heap_oob
+;   ret
+
+function %store_i16(i64) {
+block0(v0: i64):
+  v1 = iconst.i16 0
+  store.i16 v1, v0+2
+  return
+}
+
+; VCode:
+; block0:
+;   strh wzr, [x0, #2]
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   strh wzr, [x0, #2] ; trap: heap_oob
+;   ret
+
+function %store_i32(i64, i32) {
+block0(v0: i64, v1: i32):
+  v2 = iconst.i32 0
+  v3 = uextend.i64 v1
+  v4 = iadd v0, v3
+  store.i32 v2, v4
+  return
+}
+
+; VCode:
+; block0:
+;   str wzr, [x0, w1, UXTW]
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   str wzr, [x0, w1, uxtw] ; trap: heap_oob
+;   ret
+
+function %store_i64(i64) {
+block0(v0: i64):
+  v1 = iconst.i64 0
+  store.i64 v1, v0+8
+  return
+}
+
+; VCode:
+; block0:
+;   str xzr, [x0, #8]
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   str xzr, [x0, #8] ; trap: heap_oob
+;   ret
+
+function %istore8(i64) {
+block0(v0: i64):
+  v1 = iconst.i32 0
+  istore8.i32 v1, v0
+  return
+}
+
+; VCode:
+; block0:
+;   strb wzr, [x0]
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   strb wzr, [x0] ; trap: heap_oob
+;   ret
+
+function %istore16(i64) {
+block0(v0: i64):
+  v1 = iconst.i64 0
+  istore16.i64 v1, v0
+  return
+}
+
+; VCode:
+; block0:
+;   strh wzr, [x0]
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   strh wzr, [x0] ; trap: heap_oob
+;   ret
+
+function %istore32(i64) {
+block0(v0: i64):
+  v1 = iconst.i64 0
+  istore32.i64 v1, v0
+  return
+}
+
+; VCode:
+; block0:
+;   str wzr, [x0]
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   str wzr, [x0] ; trap: heap_oob
+;   ret
+
+function %store_one(i64) {
+block0(v0: i64):
+  v1 = iconst.i32 1
+  store.i32 v1, v0
+  return
+}
+
+; VCode:
+; block0:
+;   movz w2, #1
+;   str w2, [x0]
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mov w2, #1
+;   str w2, [x0] ; trap: heap_oob
+;   ret
