@@ -74,22 +74,22 @@ block5:
 ; block1: ; offset 0x4
 ;   movq %rdi, %r10
 ;   addl %esi, %r10d
-;   je 0x28
-; block2: ; offset 0x10
+;   je 0x18
+; block2: ; offset 0xc
 ;   subl %edx, %edi
-;   je 0x28
-; block3: ; offset 0x18
+;   je 0x18
+; block3: ; offset 0x10
 ;   orl %ecx, %esi
-;   je 0x28
-; block4: ; offset 0x20
+;   je 0x18
+; block4: ; offset 0x14
 ;   xorl %ecx, %edx
-;   jne 0x32
-; block5: ; offset 0x28
+;   jne 0x22
+; block5: ; offset 0x18
 ;   movl $2, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
-; block6: ; offset 0x32
+; block6: ; offset 0x22
 ;   movl $1, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
@@ -146,17 +146,17 @@ block3:
 ; block1: ; offset 0x4
 ;   addl %esi, %edi
 ;   testb %dil, %dil
-;   je 0x1a
-; block2: ; offset 0xf
+;   je 0x12
+; block2: ; offset 0xb
 ;   addl %ecx, %edx
 ;   testw %dx, %dx
-;   jne 0x24
-; block3: ; offset 0x1a
+;   jne 0x1c
+; block3: ; offset 0x12
 ;   movl $2, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
-; block4: ; offset 0x24
+; block4: ; offset 0x1c
 ;   movl $1, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
@@ -200,13 +200,13 @@ block2:
 ;   movq %rsp, %rbp
 ; block1: ; offset 0x4
 ;   addq $-1, %rdi
-;   jne 0x18
-; block2: ; offset 0xe
+;   jne 0x14
+; block2: ; offset 0xa
 ;   movl $2, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
-; block3: ; offset 0x18
+; block3: ; offset 0x14
 ;   movl $1, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
@@ -251,13 +251,13 @@ block2:
 ;   movq %rsp, %rbp
 ; block1: ; offset 0x4
 ;   orl %esi, %edi
-;   je 0x16
-; block2: ; offset 0xc
+;   je 0x12
+; block2: ; offset 0x8
 ;   movl $2, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
-; block3: ; offset 0x16
+; block3: ; offset 0x12
 ;   movl $1, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
@@ -302,13 +302,13 @@ block2:
 ; block1: ; offset 0x4
 ;   movq %rdi, %rax
 ;   addl %esi, %eax
-;   jne 0x19
-; block2: ; offset 0xf
+;   jne 0x15
+; block2: ; offset 0xb
 ;   movl $7, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
-; block3: ; offset 0x19
+; block3: ; offset 0x15
 ;   imull %edi, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
@@ -357,7 +357,7 @@ block2:
 ;   addq %rdi, %rax
 ;   subq $1, %rdi
 ;   jne 7
-; block3: ; offset 0x14
+; block3: ; offset 0x10
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
@@ -406,13 +406,13 @@ block2:
 ;   orq %rsi, %r8
 ;   movq %r8, (%rdx) ; trap: heap_oob
 ;   orq %rsi, %rdi
-;   jne 0x20
-; block2: ; offset 0x16
+;   jne 0x1c
+; block2: ; offset 0x12
 ;   movl $2, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
-; block3: ; offset 0x20
+; block3: ; offset 0x1c
 ;   movl $1, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
@@ -472,16 +472,16 @@ block3:
 ;   xorl %esi, %r8d
 ;   movl %r8d, (%rcx) ; trap: heap_oob
 ;   testl %edx, %edx
-;   je 0x27
-; block2: ; offset 0x15
+;   je 0x1f
+; block2: ; offset 0x11
 ;   xorl %esi, %edi
-;   jne 0x27
-; block3: ; offset 0x1d
+;   jne 0x1f
+; block3: ; offset 0x15
 ;   movl $2, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
-; block4: ; offset 0x27
+; block4: ; offset 0x1f
 ;   movl $1, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
@@ -534,13 +534,13 @@ block2:
 ;   cmovnel %edx, %ecx
 ;   movl %ecx, (%r8) ; trap: heap_oob
 ;   orl %esi, %edi
-;   jne 0x22
-; block2: ; offset 0x18
+;   jne 0x1e
+; block2: ; offset 0x14
 ;   movl $2, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
-; block3: ; offset 0x22
+; block3: ; offset 0x1e
 ;   movl $1, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
@@ -651,13 +651,13 @@ block2:
 ; block1: ; offset 0x4
 ;   addl %edi, %esi
 ;   testl %esi, %esi
-;   jl 0x18
-; block2: ; offset 0xe
+;   jl 0x14
+; block2: ; offset 0xa
 ;   movl $2, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
-; block3: ; offset 0x18
+; block3: ; offset 0x14
 ;   movl $1, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
@@ -706,13 +706,13 @@ block2:
 ;   orq %rdx, %rdi
 ;   orq %rcx, %rsi
 ;   orq %rsi, %rdi
-;   jne 0x1d
-; block2: ; offset 0x13
+;   jne 0x19
+; block2: ; offset 0xf
 ;   movl $2, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
-; block3: ; offset 0x1d
+; block3: ; offset 0x19
 ;   movl $1, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp

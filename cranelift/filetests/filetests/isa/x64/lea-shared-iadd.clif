@@ -67,7 +67,7 @@ block2:
 ;   addl %esi, %edi
 ;   testb %dl, %dl
 ;   jne 4
-; block2: ; offset 0xe
+; block2: ; offset 0xa
 ;   leal 0x64(%rdi), %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp

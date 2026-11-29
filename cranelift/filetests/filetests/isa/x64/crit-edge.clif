@@ -60,25 +60,25 @@ function %f(i32) -> i32 {
 ; block1: ; offset 0x4
 ;   leal 1(%rdi), %eax
 ;   testl %edi, %edi
-;   jne 0x24
-; block2: ; offset 0xf
+;   jne 0x19
+; block2: ; offset 0xb
 ;   movq %rdi, %r8
 ;   addl $1, %r8d
-;   jne 0x39
-; block3: ; offset 0x1c
+;   jne 0x27
+; block3: ; offset 0x14
 ;   movq %rdi, %rax
-;   jmp 0x34
-; block4: ; offset 0x24
+;   jmp 0x22
+; block4: ; offset 0x19
 ;   testl %edi, %edi
-;   je 0x34
-; block5: ; offset 0x2c
+;   je 0x22
+; block5: ; offset 0x1d
 ;   movq %rdi, %rax
-;   jmp 0x39
-; block6: ; offset 0x34
+;   jmp 0x27
+; block6: ; offset 0x22
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
-; block7: ; offset 0x39
+; block7: ; offset 0x27
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq

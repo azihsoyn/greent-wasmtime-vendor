@@ -396,6 +396,9 @@ pub trait MachInst: Clone + Debug {
         offset
     }
 
+    /// greent patch: whether to run `MachBuffer::tighten` on the emitted code.
+    const TIGHTEN: bool = false;
+
     /// What is the worst-case instruction size emitted by this instruction type?
     fn worst_case_size() -> CodeOffset;
 
@@ -509,6 +512,18 @@ pub trait MachInstLabelUse: Clone + Copy + Debug + Eq {
     /// This returns `None` if the relocation doesn't have a corresponding
     /// representation for the target architecture.
     fn from_reloc(reloc: Reloc, addend: Addend) -> Option<Self>;
+
+    /// greent patch: if the use at `offset` belongs to a branch that also has a
+    /// 2-byte form, the start of that branch. It ends with the use.
+    fn short_branch_start(self, _code: &[u8], _offset: CodeOffset) -> Option<CodeOffset> {
+        None
+    }
+
+    /// greent patch: the 2-byte form of the branch at `start`, which goes `to`
+    /// bytes past its end.
+    fn short_branch(self, _code: &[u8], _start: CodeOffset, _to: i8) -> [u8; 2] {
+        unreachable!("no short branches")
+    }
 }
 
 /// Classification of call instruction types for granular analysis.

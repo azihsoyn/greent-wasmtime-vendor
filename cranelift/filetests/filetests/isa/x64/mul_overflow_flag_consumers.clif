@@ -232,13 +232,13 @@ block2:
 ;   movq %rdi, %rax
 ;   movq %rdx, %r8
 ;   mull %esi
-;   jo 0x1a
-; block2: ; offset 0x12
+;   jo 0x16
+; block2: ; offset 0xe
 ;   movq %r8, %rax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
-; block3: ; offset 0x1a
+; block3: ; offset 0x16
 ;   addl %eax, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp

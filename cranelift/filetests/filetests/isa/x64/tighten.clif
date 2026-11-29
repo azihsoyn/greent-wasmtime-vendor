@@ -1,0 +1,156 @@
+test compile precise-output
+set opt_level=speed
+target x86_64
+
+;; greent patch: near jumps take their 2-byte form, a loop that fits in a cache
+;; line does not span two, and adding a small constant has a 1-byte immediate.
+
+function %small_loop(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    v2 = iconst.i64 0
+    v20 = load.i64 v0+8
+    v21 = load.i64 v0+1024
+    v22 = load.i64 v0+2048
+    v23 = imul v20, v21
+    v24 = imul v23, v22
+    v25 = load.i64 v0+4096
+    v26 = imul v24, v25
+    jump block1(v0, v26)
+
+block1(v3: i64, v4: i64):
+    v5 = load.i64 v3
+    v6 = bxor v4, v5
+    v7 = imul v6, v1
+    v11 = load.i64 v3+512
+    v12 = bxor v7, v11
+    v13 = imul v12, v1
+    v8 = iconst.i64 8
+    v9 = iadd v3, v8
+    v10 = icmp ult v9, v1
+    brif v10, block1(v9, v13), block2
+
+block2:
+    return v13
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   movq 8(%rdi), %rax
+;   imulq 0x400(%rdi), %rax
+;   imulq 0x800(%rdi), %rax
+;   imulq 0x1000(%rdi), %rax
+;   jmp     label1
+; block1:
+;   movq (%rdi), %rdx
+;   movq 0x200(%rdi), %rcx
+;   leaq 8(%rdi), %rdi
+;   xorq %rdx, %rax
+;   imulq %rsi, %rax
+;   xorq %rcx, %rax
+;   imulq %rsi, %rax
+;   cmpq %rsi, %rdi
+;   jb      label2; j label3
+; block2:
+;   jmp     label1
+; block3:
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movq 8(%rdi), %rax ; trap: heap_oob
+;   imulq 0x400(%rdi), %rax ; trap: heap_oob
+;   imulq 0x800(%rdi), %rax ; trap: heap_oob
+;   imulq 0x1000(%rdi), %rax ; trap: heap_oob
+;   nopl (%rax, %rax)
+;   nopl (%rax, %rax)
+;   nopl (%rax, %rax)
+;   nopl (%rax, %rax)
+;   nopl (%rax, %rax)
+;   nopl (%rax, %rax)
+;   nop
+;   nop
+; block2: ; offset 0x40
+;   movq (%rdi), %rdx ; trap: heap_oob
+;   movq 0x200(%rdi), %rcx ; trap: heap_oob
+;   addq $8, %rdi
+;   xorq %rdx, %rax
+;   imulq %rsi, %rax
+;   xorq %rcx, %rax
+;   imulq %rsi, %rax
+;   cmpq %rsi, %rdi
+;   jb 0x40
+; block3: ; offset 0x61
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %add_byte(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 127
+    v2 = iadd v0, v1
+    v3 = load.i64 v0
+    v4 = iadd v2, v3
+    v5 = iconst.i64 -128
+    v6 = iadd v4, v5
+    return v6
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   movq (%rdi), %rsi
+;   leaq 0x7f(%rdi), %rdi
+;   leaq -0x80(%rdi, %rsi), %rax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movq (%rdi), %rsi ; trap: heap_oob
+;   addq $0x7f, %rdi
+;   leaq -0x80(%rdi, %rsi), %rax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %add_word(i64) -> i64 {
+block0(v0: i64):
+    v3 = load.i64 v0
+    v1 = iconst.i64 128
+    v2 = iadd v3, v1
+    return v2
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   movl $0x80, %eax
+;   addq (%rdi), %rax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movl $0x80, %eax
+;   addq (%rdi), %rax ; trap: heap_oob
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+

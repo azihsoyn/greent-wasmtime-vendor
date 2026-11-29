@@ -1558,6 +1558,8 @@ impl MachInst for Inst {
         }
     }
 
+    const TIGHTEN: bool = true;
+
     fn function_alignment() -> FunctionAlignment {
         FunctionAlignment {
             minimum: 1,
@@ -1802,5 +1804,23 @@ impl MachInstLabelUse for LabelUse {
             (Reloc::X86PCRel4 | Reloc::X86CallPCRel4, -4) => Some(LabelUse::JmpRel32),
             _ => None,
         }
+    }
+
+    // The byte in front of an address relative to `%rip` is a ModRM byte below
+    // 0x40, so it is none of these.
+    fn short_branch_start(self, code: &[u8], offset: CodeOffset) -> Option<CodeOffset> {
+        match (self, &code[..offset as usize]) {
+            (LabelUse::JmpRel32, [.., 0x0f, 0x80..=0x8f]) => Some(offset - 2),
+            (LabelUse::JmpRel32, [.., 0xe9]) => Some(offset - 1),
+            _ => None,
+        }
+    }
+
+    fn short_branch(self, code: &[u8], start: CodeOffset, to: i8) -> [u8; 2] {
+        let opcode = match code[start as usize..] {
+            [0x0f, jcc, ..] => jcc - 0x10,
+            _ => 0xeb,
+        };
+        [opcode, to as u8]
     }
 }

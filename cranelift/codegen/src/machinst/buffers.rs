@@ -5,6 +5,7 @@
 //! machine code and data as needed.
 
 use crate::binemit::{Addend, CodeOffset, Reloc};
+use crate::machinst::buffer::Edits;
 use crate::machinst::{
     MachBuffer, MachBufferFinalized, MachInstLabelUse, MachLabel, VCodeConstant, VCodeInst,
 };
@@ -112,6 +113,19 @@ impl<'a, I: VCodeInst> MachBuffers<'a, I> {
                 });
             }
         }
+    }
+
+    /// greent patch: `MachBuffer::tighten`, with the references to constants.
+    pub(crate) fn tighten(
+        &mut self,
+        loops: &[(MachLabel, Option<MachLabel>)],
+        short_branches: bool,
+    ) -> (Edits, bool) {
+        let (edits, small_loops) = self.text.tighten(loops, short_branches);
+        for r in &mut self.refs {
+            r.offset = edits.map(r.offset);
+        }
+        (edits, small_loops)
     }
 
     /// Emits the constants into the `rodata` buffer, if it is present.

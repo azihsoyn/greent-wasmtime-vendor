@@ -45,13 +45,13 @@ block2:
 ; block1: ; offset 0x4
 ;   xorq %r8, %r8
 ;   btq %rsi, %rdi
-;   jb 0x18
-; block2: ; offset 0x11
+;   jb 0x14
+; block2: ; offset 0xd
 ;   xorl %eax, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
-; block3: ; offset 0x18
+; block3: ; offset 0x14
 ;   movl $1, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
