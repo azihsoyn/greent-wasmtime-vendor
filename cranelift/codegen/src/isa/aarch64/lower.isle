@@ -1392,6 +1392,15 @@
 (rule 1 (lower (umax $I64X2 x y))
       (bsl $I64X2 (vec_rrr (VecALUOp.Cmhi) x y (VectorSize.Size64x2)) x y))
 
+;; greent patch: an extension, or a mask, whose upper 32 bits nothing uses
+;; (`low_bits.rs`).
+(rule 30 (lower inst @ (uextend $I64 x @ (value_type $I32)))
+      (if-let true (upper_bits_unused inst))
+      (put_in_reg x))
+(rule 30 (lower inst @ (band $I64 x (u64_from_iconst 0xffff_ffff)))
+      (if-let true (upper_bits_unused inst))
+      (put_in_reg x))
+
 ;;;; Rules for `uextend` ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ;; General rule for extending input to an output which fits in a single

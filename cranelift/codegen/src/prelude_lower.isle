@@ -307,6 +307,11 @@
 (decl pure value_used (Value) bool)
 (extern constructor value_used value_used)
 
+;; greent patch: whether nothing uses the upper 32 bits of the instruction's
+;; 64-bit result (`low_bits.rs`).
+(decl pure upper_bits_unused (Inst) bool)
+(extern constructor upper_bits_unused upper_bits_unused)
+
 ;; Extract the first result value of the given instruction.
 (decl first_result (Value) Inst)
 (extern extractor first_result first_result)

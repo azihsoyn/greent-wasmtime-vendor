@@ -28,6 +28,7 @@ use smallvec::SmallVec;
 
 mod cost;
 mod elaborate;
+mod place;
 
 /// An iterator that yields blocks in a depth-first pre-order traversal of the
 /// dominator tree, where each node's children are visited in order of
@@ -135,6 +136,8 @@ pub struct EgraphPass<'a> {
     /// greent patch: whether a compare in a loop takes a value from outside of
     /// it from a register, instead of computing it again.
     keep_loop_bound: bool,
+    /// greent patch: see `place.rs`.
+    places: place::Places,
     /// greent patch: the `hoist_large_constants` setting, on aarch64.
     hoist_large_constants: bool,
     /// greent patch: adds a constant after a zero-extension, on x86_64.
@@ -860,6 +863,7 @@ impl<'a> EgraphPass<'a> {
             cfg,
             enable_licm,
             keep_loop_bound,
+            places: Default::default(),
             hoist_large_constants,
             wide_sums,
             wide_shifts,
@@ -1085,7 +1089,8 @@ impl<'a> EgraphPass<'a> {
                     // inserted (recursively performing this work for
                     // any nodes the optimization rules produce).
                     let inst = NewOrExistingInst::Existing(inst);
-                    ctx.insert_pure_enode(inst);
+                    let value = ctx.insert_pure_enode(inst);
+                    self.places.add(block, value);
                     // We've now rewritten all uses, or will when we
                     // see them, and the instruction exists as a pure
                     // enode in the eclass, so we can remove it.
@@ -1358,6 +1363,7 @@ impl<'a> EgraphPass<'a> {
             self.ctrl_plane,
             self.enable_licm,
             self.keep_loop_bound,
+            &self.places,
         );
         elaborator.elaborate();
 

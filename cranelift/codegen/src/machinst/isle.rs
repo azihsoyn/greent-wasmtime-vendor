@@ -198,6 +198,12 @@ macro_rules! isle_lower_prelude_methods {
         }
 
         #[inline]
+        fn upper_bits_unused(&mut self, inst: Inst) -> bool {
+            let results = self.lower_ctx.dfg().inst_results(inst);
+            self.lower_ctx.upper_bits_unused(results[0])
+        }
+
+        #[inline]
         fn first_result(&mut self, inst: Inst) -> Option<Value> {
             self.lower_ctx.dfg().inst_results(inst).first().copied()
         }

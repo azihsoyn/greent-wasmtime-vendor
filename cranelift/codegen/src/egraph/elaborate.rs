@@ -15,6 +15,7 @@ use crate::{FxHashMap, FxHashSet};
 use alloc::vec::Vec;
 use cranelift_control::ControlPlane;
 use cranelift_entity::{EntitySet, SecondaryMap, packed_option::ReservedValue};
+use super::place::{Checks, Places, mark_needed};
 use smallvec::{SmallVec, smallvec};
 
 pub(crate) struct Elaborator<'a> {
@@ -101,6 +102,11 @@ pub(crate) struct Elaborator<'a> {
     licm_blocked: Option<SecondaryMap<Loop, bool>>,
     /// greent patch: the loops where `keep_value` applies.
     kept: KeptValues,
+    /// greent patch: see `place.rs`.
+    places: &'a Places,
+    checks: Checks,
+    /// What the blocks up to the end of a row of checks need.
+    needed: SecondaryMap<Value, bool>,
 }
 
 /// greent patch: the loops where a value stays in a register instead of being
@@ -202,7 +208,9 @@ impl<'a> Elaborator<'a> {
         ctrl_plane: &'a mut ControlPlane,
         enable_licm: bool,
         keep_loop_bound: bool,
+        places: &'a Places,
     ) -> Self {
+        let checks = Checks::new(func);
         let num_values = func.dfg.num_values();
         let mut value_to_best_value =
             SecondaryMap::with_default(BestEntry(Cost::infinity(), Value::reserved_value()));
@@ -227,6 +235,9 @@ impl<'a> Elaborator<'a> {
             enable_licm,
             licm_blocked: None,
             kept: KeptValues::default(),
+            places,
+            checks,
+            needed: SecondaryMap::with_default(false),
         }
         .with_kept_values(keep_loop_bound)
         .with_licm_limit()
@@ -956,6 +967,19 @@ impl<'a> Elaborator<'a> {
         trace!("elaborate_block: block {}", block);
         self.start_block(idom, block);
 
+        // greent patch: the first of a row of checks (`place.rs`).
+        if self.checks.next[block].is_some() && !self.checks.follows[block] {
+            let (best, computed) = (&self.value_to_best_value, &self.value_to_elaborated_value);
+            mark_needed(
+                self.func,
+                &self.checks,
+                block,
+                &mut self.needed,
+                |v| best[v].1,
+                |v| computed.get(&NullCtx, &v).is_some(),
+            );
+        }
+
         // Iterate over the side-effecting skeleton using the linked
         // list in Layout. We will insert instructions that are
         // elaborated *before* `inst`, so we can always use its
@@ -974,6 +998,9 @@ impl<'a> Elaborator<'a> {
             // must remain contiguous at the end of the block.
             if self.func.dfg.insts[inst].opcode().is_branch() && first_branch == None {
                 first_branch = Some(inst);
+                if self.checks.next[block].is_some() {
+                    self.elaborate_in_place(block, inst);
+                }
             }
 
             // Determine where elaboration inserts insts.
@@ -1022,6 +1049,21 @@ impl<'a> Elaborator<'a> {
             }
 
             next_inst = self.func.layout.next_inst(inst);
+        }
+    }
+
+    /// greent patch: computes what the program computes in `block` and needs
+    /// after the check at its end (`place.rs`).
+    fn elaborate_in_place(&mut self, block: Block, before: Inst) {
+        for i in self.places.of(block) {
+            let value = self.places.value(i);
+            let best = self.value_to_best_value[value].1;
+            if self.needed[best]
+                && !self.remat_values.contains(&best)
+                && self.value_to_elaborated_value.get(&NullCtx, &best).is_none()
+            {
+                self.elaborate_eclass_use(value, before);
+            }
         }
     }
 

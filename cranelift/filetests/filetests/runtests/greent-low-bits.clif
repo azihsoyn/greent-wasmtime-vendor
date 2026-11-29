@@ -1,0 +1,108 @@
+; greent patch: values of which only the low 32 bits are used (`low_bits.rs`).
+test interpret
+test run
+set opt_level=speed
+target aarch64
+target x86_64
+
+function %sum(i32, i32, i64) -> i32 {
+block0(v0: i32, v1: i32, v2: i64):
+    v3 = uextend.i64 v0
+    v101 = iconst.i32 7
+    v4 = rotr v1, v101
+    v5 = uextend.i64 v4
+    v6 = iadd v3, v5
+    v7 = iadd v6, v2
+    v8 = iconst.i64 0xffff_ffff
+    v9 = band v7, v8
+    v10 = bxor v9, v2
+    v11 = ireduce.i32 v10
+    return v11
+}
+; run: %sum(1, 128, 0xffff_ffff_0000_0002) == 6
+; run: %sum(-1, 0, 0x1234_5678_0000_0000) == -1
+
+; The upper half of a sum is compared, shifted down, extended or divided.
+function %upper(i32, i64) -> i64 {
+block0(v0: i32, v1: i64):
+    v2 = iconst.i64 0xffff_ffff
+    v3 = iadd v1, v1
+    v4 = band v3, v2
+    v5 = uextend.i64 v0
+    v102 = iconst.i64 1
+    v6 = ushr v4, v102
+    v103 = iconst.i64 3
+    v7 = udiv v5, v103
+    v8 = iadd v6, v7
+    return v8
+}
+; run: %upper(-1, 0x7fff_ffff_ffff_ffff) == 0xd555_5554
+
+function %condition(i64, i32, i32) -> i32 {
+block0(v0: i64, v1: i32, v2: i32):
+    v3 = iconst.i64 0xffff_ffff
+    v4 = iadd v0, v0
+    v5 = band v4, v3
+    v6 = uextend.i64 v1
+    v7 = uextend.i64 v2
+    v8 = select v5, v6, v7
+    v9 = ireduce.i32 v8
+    return v9
+}
+; run: %condition(0x8000_0000, 1, 2) == 2
+; run: %condition(0x4000_0000, 1, 2) == 1
+
+; The sum goes round a loop; only its low half leaves it.
+function %loop(i64, i32) -> i32 {
+block0(v0: i64, v1: i32):
+    v2 = iconst.i64 0xffff_ffff
+    jump block1(v0, v1)
+block1(v3: i64, v4: i32):
+    v5 = uextend.i64 v4
+    v6 = imul v3, v5
+    v7 = iadd v6, v3
+    v8 = band v7, v2
+    v104 = iconst.i32 -1
+    v9 = iadd v4, v104
+    brif v9, block1(v8, v9), block2
+block2:
+    v10 = ireduce.i32 v8
+    return v10
+}
+; run: %loop(0xffff_ffff_0000_0003, 3) == 72
+
+; The same, but the whole value decides when to stop.
+function %loop_upper(i64, i32) -> i64 {
+block0(v0: i64, v1: i32):
+    v2 = iconst.i64 0xffff_ffff
+    v11 = uextend.i64 v1
+    jump block1(v0)
+block1(v3: i64):
+    v7 = iadd v3, v11
+    v8 = band v7, v2
+    v12 = iconst.i64 0x8000_0000
+    v9 = icmp ult v8, v12
+    brif v9, block1(v8), block2
+block2:
+    return v8
+}
+; run: %loop_upper(0xffff_ffff_0000_0000, 0x3000_0000) == 0x9000_0000
+
+function %store(i64, i32) -> i64 {
+    ss0 = explicit_slot 16
+block0(v0: i64, v1: i32):
+    v2 = iconst.i64 0xffff_ffff
+    v3 = uextend.i64 v1
+    v4 = iadd v0, v3
+    v5 = band v4, v2
+    v6 = stack_addr.i64 ss0
+    v7 = iconst.i64 0
+    store v7, v6+8
+    store v5, v6
+    istore32 v5, v6+8
+    v8 = load.i64 v6
+    v9 = load.i64 v6+8
+    v10 = iadd v8, v9
+    return v10
+}
+; run: %store(0xffff_ffff_0000_0001, 1) == 4

@@ -201,6 +201,9 @@ pub struct Lower<'func, I: VCodeInst> {
     /// See doc comment on `ValueUseState` for more details.
     value_ir_uses: SecondaryMap<Value, ValueUseState>,
 
+    /// greent patch: see `low_bits.rs`.
+    upper_bits_used: Option<SecondaryMap<Value, bool>>,
+
     /// greent patch: the values that more than one operand names. Unlike
     /// `ValueUseState::Multiple` this doesn't spread to the operands of an
     /// instruction whose result is used more than once.
@@ -515,6 +518,7 @@ impl<'func, I: VCodeInst> Lower<'func, I> {
             block_end_colors,
             side_effect_inst_entry_colors,
             value_ir_uses,
+            upper_bits_used: crate::low_bits::upper_bits_used(f),
             multiple_direct_uses,
             value_lowered_uses: SecondaryMap::default(),
             edge_sunk: FxHashMap::default(),
@@ -1463,6 +1467,12 @@ impl<'func, I: VCodeInst> Lower<'func, I> {
     fn value_use_state(&self, val: Value) -> ValueUseState {
         let val = map_to_first_result(self.f, val);
         self.value_ir_uses[val]
+    }
+
+    /// greent patch: whether nothing uses the upper 32 bits of a 64-bit
+    /// integer (`low_bits.rs`).
+    pub fn upper_bits_unused(&self, val: Value) -> bool {
+        self.upper_bits_used.as_ref().is_some_and(|used| !used[val])
     }
 
     pub fn value_is_unused(&self, val: Value) -> bool {
