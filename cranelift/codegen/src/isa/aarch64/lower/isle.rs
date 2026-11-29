@@ -369,6 +369,28 @@ impl Context for IsleContext<'_, '_, MInst, AArch64Backend> {
         }
     }
 
+    /// greent patch: see `shift_used_once` in inst.isle.
+    fn shift_used_once(&mut self, ty: Type, val: Value) -> Option<ShiftOpAndAmt> {
+        if !matches!(ty, I32 | I64) || !shift_logic_enabled() {
+            return None;
+        }
+        let (opcode, _, amt) = self.shift_by_const(val)?;
+        let mask = u64::from(ty.bits()) - 1;
+        let (op, amt) = match opcode {
+            Opcode::Rotl => (ShiftOp::ROR, amt.wrapping_neg()),
+            Opcode::Rotr => (ShiftOp::ROR, amt),
+            Opcode::Ushr => (ShiftOp::LSR, amt),
+            Opcode::Sshr => (ShiftOp::ASR, amt),
+            _ => return None,
+        };
+        let amt = ShiftOpShiftImm::maybe_from_shift(amt & mask)?;
+        Some(ShiftOpAndAmt::new(op, amt))
+    }
+
+    fn shift_used_once_src(&mut self, val: Value) -> Option<Value> {
+        Some(self.shift_by_const(val)?.1)
+    }
+
     fn ashr_from_u64(&mut self, ty: Type, n: u64) -> Option<ShiftOpAndAmt> {
         let shiftimm = ShiftOpShiftImm::maybe_from_shift(n)?;
         let shiftee_bits = ty_bits(ty);
@@ -982,6 +1004,33 @@ impl Context for IsleContext<'_, '_, MInst, AArch64Backend> {
     fn is_pic(&mut self) -> bool {
         self.backend.flags.is_pic()
     }
+}
+
+impl IsleContext<'_, '_, MInst, AArch64Backend> {
+    /// greent patch: the opcode, the shifted value and the constant amount of
+    /// the instruction that defines `val`, when one operand alone names `val`.
+    fn shift_by_const(&self, val: Value) -> Option<(Opcode, Value, u64)> {
+        if !self.lower_ctx.has_one_direct_use(val) {
+            return None;
+        }
+        let (inst, _) = self.lower_ctx.get_value_as_source_or_const(val).inst.as_inst()?;
+        let InstructionData::Binary { opcode, args } = *self.lower_ctx.data(inst) else {
+            return None;
+        };
+        let amt = self.lower_ctx.get_value_as_source_or_const(args[1]).constant?;
+        Some((opcode, args[0], amt))
+    }
+}
+
+#[cfg(feature = "std")]
+fn shift_logic_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_SHIFT_LOGIC").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn shift_logic_enabled() -> bool {
+    true
 }
 
 /// greent patch: instructions to get `v` (masked to `ty`) into a register for a
