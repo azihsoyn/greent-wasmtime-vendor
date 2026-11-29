@@ -20,6 +20,11 @@ macro_rules! foreach_builtin_function {
             // Grows `table` by `delta` elements, returning the destination
             // address that new elements should be written at.
             table_grow(vmctx: vmctx, table: u32, delta: u64) -> pointer;
+            // greent patch: grows the shared `table` by `delta` elements set
+            // to `init` (a function reference's address or a GC reference,
+            // zero-extended) before other threads can see them, returning the
+            // old size; for the pinned store context.
+            table_grow_shared(vmctx: vmctx, table: u32, delta: u64, init: u64) -> pointer;
             // Returns an index for wasm's `memory.atomic.notify` instruction.
             #[cfg(feature = "threads")]
             memory_atomic_notify(vmctx: vmctx, memory: u32, addr: u64, count: u32) -> u64;
@@ -30,7 +35,7 @@ macro_rules! foreach_builtin_function {
             #[cfg(feature = "threads")]
             memory_atomic_wait64(vmctx: vmctx, memory: u32, addr: u64, expected: u64, timeout: u64) -> u64;
             // Waiter queues (shared-everything-threads). A queue is passed as
-            // its raw i31-tagged reference, a location as a checked address.
+            // its raw GC reference, a location as a checked address.
             #[cfg(feature = "threads")]
             waitqueue_new(vmctx: vmctx) -> u64;
             #[cfg(feature = "threads")]
@@ -431,6 +436,7 @@ impl BuiltinFunctionIndex {
             // Growth-related functions return -2 as a sentinel.
             (@get memory_grow pointer) => (TrapSentinel::NegativeTwo);
             (@get table_grow pointer) => (TrapSentinel::NegativeTwo);
+            (@get table_grow_shared pointer) => (TrapSentinel::NegativeTwo);
 
             // Atomics-related functions return a negative value to indicate a trap.
             (@get memory_atomic_notify u64) => (TrapSentinel::Negative);

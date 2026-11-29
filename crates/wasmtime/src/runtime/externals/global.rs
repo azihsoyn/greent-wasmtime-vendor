@@ -254,7 +254,7 @@ impl Global {
 
                         HeapType::None | HeapType::NoWaitqueue => Ref::Any(None),
 
-                        // The host sees a waitqueue as the i31 key it is.
+                        // The host sees a waitqueue as an `AnyRef`.
                         HeapType::Waitqueue => definition
                             .as_gc_ref()
                             .map(|r| Unrooted::<AnyRef>::new(store, r))

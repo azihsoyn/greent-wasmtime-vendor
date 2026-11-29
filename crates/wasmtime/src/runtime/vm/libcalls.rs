@@ -58,7 +58,6 @@ use crate::bail_bug;
 use crate::prelude::*;
 use crate::rr::{self, Growable};
 use crate::runtime::store::{Asyncness, InstanceId, StoreOpaque};
-#[cfg(feature = "gc")]
 use crate::runtime::vm::VMGcRef;
 #[cfg(all(feature = "gc", feature = "stack-switching"))]
 use crate::runtime::vm::provenance::VmPtr;
@@ -443,6 +442,20 @@ unsafe fn table_grow(
     delta: u64,
 ) -> Result<TableGrowResult> {
     let defined_table_index = DefinedTableIndex::from_u32(defined_table_index);
+    // greent patch: with the pinned store context, wasm grows shared tables
+    // with `table_grow_shared`, except tables of continuations, which have no
+    // room taken up front: growing would move their elements while threads of
+    // other stores read them, so it fails instead, which `table.grow` may.
+    if store.engine().tunables().pinned_store_context
+        && let Some(vmctx) = store.pinned_host_vmctx
+    {
+        // SAFETY: the vmctx is of the instance that called this libcall.
+        let caller = unsafe { vm::Instance::from_vmctx(vmctx.as_non_null()).as_ref() };
+        let module = caller.env_module();
+        if module.tables[module.table_index(defined_table_index)].shared {
+            return Ok(TableGrowResult(None));
+        }
+    }
     let object = Growable::Table(instance, defined_table_index);
     let growth = match store.rr_growth_begin(object, delta)? {
         // Replay fails the growth without attempting it, as it failed when
@@ -524,6 +537,72 @@ unsafe fn table_grow(
     // cannot fail. Call hooks being explicitly disabled as part of
     // `TableGrowResult` is part of that.
     Ok(TableGrowResult(result.map(AllocationSize)))
+}
+
+/// greent patch: one shared table grows at a time, in any store.
+static SHARED_TABLE_GROWTH: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
+
+/// greent patch: implementation of `table.grow` on a shared table with the
+/// pinned store context. Threads of other stores may read the table at any
+/// time, so the new elements get `init` before the table's size in its
+/// `VMTableDefinition` covers them, and the size is stored with release
+/// ordering. The table took its room when it was created
+/// (`SHARED_TABLE_ROOM`), so its elements do not move.
+unsafe fn table_grow_shared(
+    store: &mut dyn VMStore,
+    _instance: InstanceId,
+    defined_table_index: u32,
+    delta: u64,
+    init: u64,
+) -> Result<TableGrowResult> {
+    use crate::runtime::vm::{TableElementType, VMFuncRef};
+    use core::pin::Pin;
+    use core::ptr::NonNull;
+    let index = DefinedTableIndex::from_u32(defined_table_index);
+    let vmctx = store
+        .pinned_host_vmctx
+        .expect("set by enter_host_from_wasm with the pinned store context");
+    let _growth = SHARED_TABLE_GROWTH.lock();
+    // SAFETY: the vmctx is of the instance defining the table, which
+    // outlives this call. Every store reaches its shared tables through
+    // `table_grow_shared`, under the lock, to change them; the instance's
+    // other state is not touched.
+    let mut instance = unsafe {
+        Pin::new_unchecked(vm::Instance::from_vmctx(vmctx.as_non_null()).as_mut())
+    };
+    // As for shared memories, the store's resource limiter is not asked: it
+    // could suspend this thread while it holds the lock.
+    let table = instance.as_mut().get_defined_table_mut(index);
+    let Some(new_size) = vm::assert_ready(table.grow_check(None, delta))? else {
+        return Ok(TableGrowResult(None));
+    };
+    // SAFETY: the new elements are filled in below, before they are published.
+    let Some(old_size) = (unsafe { table.grow_unchecked(None, new_size)? }) else {
+        return Ok(TableGrowResult(None));
+    };
+    let start = u64::try_from(old_size).unwrap();
+    match table.element_type() {
+        TableElementType::Func => {
+            let init = NonNull::new(usize::try_from(init).unwrap() as *mut VMFuncRef);
+            table.fill_func(start, init, delta)?;
+        }
+        TableElementType::GcRef => {
+            let init = VMGcRef::from_raw_u32(u32::try_from(init).unwrap());
+            table.fill_gc_ref(store.optional_gc_store_mut(), start, init.as_ref(), delta)?;
+        }
+        TableElementType::Cont => unreachable!("continuation tables take no room up front"),
+    }
+    let def = table.vmtable();
+    let ptr = instance.table_ptr(index);
+    // SAFETY: the instance's `VMTableDefinition`; the base did not move, and
+    // other threads read the size without the lock.
+    unsafe {
+        debug_assert_eq!(ptr.as_ref().base, def.base);
+        let current = &raw mut (*ptr.as_ptr()).current_elements;
+        core::sync::atomic::AtomicUsize::from_ptr(current)
+            .store(def.current_elements, core::sync::atomic::Ordering::Release);
+    }
+    Ok(TableGrowResult(Some(AllocationSize(old_size))))
 }
 
 fn passive_elem_segment_len(
@@ -901,10 +980,43 @@ fn memory_atomic_notify(
     count: u32,
 ) -> Result<u32, Trap> {
     let memory = DefinedMemoryIndex::from_u32(memory_index);
+    if let Some(shared) = callers_shared_memory(store, memory) {
+        // greent patch: waiters of a store with a parker are parked there.
+        if let Some(parker) = &store.waitqueue_parker {
+            let key = memory_wait_key(shared.atomic_addr(addr_index, 4)?);
+            return Ok(parker.notify(key, count));
+        }
+        return shared.atomic_notify(addr_index, count);
+    }
     store
         .instance_mut(instance)
         .get_defined_memory_mut(memory)
         .atomic_notify(addr_index, count)
+}
+
+/// greent patch: a parker's key for a wait on the shared memory atomic at
+/// `addr`: its host address with the top bit set, which no waitqueue key
+/// (an i31) has.
+fn memory_wait_key(addr: *mut u8) -> u64 {
+    addr as u64 | 1 << 63
+}
+
+/// greent patch: the calling instance's memory `memory` if it is shared, with
+/// `pinned_store_context`. The instance may be another store's, so it is only
+/// reached through `&`, which is enough for a shared memory (as in
+/// `memory_grow`); an unshared memory's instance is never another store's.
+fn callers_shared_memory<'a>(
+    store: &mut dyn VMStore,
+    memory: DefinedMemoryIndex,
+) -> Option<&'a crate::runtime::vm::SharedMemory> {
+    if !store.engine().tunables().pinned_store_context {
+        return None;
+    }
+    let vmctx = store.pinned_host_vmctx?;
+    // SAFETY: the vmctx is of the instance that called this libcall, which
+    // outlives the call.
+    let instance = unsafe { vm::Instance::from_vmctx(vmctx.as_non_null()).as_ref() };
+    instance.defined_shared_memory(memory)
 }
 
 // Implementation of `memory.atomic.wait32` for locally defined memories.
@@ -916,9 +1028,30 @@ fn memory_atomic_wait32(
     addr_index: u64,
     expected: u32,
     timeout: u64,
-) -> Result<u32, Trap> {
+) -> Result<u32> {
     let timeout = (timeout as i64 >= 0).then(|| Duration::from_nanos(timeout));
     let memory = DefinedMemoryIndex::from_u32(memory_index);
+    let hook = store.blocking_hook.clone();
+    let _blocking = hook.as_deref().map(Blocking::new);
+    if let Some(shared) = callers_shared_memory(store, memory) {
+        // greent patch: a store with a parker parks the wait there (keyed by
+        // the address) instead of blocking its OS thread.
+        if let Some(parker) = store.waitqueue_parker.clone() {
+            let addr = shared.atomic_addr(addr_index, 4)?;
+            // SAFETY: checked above; the memory outlives the wait, which reads
+            // it only before parking.
+            let atomic: &'static AtomicU32 = unsafe { AtomicU32::from_ptr(addr.cast()) };
+            let expected = expected.to_le();
+            let still_expected = move || atomic.load(SeqCst) == expected;
+            let key = memory_wait_key(addr);
+            drop(_blocking);
+            return block_on!(store, async move |_store, _asyncness| {
+                parker.wait(key, Box::new(still_expected), timeout).await
+            })
+            .and_then(|r| r);
+        }
+        return Ok(shared.atomic_wait32(addr_index, expected, timeout)? as u32);
+    }
     Ok(store
         .instance_mut(instance)
         .get_defined_memory_mut(memory)
@@ -934,19 +1067,121 @@ fn memory_atomic_wait64(
     addr_index: u64,
     expected: u64,
     timeout: u64,
-) -> Result<u32, Trap> {
+) -> Result<u32> {
     let timeout = (timeout as i64 >= 0).then(|| Duration::from_nanos(timeout));
     let memory = DefinedMemoryIndex::from_u32(memory_index);
+    let hook = store.blocking_hook.clone();
+    let _blocking = hook.as_deref().map(Blocking::new);
+    if let Some(shared) = callers_shared_memory(store, memory) {
+        // greent patch: a store with a parker parks the wait there (keyed by
+        // the address) instead of blocking its OS thread.
+        if let Some(parker) = store.waitqueue_parker.clone() {
+            let addr = shared.atomic_addr(addr_index, 8)?;
+            // SAFETY: checked above; the memory outlives the wait, which reads
+            // it only before parking.
+            let atomic: &'static AtomicU64 = unsafe { AtomicU64::from_ptr(addr.cast()) };
+            let expected = expected.to_le();
+            let still_expected = move || atomic.load(SeqCst) == expected;
+            let key = memory_wait_key(addr);
+            drop(_blocking);
+            return block_on!(store, async move |_store, _asyncness| {
+                parker.wait(key, Box::new(still_expected), timeout).await
+            })
+            .and_then(|r| r);
+        }
+        return Ok(shared.atomic_wait64(addr_index, expected, timeout)? as u32);
+    }
     Ok(store
         .instance_mut(instance)
         .get_defined_memory_mut(memory)
         .atomic_wait64(addr_index, expected, timeout)? as u32)
 }
 
-// `waitqueue.new` (shared-everything-threads).
+/// greent patch: tells a `BlockingHook` that a wait blocks, and on drop
+/// (also when the wait traps) that it is over.
 #[cfg(feature = "threads")]
-fn waitqueue_new(_store: &mut dyn VMStore, _instance: InstanceId) -> Result<u32, Trap> {
-    crate::runtime::vm::waitqueue::new_raw()
+struct Blocking<'a>(&'a dyn crate::BlockingHook);
+
+#[cfg(feature = "threads")]
+impl<'a> Blocking<'a> {
+    fn new(hook: &'a dyn crate::BlockingHook) -> Self {
+        hook.blocking();
+        Blocking(hook)
+    }
+}
+
+#[cfg(feature = "threads")]
+impl Drop for Blocking<'_> {
+    fn drop(&mut self) {
+        self.0.unblocked();
+    }
+}
+
+// `waitqueue.new` (shared-everything-threads): a queue object in the GC heap,
+// with a key that goes back to the pool once nothing refers to the queue.
+#[cfg(feature = "threads")]
+fn waitqueue_new(store: &mut dyn VMStore, _instance: InstanceId) -> Result<u32> {
+    use crate::runtime::vm::waitqueue;
+    let key = waitqueue::take_key()?;
+    let result = alloc_waitqueue(store, key);
+    if result.is_err() {
+        waitqueue::give_back_key(key);
+    }
+    result
+}
+
+#[cfg(all(feature = "threads", feature = "gc"))]
+fn alloc_waitqueue(store: &mut dyn VMStore, key: u32) -> Result<u32> {
+    // Fast path: when the GC store already exists, try to allocate directly to
+    // skip the async/fiber machinery.
+    let opaque = &mut **store;
+    if let Some(gc_store) = opaque.try_gc_store_mut() {
+        if let Ok(gc_ref) = gc_store.gc_heap.get_mut().alloc_waitqueue(key)? {
+            return Ok(gc_store.expose_gc_ref_to_wasm(gc_ref)?.get());
+        }
+    }
+
+    let (mut limiter, store) = store.resource_limiter_and_store_opaque();
+    block_on!(store, async |store, asyncness| {
+        let gc_ref = store
+            .retry_after_gc_async(limiter.as_mut(), (), asyncness, |store, ()| {
+                store
+                    .unwrap_gc_store_mut()
+                    .gc_heap
+                    .get_mut()
+                    .alloc_waitqueue(key)?
+                    .map_err(|bytes_needed| crate::GcHeapOutOfMemory::new((), bytes_needed).into())
+            })
+            .await?;
+
+        Ok(store.unwrap_gc_store_mut().expose_gc_ref_to_wasm(gc_ref)?.get())
+    })?
+}
+
+#[cfg(all(feature = "threads", not(feature = "gc")))]
+fn alloc_waitqueue(_store: &mut dyn VMStore, _key: u32) -> Result<u32> {
+    bail!("waitqueues need the `gc` feature")
+}
+
+// The key of the queue `raw`, trapping on null.
+#[cfg(feature = "threads")]
+fn waitqueue_key(store: &mut dyn VMStore, raw: u32) -> Result<u64> {
+    #[cfg(feature = "gc")]
+    {
+        let Some(gc_ref) = VMGcRef::from_raw_u32(raw) else {
+            return Err(Trap::NullReference.into());
+        };
+        let key = store.unwrap_gc_store().gc_heap.get().waitqueue_key(&gc_ref)?;
+        Ok(u64::from(key))
+    }
+    #[cfg(not(feature = "gc"))]
+    {
+        let _ = store;
+        if raw == 0 {
+            return Err(Trap::NullReference.into());
+        }
+        bail!("waitqueues need the `gc` feature")
+    }
 }
 
 // `waitqueue.notify`.
@@ -956,8 +1191,8 @@ fn waitqueue_notify(
     _instance: InstanceId,
     queue: u32,
     count: u32,
-) -> Result<u32, Trap> {
-    let key = crate::runtime::vm::waitqueue::key(queue)?;
+) -> Result<u32> {
+    let key = waitqueue_key(store, queue)?;
     Ok(match &store.waitqueue_parker {
         Some(parker) => parker.notify(key, count),
         None => crate::runtime::vm::waitqueue::notify_blocking(key, count),
@@ -1003,9 +1238,15 @@ fn waitqueue_wait(
     timeout: u64,
 ) -> Result<u32> {
     use crate::runtime::vm::waitqueue;
-    let key = waitqueue::key(queue)?;
+    let key = waitqueue_key(store, queue)?;
+    // The frame waiting does not keep the queue alive, so a collection during
+    // the wait may find it dead: keep its key from being reused until the
+    // wait ends.
+    let _waiting = waitqueue::Waiting::new(u32::try_from(key).unwrap());
     let timeout = (timeout as i64 >= 0).then(|| Duration::from_nanos(timeout));
     let Some(parker) = store.waitqueue_parker.clone() else {
+        let hook = store.blocking_hook.clone();
+        let _blocking = hook.as_deref().map(Blocking::new);
         return Ok(waitqueue::wait_blocking(key, still_expected, timeout));
     };
     block_on!(store, async move |_store, _asyncness| {
