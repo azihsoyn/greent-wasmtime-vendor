@@ -209,6 +209,15 @@ fn run_wast(test: &WastTest, config: WastConfig) -> wasmtime::Result<()> {
     // The test's configuration goes last so the test has the final say.
     test_config.apply(&mut opts)?;
     let mut cfg = opts.config(None)?;
+    // greent patch: run the suite with the store context in the pinned register.
+    if std::env::var_os("GREENT_WAST_PINNED").is_some()
+        && matches!(config.compiler, Compiler::CraneliftNative)
+    {
+        cfg.pinned_store_context(true);
+    }
+    if std::env::var_os("GREENT_WAST_NO_LAZY").is_some() {
+        cfg.table_lazy_init(false);
+    }
 
     let mut engines = vec![(Engine::new(&cfg), "default")];
 
