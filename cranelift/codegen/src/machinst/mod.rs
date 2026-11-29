@@ -274,6 +274,7 @@ pub mod isle;
 
 pub mod lower;
 pub use lower::*;
+pub(crate) mod full_table;
 mod rename_moves;
 mod slot_copies;
 pub mod vcode;

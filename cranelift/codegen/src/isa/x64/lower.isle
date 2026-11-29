@@ -3877,6 +3877,14 @@
               (cmove ty (CC.B) idx_reg size_reg))))
       (emit_side_effect (jmp_table_seq ty clamped_idx default_target jt_targets))))
 
+;; greent patch: no bounds check for an index that comes from a byte.
+(rule 1 (lower_branch (br_table idx _) targets @ (jump_table_targets default_target _))
+      (if-let byte (full_table_index idx targets))
+      (emit_side_effect (jmp_table_seq $I32
+                          (extend_to_gpr byte $I64 (ExtendKind.Zero))
+                          default_target
+                          (full_table_targets idx targets))))
+
 ;; Rules for `select_spectre_guard` ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (rule (lower (select_spectre_guard _ cond x y))

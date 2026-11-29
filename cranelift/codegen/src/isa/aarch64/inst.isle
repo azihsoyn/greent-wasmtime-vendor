@@ -1032,7 +1032,9 @@
         (targets BoxVecMachLabel)
         (ridx Reg)
         (rtmp1 WritableReg)
-        (rtmp2 WritableReg))
+        (rtmp2 WritableReg)
+        ;; greent patch: whether the index can be outside of the table.
+        (check bool))
 
        ;; Load an inline symbol reference.
        (LoadExtNameGot
@@ -5912,7 +5914,15 @@
       (let ((rtmp1 WritableReg (temp_writable_reg $I64))
             (rtmp2 WritableReg (temp_writable_reg $I64)))
        (ConsumesFlags.ConsumesFlagsSideEffect
-        (MInst.JTSequence default targets ridx rtmp1 rtmp2))))
+        (MInst.JTSequence default targets ridx rtmp1 rtmp2 true))))
+
+;; greent patch: the same for an index that is always in the table.
+(decl jt_sequence_unchecked (Reg MachLabel BoxVecMachLabel) SideEffectNoResult)
+(rule (jt_sequence_unchecked ridx default targets)
+      (let ((rtmp1 WritableReg (temp_writable_reg $I64))
+            (rtmp2 WritableReg (temp_writable_reg $I64)))
+       (SideEffectNoResult.Inst
+        (MInst.JTSequence default targets ridx rtmp1 rtmp2 false))))
 
 ;; Helpers for emitting `MInst.CondBr` instructions.
 ;; Chainable helper terms: handled via chaining (inlined into specified

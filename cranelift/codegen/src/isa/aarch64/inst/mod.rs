@@ -3088,13 +3088,23 @@ impl Inst {
                 ridx,
                 rtmp1,
                 rtmp2,
-                ..
+                check,
             } => {
                 let ridx = pretty_print_reg(ridx);
                 let rtmp1 = pretty_print_reg(rtmp1.to_reg());
                 let rtmp2 = pretty_print_reg(rtmp2.to_reg());
                 let default_target = BranchTarget::Label(default).pretty_print(0);
                 let num_targets = targets.len();
+                if !check {
+                    return format!(
+                        "adr {rtmp1}, pc+16 ; \
+                         ldrsw {rtmp2}, [{rtmp1}, {ridx}, uxtw #2] ; \
+                         add {rtmp1}, {rtmp1}, {rtmp2} ; \
+                         br {rtmp1} ; \
+                         jt_entries {targets:?} ; \
+                         default {default_target}"
+                    );
+                }
                 format!(
                     "mov {rtmp2}, #{num_targets} ; \
                      csel {rtmp2}, {ridx}, {rtmp2}, lo ; \
