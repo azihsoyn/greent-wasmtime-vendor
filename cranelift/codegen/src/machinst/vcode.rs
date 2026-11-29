@@ -737,6 +737,119 @@ impl<I: VCodeInst> VCode<I> {
     /// Returns the machine code itself, and optionally metadata
     /// and/or a disassembly, as an `EmitResult`. The `VCode` itself
     /// is consumed by the emission process.
+    /// greent patch (threaded dispatch, `GREENT_CRANELIFT_THREADED=post`):
+    /// finds small blocks ending in a jump-table sequence and without
+    /// regalloc edits, and the blocks that jump to them unconditionally, so
+    /// that emission can copy the dispatch into each jumping block.
+    fn threaded_dispatch_copies(
+        &self,
+        regalloc: &regalloc2::Output,
+        ra_edits_per_block: &[u32],
+    ) -> ThreadedDispatch<I> {
+        /// A dispatch block may hold at most this many instructions and
+        /// regalloc edits.
+        const MAX_DISPATCH_INSTS: usize = 24;
+        let mode = threaded_post_mode();
+        let mut out = ThreadedDispatch {
+            dispatches: FxHashMap::default(),
+            jumps: FxHashMap::default(),
+            share_tables: mode == ThreadedPost::Shared,
+            tables: FxHashMap::default(),
+        };
+        if mode == ThreadedPost::Off || !self.debug_value_labels.is_empty() {
+            return out;
+        }
+        for d in 0..self.num_blocks() {
+            let block = BlockIndex::new(d);
+            let range = self.block_ranges.get(d);
+            if block == self.entry
+                || range.is_empty()
+                || range.len() + ra_edits_per_block[d] as usize > MAX_DISPATCH_INSTS
+                || !self.insts[range.end - 1].is_jump_table_seq()
+            {
+                continue;
+            }
+            let simple = range.clone().all(|i| {
+                let inst = &self.insts[i];
+                !inst.is_safepoint()
+                    && !inst.is_args()
+                    && inst.call_type() == CallType::None
+                    && (i + 1 == range.end || inst.is_term() == MachTerminator::None)
+            });
+            if !simple {
+                continue;
+            }
+            // Edits inside the dispatch block are its own (with several
+            // predecessors, regalloc2 puts edge moves on their side), so they
+            // are copied along with the instructions.
+            let mut copies = Vec::with_capacity(range.len() + ra_edits_per_block[d] as usize);
+            let mut srcloc = self.srclocs[range.start];
+            for inst_or_edit in regalloc.block_insts_and_edits(self, block) {
+                let inst = match inst_or_edit {
+                    InstOrEdit::Inst(iix) => {
+                        let i = iix.index();
+                        srcloc = self.srclocs[i];
+                        let mut inst = self.insts[i].clone();
+                        let mut allocs = regalloc.inst_allocs(iix).iter();
+                        inst.get_operands(&mut |reg: &mut Reg, _constraint, _kind, _pos| {
+                            let alloc =
+                                allocs.next().expect("enough allocations for all operands");
+                            if let Some(alloc) = alloc.as_reg() {
+                                *reg = alloc.into();
+                            } else if let Some(alloc) = alloc.as_stack() {
+                                *reg = alloc.into();
+                            }
+                        });
+                        inst
+                    }
+                    InstOrEdit::Edit(Edit::Move { from, to }) => match (from.as_reg(), to.as_reg()) {
+                        (Some(from), Some(to)) => I::gen_move(
+                            Writable::from_reg(Reg::from(to)),
+                            Reg::from(from),
+                            I::canonical_type_for_rc(from.class()),
+                        ),
+                        (Some(from), None) => {
+                            self.abi.gen_spill(to.as_stack().unwrap(), RealReg::from(from))
+                        }
+                        (None, Some(to)) => self.abi.gen_reload(
+                            Writable::from_reg(RealReg::from(to)),
+                            from.as_stack().unwrap(),
+                        ),
+                        (None, None) => {
+                            panic!("regalloc2 should have eliminated stack-to-stack moves!")
+                        }
+                    },
+                };
+                copies.push((inst, srcloc));
+            }
+            out.dispatches.insert(block, copies);
+        }
+        if out.dispatches.is_empty() {
+            return out;
+        }
+        for p in 0..self.num_blocks() {
+            let block = BlockIndex::new(p);
+            let range = self.block_ranges.get(p);
+            if range.is_empty() || !self.insts[range.end - 1].is_uncond_jump() {
+                continue;
+            }
+            if let &[succ] = RegallocFunction::block_succs(self, block) {
+                if succ != block && out.dispatches.contains_key(&succ) {
+                    out.jumps.insert(block, succ);
+                }
+            }
+        }
+        #[cfg(feature = "std")]
+        if threaded_post_debug() {
+            std::eprintln!(
+                "threaded-dispatch(post): {} dispatch blocks, {} copies",
+                out.dispatches.len(),
+                out.jumps.len()
+            );
+        }
+        out
+    }
+
     pub fn emit(
         mut self,
         regalloc: &regalloc2::Output,
@@ -824,6 +937,7 @@ impl<I: VCodeInst> VCode<I> {
         }
 
         let is_forward_edge_cfi_enabled = self.abi.is_forward_edge_cfi_enabled();
+        let mut threaded = self.threaded_dispatch_copies(regalloc, &ra_edits_per_block);
         let mut bb_padding = match flags.bb_padding_log2_minus_one() {
             0 => Vec::new(),
             n => vec![0; 1 << (n - 1)],
@@ -882,6 +996,37 @@ impl<I: VCodeInst> VCode<I> {
                 // post-call debug tag offset they recorded.
                 let _ = state.post_call_debug_tag_offset_mut().take();
                 emit_island_if_needed(buffer, state);
+            };
+
+            // greent patch: emits a dispatch's jump-table sequence, using the
+            // last table emitted for that dispatch when it is behind and
+            // within `adr` range, and otherwise emitting a new table.
+            let emit_shared_jt = |inst: &I,
+                                  dispatch: BlockIndex,
+                                  tables: &mut FxHashMap<BlockIndex, (MachLabel, CodeOffset)>,
+                                  disasm: &mut String,
+                                  buffer: &mut MachBuffers<I>,
+                                  state: &mut I::State| {
+                /// Share a table only this far back (`adr` reaches 1 MiB).
+                const SHARE_RANGE: CodeOffset = (1 << 20) - 4096;
+                if want_disasm {
+                    let mut s = state.clone();
+                    writeln!(disasm, "  {}", inst.pretty_print_inst(&mut s)).unwrap();
+                }
+                let cur = buffer.cur_offset();
+                match tables.get(&dispatch) {
+                    Some(&(label, off)) if cur - off < SHARE_RANGE => {
+                        inst.emit_jump_table_seq(label, true, buffer, &self.emit_info, state);
+                    }
+                    _ => {
+                        let label = buffer.get_label();
+                        if let Some(off) =
+                            inst.emit_jump_table_seq(label, false, buffer, &self.emit_info, state)
+                        {
+                            tables.insert(dispatch, (label, off));
+                        }
+                    }
+                }
             };
 
             // Is this the first block? Emit the prologue directly if so.
@@ -1042,7 +1187,36 @@ impl<I: VCodeInst> VCode<I> {
                         // a return, place an epilogue at this point
                         // (and don't emit the return; the actual
                         // epilogue will contain it).
-                        if self.insts[iix.index()].is_term() == MachTerminator::Ret {
+                        let copy = (iix.index() + 1 == self.block_ranges.get(block.index()).end)
+                            .then(|| threaded.jumps.get(&block))
+                            .flatten();
+                        if let Some(dispatch) = copy {
+                            // greent patch: emit the dispatch block in place
+                            // of the jump to it, with its allocations; the
+                            // edge moves were emitted just before.
+                            for (inst, srcloc) in &threaded.dispatches[dispatch] {
+                                if cur_srcloc != Some(*srcloc) {
+                                    if cur_srcloc.is_some() {
+                                        buffer.end_srcloc();
+                                    }
+                                    buffer.start_srcloc(*srcloc);
+                                    cur_srcloc = Some(*srcloc);
+                                }
+                                if threaded.share_tables && inst.is_jump_table_seq() {
+                                    emit_shared_jt(
+                                        inst,
+                                        *dispatch,
+                                        &mut threaded.tables,
+                                        &mut disasm,
+                                        &mut buffer,
+                                        &mut state,
+                                    );
+                                } else {
+                                    emit_inst(inst, &mut disasm, &mut buffer, &mut state);
+                                }
+                                emit_island_if_needed(&mut buffer, &mut state);
+                            }
+                        } else if self.insts[iix.index()].is_term() == MachTerminator::Ret {
                             log::trace!("emitting epilogue");
                             for inst in self.abi.gen_epilogue() {
                                 do_aux_emit(&inst, &mut disasm, &mut buffer, &mut state);
@@ -1073,12 +1247,28 @@ impl<I: VCodeInst> VCode<I> {
                             log::trace!("emitting: {:?}", self.insts[iix.index()]);
 
                             // Emit the instruction!
-                            emit_inst(
-                                &self.insts[iix.index()],
-                                &mut disasm,
-                                &mut buffer,
-                                &mut state,
-                            );
+                            if threaded.share_tables
+                                && threaded.dispatches.contains_key(&block)
+                                && self.insts[iix.index()].is_jump_table_seq()
+                            {
+                                // greent patch: the dispatch block itself
+                                // shares the table with its copies.
+                                emit_shared_jt(
+                                    &self.insts[iix.index()],
+                                    block,
+                                    &mut threaded.tables,
+                                    &mut disasm,
+                                    &mut buffer,
+                                    &mut state,
+                                );
+                            } else {
+                                emit_inst(
+                                    &self.insts[iix.index()],
+                                    &mut disasm,
+                                    &mut buffer,
+                                    &mut state,
+                                );
+                            }
 
                             // Place post-call tags at the call's return
                             // address, as recorded by the backend while
@@ -2039,4 +2229,52 @@ mod test {
         // With certain versions of Rust, each `HashMap` in `VCodeConstants` occupied at
         // least 48 bytes, making an empty `VCodeConstants` cost 120 bytes.
     }
+}
+
+/// greent patch: dispatch blocks (instructions with their allocations) and
+/// the blocks whose final jump is replaced by a copy of one.
+struct ThreadedDispatch<I> {
+    dispatches: FxHashMap<BlockIndex, Vec<(I, RelSourceLoc)>>,
+    jumps: FxHashMap<BlockIndex, BlockIndex>,
+    /// Whether copies share one jump table (`GREENT_CRANELIFT_THREADED=post-shared`).
+    share_tables: bool,
+    /// The last table emitted for each dispatch block, and its offset.
+    tables: FxHashMap<BlockIndex, (MachLabel, CodeOffset)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ThreadedPost {
+    Off,
+    /// `GREENT_CRANELIFT_THREADED=post`: each copy has its own table.
+    Copies,
+    /// `GREENT_CRANELIFT_THREADED=post-shared`: copies share a table.
+    Shared,
+}
+
+#[cfg(feature = "std")]
+fn threaded_post_mode() -> ThreadedPost {
+    static MODE: std::sync::OnceLock<ThreadedPost> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("GREENT_CRANELIFT_THREADED").as_deref() {
+        Ok("post") => ThreadedPost::Copies,
+        Ok("post-shared") => ThreadedPost::Shared,
+        _ => ThreadedPost::Off,
+    })
+}
+
+#[cfg(not(feature = "std"))]
+fn threaded_post_mode() -> ThreadedPost {
+    ThreadedPost::Off
+}
+
+#[cfg(feature = "std")]
+fn threaded_post_debug() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("GREENT_CRANELIFT_THREADED_DEBUG").is_some_and(|v| v == "1")
+    })
+}
+
+#[cfg(not(feature = "std"))]
+fn threaded_post_debug() -> bool {
+    false
 }

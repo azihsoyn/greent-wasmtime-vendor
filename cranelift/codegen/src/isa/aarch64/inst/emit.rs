@@ -797,6 +797,121 @@ impl EmitInfo {
     }
 }
 
+impl Inst {
+    /// Emits a `JTSequence`. greent patch: with `table = Some((label, true))`
+    /// the sequence uses the table already bound at `label` and emits none;
+    /// with `Some((label, false))` it binds `label` at its inline table and
+    /// returns the table's offset.
+    fn emit_jt_sequence(
+        &self,
+        sink: &mut MachBuffers<Inst>,
+        emit_info: &EmitInfo,
+        state: &mut EmitState,
+        table: Option<(MachLabel, bool)>,
+    ) -> Option<CodeOffset> {
+        let &Inst::JTSequence {
+            ridx,
+            rtmp1,
+            rtmp2,
+            default,
+            ref targets,
+            ..
+        } = self
+        else {
+            unreachable!()
+        };
+        // The default target is stored as the last entry in the
+        // jump table (at index `targets.len()`), and we clamp the
+        // index to that entry when it is out of bounds. This avoids
+        // any conditional branch to the default target: such a
+        // branch would have limited range, and the inline jump
+        // table that follows it can be arbitrarily large.
+        //
+        // The flags are set by a prior comparison of `ridx` against
+        // `targets.len()`; "lo" (unsigned less-than) means in-bounds.
+        let default_index = u64::try_from(targets.len()).unwrap();
+        for inst in Inst::load_constant(rtmp2, default_index) {
+            inst.emit(sink, emit_info, state);
+        }
+        // Clamp the index: in-bounds indices are kept, and
+        // out-of-bounds indices select the default entry. This is
+        // also the Spectre mitigation, since there is no
+        // conditional branch to mispredict.
+        let inst = Inst::CSel {
+            rd: rtmp2,
+            cond: Cond::Lo,
+            rn: ridx,
+            rm: rtmp2.to_reg(),
+        };
+        inst.emit(sink, emit_info, state);
+        // Prevent any data value speculation if spectre mitigations are
+        // enabled.
+        if emit_info.flags.enable_table_access_spectre_mitigation()
+            && emit_info.isa_flags.use_csdb()
+        {
+            Inst::Csdb.emit(sink, emit_info, state);
+        }
+
+        // Load address of jump table: the inline one, four instructions
+        // ahead, or a shared one emitted earlier.
+        match table {
+            Some((label, true)) => {
+                let offset = sink.cur_offset();
+                Inst::Adr { rd: rtmp1, off: 0 }.emit(sink, emit_info, state);
+                sink.use_label_at_offset(offset, label, LabelUse::Adr21);
+            }
+            _ => Inst::Adr { rd: rtmp1, off: 16 }.emit(sink, emit_info, state),
+        }
+        // Load value out of jump table
+        let inst = Inst::SLoad32 {
+            rd: rtmp2,
+            mem: AMode::reg_plus_reg_scaled_extended(
+                rtmp1.to_reg(),
+                rtmp2.to_reg(),
+                ExtendOp::UXTW,
+            ),
+            flags: MemFlagsData::trusted(),
+        };
+        inst.emit(sink, emit_info, state);
+        // Add base of jump table to jump-table-sourced block offset
+        let inst = Inst::AluRRR {
+            alu_op: ALUOp::Add,
+            size: OperandSize::Size64,
+            rd: rtmp1,
+            rn: rtmp1.to_reg(),
+            rm: rtmp2.to_reg(),
+        };
+        inst.emit(sink, emit_info, state);
+        // Branch to computed address. (`targets` here is only used for successor queries
+        // and is not needed for emission.)
+        let inst = Inst::IndirectBr {
+            rn: rtmp1.to_reg(),
+            targets: vec![],
+        };
+        inst.emit(sink, emit_info, state);
+        // Emit jump table (table of 32-bit offsets), with the
+        // default target as the final entry.
+        if let Some((_, true)) = table {
+            return None;
+        }
+        let jt_off = sink.cur_offset();
+        if let Some((label, false)) = table {
+            sink.bind_label(label, state.ctrl_plane_mut());
+        }
+        for &target in targets.iter().chain(core::iter::once(&default)) {
+            let word_off = sink.cur_offset();
+            // off_into_table is an addend here embedded in the label to be later patched
+            // at the end of codegen. The offset is initially relative to this jump table
+            // entry; with the extra addend, it'll be relative to the jump table's start,
+            // after patching.
+            let off_into_table = word_off - jt_off;
+            sink.use_label_at_offset(word_off, target, LabelUse::PCRel32);
+            sink.put4(off_into_table);
+        }
+        table.map(|_| jt_off)
+    }
+}
+
 impl MachInstEmit for Inst {
     type State = EmitState;
     type Info = EmitInfo;
@@ -3656,93 +3771,11 @@ impl MachInstEmit for Inst {
             &Inst::Word8 { data } => {
                 sink.put8(data);
             }
-            &Inst::JTSequence {
-                ridx,
-                rtmp1,
-                rtmp2,
-                default,
-                ref targets,
-                ..
-            } => {
+            &Inst::JTSequence { .. } => {
                 // This sequence is *one* instruction in the vcode, and is expanded only here at
                 // emission time, because we cannot allow the regalloc to insert spills/reloads in
                 // the middle; we depend on hardcoded PC-rel addressing below.
-
-                // The default target is stored as the last entry in the
-                // jump table (at index `targets.len()`), and we clamp the
-                // index to that entry when it is out of bounds. This avoids
-                // any conditional branch to the default target: such a
-                // branch would have limited range, and the inline jump
-                // table that follows it can be arbitrarily large.
-                //
-                // The flags are set by a prior comparison of `ridx` against
-                // `targets.len()`; "lo" (unsigned less-than) means in-bounds.
-                let default_index = u64::try_from(targets.len()).unwrap();
-                for inst in Inst::load_constant(rtmp2, default_index) {
-                    inst.emit(sink, emit_info, state);
-                }
-                // Clamp the index: in-bounds indices are kept, and
-                // out-of-bounds indices select the default entry. This is
-                // also the Spectre mitigation, since there is no
-                // conditional branch to mispredict.
-                let inst = Inst::CSel {
-                    rd: rtmp2,
-                    cond: Cond::Lo,
-                    rn: ridx,
-                    rm: rtmp2.to_reg(),
-                };
-                inst.emit(sink, emit_info, state);
-                // Prevent any data value speculation if spectre mitigations are
-                // enabled.
-                if emit_info.flags.enable_table_access_spectre_mitigation()
-                    && emit_info.isa_flags.use_csdb()
-                {
-                    Inst::Csdb.emit(sink, emit_info, state);
-                }
-
-                // Load address of jump table
-                let inst = Inst::Adr { rd: rtmp1, off: 16 };
-                inst.emit(sink, emit_info, state);
-                // Load value out of jump table
-                let inst = Inst::SLoad32 {
-                    rd: rtmp2,
-                    mem: AMode::reg_plus_reg_scaled_extended(
-                        rtmp1.to_reg(),
-                        rtmp2.to_reg(),
-                        ExtendOp::UXTW,
-                    ),
-                    flags: MemFlagsData::trusted(),
-                };
-                inst.emit(sink, emit_info, state);
-                // Add base of jump table to jump-table-sourced block offset
-                let inst = Inst::AluRRR {
-                    alu_op: ALUOp::Add,
-                    size: OperandSize::Size64,
-                    rd: rtmp1,
-                    rn: rtmp1.to_reg(),
-                    rm: rtmp2.to_reg(),
-                };
-                inst.emit(sink, emit_info, state);
-                // Branch to computed address. (`targets` here is only used for successor queries
-                // and is not needed for emission.)
-                let inst = Inst::IndirectBr {
-                    rn: rtmp1.to_reg(),
-                    targets: vec![],
-                };
-                inst.emit(sink, emit_info, state);
-                // Emit jump table (table of 32-bit offsets), with the
-                // default target as the final entry.
-                let jt_off = sink.cur_offset();
-                for &target in targets.iter().chain(core::iter::once(&default)) {
-                    let word_off = sink.cur_offset();
-                    // off_into_table is an addend here embedded in the label to be later patched
-                    // at the end of codegen. The offset is initially relative to this jump table
-                    // entry; with the extra addend, it'll be relative to the jump table's start,
-                    // after patching.
-                    let off_into_table = word_off - jt_off;
-                    sink.use_label_at_offset(word_off, target, LabelUse::PCRel32);
-                    sink.put4(off_into_table);
-                }
+                self.emit_jt_sequence(sink, emit_info, state, None);
 
                 // Lowering produces an EmitIsland before using a JTSequence, so we can safely
                 // disable the worst-case-size check in this case.
@@ -4205,6 +4238,17 @@ impl MachInstEmit for Inst {
             self,
             end_off - start_off
         );
+    }
+
+    fn emit_jump_table_seq(
+        &self,
+        table: MachLabel,
+        share: bool,
+        sink: &mut MachBuffers<Inst>,
+        emit_info: &Self::Info,
+        state: &mut Self::State,
+    ) -> Option<CodeOffset> {
+        self.emit_jt_sequence(sink, emit_info, state, Some((table, share)))
     }
 
     fn pretty_print_inst(&self, state: &mut Self::State) -> String {
