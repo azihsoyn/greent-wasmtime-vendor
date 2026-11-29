@@ -1,5 +1,6 @@
 pub(crate) mod component_sync_call;
 mod gc;
+pub use gc::AtomicFieldOp;
 pub(crate) mod stack_switching;
 
 use self::gc::Initialized;
@@ -2754,7 +2755,8 @@ impl<'a, 'func, 'module_env> Call<'a, 'func, 'module_env> {
         // Test if a type check is necessary for this table. If this table is a
         // table of typed functions and that type matches `ty_index`, then
         // there's no need to perform a typecheck.
-        match table.ref_type.heap_type {
+        match table.ref_type.heap_type.unshared() {
+            WasmHeapType::Shared(_) => unreachable!("unshared() is never Shared"),
             // Functions do not have a statically known type in the table, a
             // typecheck is required. Fall through to below to perform the
             // actual typecheck.
@@ -3458,6 +3460,30 @@ impl FuncEnvironment<'_> {
         gc::translate_struct_new_default(self, builder, struct_type_index)
     }
 
+    /// greent patch: `struct.atomic.*`.
+    pub fn translate_struct_atomic(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        struct_type_index: TypeIndex,
+        field_index: u32,
+        struct_ref: ir::Value,
+        op: gc::AtomicFieldOp,
+    ) -> WasmResult<Option<ir::Value>> {
+        gc::translate_struct_atomic(self, builder, struct_type_index, field_index, struct_ref, op)
+    }
+
+    /// greent patch: `array.atomic.*`.
+    pub fn translate_array_atomic(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        array_type_index: TypeIndex,
+        array: ir::Value,
+        index: ir::Value,
+        op: gc::AtomicFieldOp,
+    ) -> WasmResult<Option<ir::Value>> {
+        gc::translate_array_atomic(self, builder, array_type_index, array, index, op)
+    }
+
     pub fn translate_struct_get(
         &mut self,
         builder: &mut FunctionBuilder,
@@ -3978,6 +4004,29 @@ impl FuncEnvironment<'_> {
         val: ir::Value,
     ) -> WasmResult<()> {
         self.emit_global_set(builder, global_index, val, Initialized::Yes)
+    }
+
+    /// greent patch: the address, type and memory flags of a mutable `i32` or
+    /// `i64` global, for the shared-everything-threads `global.atomic.*`
+    /// instructions to use machine atomics on. `None` for other globals.
+    pub(crate) fn global_atomic_addr(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        index: GlobalIndex,
+    ) -> Option<(ir::Value, ir::Type, ir::MemFlagsData)> {
+        let global = self.module.globals[index];
+        let ty = match global.wasm_ty {
+            WasmValType::I32 => ir::types::I32,
+            WasmValType::I64 => ir::types::I64,
+            _ => return None,
+        };
+        if !global.mutability {
+            return None;
+        }
+        let (base, offset) = self.get_global_location(&mut builder.cursor(), index);
+        let region = self.global_alias_region(builder.func, index);
+        let flags = ir::MemFlagsData::trusted().with_alias_region(Some(region));
+        Some((builder.ins().iadd_imm_s(base, i64::from(offset)), ty, flags))
     }
 
     /// Helper to translate the `global.set` instruction.

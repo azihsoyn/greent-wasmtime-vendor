@@ -157,7 +157,7 @@ pub fn match_val(store: &mut Store<WastStore>, actual: &Val, expected: &CoreCons
                 bail!("expected an eqref, found {x:?}");
             }
         }
-        (Val::AnyRef(Some(x)), CoreConst::I31Ref) => {
+        (Val::AnyRef(Some(x)), CoreConst::I31Ref | CoreConst::I31RefShared) => {
             if x.unwrap_rooted().is_i31(store)? {
                 Ok(())
             } else {
