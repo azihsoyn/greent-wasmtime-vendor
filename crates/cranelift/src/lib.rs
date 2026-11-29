@@ -237,8 +237,25 @@ fn wasm_call_conv(isa: &dyn TargetIsa, tunables: &Tunables) -> CallConv {
             "The Winch calling convention is only implemented for x86_64 and aarch64"
         );
         CallConv::Winch
+    } else if tunables.external_wasm_abi {
+        // greent patch: the platform's C convention, which other compilers
+        // can generate too.
+        CallConv::SystemV
     } else {
         CallConv::Tail
+    }
+}
+
+/// greent patch: the Cranelift trap code that `clif_trap_to_env_trap` maps
+/// back to `trap`.
+fn env_trap_to_clif(trap: Trap) -> ir::TrapCode {
+    match trap {
+        Trap::StackOverflow => ir::TrapCode::STACK_OVERFLOW,
+        Trap::MemoryOutOfBounds => ir::TrapCode::HEAP_OUT_OF_BOUNDS,
+        Trap::IntegerOverflow => ir::TrapCode::INTEGER_OVERFLOW,
+        Trap::IntegerDivisionByZero => ir::TrapCode::INTEGER_DIVISION_BY_ZERO,
+        Trap::BadConversionToInteger => ir::TrapCode::BAD_CONVERSION_TO_INTEGER,
+        other => ir::TrapCode::unwrap_user(other as u8 + TRAP_OFFSET),
     }
 }
 

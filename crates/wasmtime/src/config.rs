@@ -200,6 +200,8 @@ struct CompilerConfig {
     cache_store: Option<Arc<dyn CacheStore>>,
     clif_dir: Option<std::path::PathBuf>,
     wmemcheck: bool,
+    /// greent patch: see `Config::external_function_compiler`.
+    external: Option<Arc<dyn wasmtime_environ::ExternalFunctionCompiler>>,
 }
 
 #[cfg(any(feature = "cranelift", feature = "winch"))]
@@ -220,6 +222,7 @@ impl CompilerConfig {
             cache_store: None,
             clif_dir: None,
             wmemcheck: false,
+            external: None,
         }
     }
 
@@ -314,6 +317,13 @@ impl Config {
     #[cfg(any(feature = "cranelift", feature = "winch"))]
     pub(crate) fn has_compiler(&self) -> bool {
         self.compiler_config.is_some()
+    }
+
+    /// greent patch: the external compiler's part of the cache key.
+    #[cfg(any(feature = "cranelift", feature = "winch"))]
+    pub(crate) fn external_cache_key(&self) -> Option<String> {
+        let external = self.compiler_config.as_ref()?.external.as_ref()?;
+        Some(external.cache_key())
     }
 
     #[track_caller]
@@ -822,6 +832,26 @@ impl Config {
     /// `VMStoreContext`. Only one instance per store may use them.
     pub fn pinned_store_context(&mut self, enable: bool) -> &mut Self {
         self.tunables.pinned_store_context = Some(enable);
+        self
+    }
+
+    /// greent patch: compile defined wasm functions with `compiler` where it
+    /// can (Cranelift compiles the rest). Wasm functions then use the
+    /// platform's C calling convention.
+    ///
+    /// Cranelift has no tail calls or stack switching in that convention, so
+    /// this also turns off `wasm_tail_call` and `wasm_stack_switching`;
+    /// turning either back on makes `Engine::new` fail. Without signals-based
+    /// traps the external compiler is not used.
+    #[cfg(feature = "cranelift")]
+    pub fn external_function_compiler(
+        &mut self,
+        compiler: Arc<dyn wasmtime_environ::ExternalFunctionCompiler>,
+    ) -> &mut Self {
+        self.compiler_config_mut().external = Some(compiler);
+        self.tunables.external_wasm_abi = Some(true);
+        self.wasm_tail_call(false);
+        self.wasm_features(WasmFeatures::STACK_SWITCHING, false);
         self
     }
 
@@ -2955,6 +2985,20 @@ impl Config {
 
         self.tunables.configure(&mut tunables);
 
+        // greent patch: without signals-based traps Cranelift's stack checks
+        // call a handler, which needs its own calling convention; and the
+        // external compiler needs signals-based traps anyway.
+        if tunables.external_wasm_abi {
+            if !tunables.signals_based_traps {
+                tunables.external_wasm_abi = false;
+            } else {
+                ensure!(
+                    !features.intersects(WasmFeatures::TAIL_CALL | WasmFeatures::STACK_SWITCHING),
+                    "tail calls and stack switching are not supported with an external function compiler"
+                );
+            }
+        }
+
         // greent patch: an instance shared by several stores must not be
         // written while running, and lazy table init writes its tables.
         if tunables.pinned_store_context {
@@ -3412,6 +3456,9 @@ impl Config {
         }
 
         compiler.wmemcheck(self.compiler_config_mut().wmemcheck);
+        if let Some(external) = self.compiler_config_mut().external.clone() {
+            compiler.external_function_compiler(external)?;
+        }
 
         let compiler = compiler.build()?;
 
