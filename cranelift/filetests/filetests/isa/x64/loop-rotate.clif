@@ -1,0 +1,143 @@
+;; greent patch: the loop's last block moves values and jumps back to the
+;; header, so the loop is emitted from the block after its exit test on, and
+;; the exit test comes last. The entry jumps to the header.
+test compile precise-output
+set unwind_info=false
+set opt_level=speed
+target x86_64
+
+function %sum(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    v2 = iconst.i64 0
+    jump block1(v0, v2)
+
+block1(v3: i64, v4: i64):
+    v5 = load.i64 v3
+    brif v5, block2, block3
+
+block2:
+    v6 = iadd v4, v5
+    v7 = iadd v3, v1
+    jump block1(v7, v6)
+
+block3:
+    return v4
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   uninit  %rax
+;   xorq %rax, %rax
+;   jmp     label1
+; block2:
+;   leaq (%rdi, %rsi), %rdi
+;   leaq (%rax, %r10), %rax
+;   jmp     label1
+; block1:
+;   movq (%rdi), %r10
+;   testq %r10, %r10
+;   jnz     label2; j label3
+; block3:
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   xorq %rax, %rax
+;   jmp 0x12
+; block2: ; offset 0xc
+;   addq %rsi, %rdi
+;   addq %r10, %rax
+; block3: ; offset 0x12
+;   movq (%rdi), %r10 ; trap: heap_oob
+;   testq %r10, %r10
+;   jne 0xc
+; block4: ; offset 0x1e
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+;; Nested: both loops are rotated, the inner one within the outer.
+function %nested(i64, i64) -> i64 {
+block0(v0: i64, v1: i64):
+    v2 = iconst.i64 0
+    jump block1(v0, v2)
+
+block1(v3: i64, v4: i64):
+    v5 = load.i64 v3
+    brif v5, block2(v5, v4), block5
+
+block2(v6: i64, v7: i64):
+    v8 = load.i64 v6+8
+    brif v8, block3, block4
+
+block3:
+    v9 = iadd v7, v8
+    jump block2(v8, v9)
+
+block4:
+    v10 = iadd v3, v1
+    jump block1(v10, v7)
+
+block5:
+    return v4
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   uninit  %rax
+;   xorq %rax, %rax
+;   jmp     label1
+; block2:
+;   jmp     label3
+; block4:
+;   leaq (%rax, %r8), %rax
+;   jmp     label3
+; block3:
+;   movq 8(%r8), %r8
+;   testq %r8, %r8
+;   jnz     label4; j label5
+; block5:
+;   leaq (%rdi, %rsi), %rdi
+;   jmp     label1
+; block1:
+;   movq (%rdi), %r8
+;   testq %r8, %r8
+;   jnz     label2; j label6
+; block6:
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   xorq %rax, %rax
+;   jmp 0x1f
+; block2: ; offset 0xc
+;   addq %r8, %rax
+; block3: ; offset 0xf
+;   movq 8(%r8), %r8 ; trap: heap_oob
+;   testq %r8, %r8
+;   jne 0xc
+; block4: ; offset 0x1c
+;   addq %rsi, %rdi
+; block5: ; offset 0x1f
+;   movq (%rdi), %r8 ; trap: heap_oob
+;   testq %r8, %r8
+;   jne 0xf
+; block6: ; offset 0x2b
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
