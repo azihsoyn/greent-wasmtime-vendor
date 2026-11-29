@@ -115,10 +115,52 @@ impl SharedMemory {
 
     /// Same as `LocalMemory::grow`, except with `&self`.
     pub fn grow(&self, delta_pages: u64) -> Result<Option<(usize, usize)>, Error> {
+        self.grow_with(delta_pages, None)
+    }
+
+    /// greent patch: `grow` for a store's `memory.grow`, which asks that
+    /// store's limiter first, as for a memory the store owns. A synchronous
+    /// limiter decides under the lock, so concurrent growths add up; an async
+    /// one cannot wait under it and decides from the size before the lock, so
+    /// growths racing with it can go past its limit.
+    pub async fn grow_limited(
+        &self,
+        delta_pages: u64,
+        limiter: Option<&mut crate::runtime::store::StoreResourceLimiter<'_>>,
+    ) -> Result<Option<(usize, usize)>, Error> {
+        match limiter {
+            #[cfg(feature = "async")]
+            Some(limiter @ crate::runtime::store::StoreResourceLimiter::Async(_)) => {
+                let (current, desired, maximum) = {
+                    let memory = self.0.memory.read().unwrap();
+                    let current = memory.byte_size();
+                    let page_size = usize::try_from(self.0.ty.page_size()).unwrap();
+                    let desired = usize::try_from(delta_pages)
+                        .unwrap_or(usize::MAX)
+                        .saturating_mul(page_size)
+                        .saturating_add(current);
+                    let maximum = self.0.ty.maximum_byte_size().ok().and_then(|n| usize::try_from(n).ok());
+                    (current, desired, maximum)
+                };
+                if delta_pages != 0 && !limiter.memory_growing(current, desired, maximum).await? {
+                    return Ok(None);
+                }
+                self.grow_with(delta_pages, None)
+            }
+            limiter => self.grow_with(delta_pages, limiter),
+        }
+    }
+
+    /// `limiter` must be synchronous: it is called under the lock.
+    fn grow_with(
+        &self,
+        delta_pages: u64,
+        limiter: Option<&mut crate::runtime::store::StoreResourceLimiter<'_>>,
+    ) -> Result<Option<(usize, usize)>, Error> {
         let mut memory = self.0.memory.write().unwrap();
-        // Without a limiter being passed in this shouldn't have an await point,
-        // so it should be safe to assert that it's ready.
-        let result = vm::assert_ready(memory.grow(delta_pages, None))?;
+        // A synchronous limiter (or none) has no await point, so it should be
+        // safe to assert that it's ready.
+        let result = vm::assert_ready(memory.grow(delta_pages, limiter))?;
         if let Some((_old_size_in_bytes, new_size_in_bytes)) = result {
             // Store the new size to the `VMMemoryDefinition` for JIT-generated
             // code (and runtime functions) to access. No other code can be
