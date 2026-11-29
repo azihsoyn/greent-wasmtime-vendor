@@ -525,6 +525,7 @@ information about this check\
             | "opt_level" // opt level doesn't change semantics
             | "enable_alias_analysis" // alias analysis-based opts don't change semantics
             | "enable_licm" // LICM doesn't change semantics
+            | "hoist_large_constants" // greent patch: doesn't change semantics
             | "probestack_size_log2" // probestack above asserted disabled
             | "regalloc" // shouldn't change semantics
             | "enable_incremental_compilation_cache_checks" // shouldn't change semantics

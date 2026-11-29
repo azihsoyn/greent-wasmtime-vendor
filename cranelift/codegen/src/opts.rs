@@ -466,6 +466,14 @@ impl<'a, 'b, 'c> generated_code::Context for IsleContext<'a, 'b, 'c> {
         remat_cmp_enabled()
     }
 
+    fn remat_iconst(&mut self, k: u64) -> bool {
+        // The complement of a 32-bit constant is taken in 32 bits.
+        !self.ctx.hoist_large_constants
+            || k <= 0xffff
+            || !k <= 0xffff
+            || (k <= 0xffff_ffff && (!k & 0xffff_ffff) <= 0xffff)
+    }
+
     fn div_const_magic_s64(&mut self, d: i64) -> generated_code::DivConstMagicS64 {
         let div_const::MS64 { mul_by, shift_by } = div_const::magic_s64(d);
         generated_code::DivConstMagicS64::S64 {

@@ -35,8 +35,13 @@
 (extern constructor remat_cmp remat_cmp)
 (rule (simplify x @ (bnot _ _))
       (remat x))
-(rule (simplify x @ (iconst _ _))
+;; greent patch: all constants, or with the setting `hoist_large_constants` only
+;; those that fit in 16 bits, or whose complement does.
+(rule (simplify x @ (iconst_u _ k))
+      (if-let true (remat_iconst k))
       (remat x))
+(decl pure remat_iconst (u64) bool)
+(extern constructor remat_iconst remat_iconst)
 (rule (simplify x @ (f32const _ _))
       (remat x))
 (rule (simplify x @ (f64const _ _))

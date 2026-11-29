@@ -87,6 +87,22 @@ pub(crate) fn define() -> SettingGroup {
         true,
     );
 
+    // greent patch.
+    settings.add_bool(
+        "hoist_large_constants",
+        "Build large integer constants once, in front of a loop, instead of in it.",
+        r#"
+            Integer constants are normally built again in each block that uses
+            them. With this setting, on aarch64, one that does not fit in 16
+            bits (nor does its complement) is computed once and hoisted out of
+            loops like any other computation. It then takes a register for the
+            whole loop, so this helps some programs and slows down others.
+
+            Only effective when `opt_level` is `speed` or `speed_and_size`.
+        "#,
+        false,
+    );
+
     settings.add_bool(
         "enable_verifier",
         "Run the Cranelift IR verifier at strategic times during compilation.",
