@@ -111,6 +111,8 @@ struct KeptValues {
     bound: SecondaryMap<Loop, bool>,
     /// The next value of a loop variable, right after the loop.
     next: SecondaryMap<Loop, bool>,
+    /// A value from the block that branches to its user.
+    branch: SecondaryMap<Loop, bool>,
 }
 
 /// Sentinel for `Elaborator::loop_stack_index`: this loop is not currently on
@@ -235,7 +237,8 @@ impl<'a> Elaborator<'a> {
     fn with_kept_values(mut self, keep_loop_bound: bool) -> Self {
         const MAX_BLOCKS: u32 = 16;
         let (bound, next) = (keep_loop_bound && loop_bound_enabled(), loop_exit_enabled());
-        if !(bound || next) || self.loop_analysis.loops().next().is_none() {
+        let branch = branch_values_enabled();
+        if !(bound || next || branch) || self.loop_analysis.loops().next().is_none() {
             return self;
         }
         let mut counts: SecondaryMap<Loop, u32> = SecondaryMap::with_default(0);
@@ -250,6 +253,7 @@ impl<'a> Elaborator<'a> {
             let small = counts[l] <= MAX_BLOCKS;
             self.kept.bound[l] = bound && small;
             self.kept.next[l] = next && small;
+            self.kept.branch[l] = branch && small;
         }
         for l in self.loop_analysis.loops() {
             if let Some(parent) = self.loop_analysis.loop_parent(l) {
@@ -1131,7 +1135,32 @@ fn keep_value(
             .inst_values(inst)
             .any(|v| matches!(func.dfg.value_def(v), ValueDef::Param(b, _) if b == header));
     }
-    false
+    // A value from the block that branches here, in a small loop: if the CPU
+    // predicted the branch wrong, what follows waits for the value to be
+    // computed again, though it was there before the branch.
+    loops
+        .innermost_loop(block)
+        .is_some_and(|l| kept.branch[l] && loops.is_in_loop(arg.in_block, l))
+        && domtree.idom(block) == Some(arg.in_block)
+        && func
+            .layout
+            .last_inst(arg.in_block)
+            .is_some_and(|i| func.dfg.insts[i].opcode() == Opcode::Brif)
+        && matches!(
+            func.dfg.insts[inst].opcode(),
+            Opcode::Band | Opcode::Bor | Opcode::Bxor | Opcode::Iadd | Opcode::Isub
+        )
+}
+
+#[cfg(feature = "std")]
+fn branch_values_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_BRANCH_VALUES").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn branch_values_enabled() -> bool {
+    true
 }
 
 /// greent patch: whether `block` is immediately dominated by a block in `l`,
