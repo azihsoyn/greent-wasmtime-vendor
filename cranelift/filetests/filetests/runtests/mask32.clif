@@ -1,0 +1,132 @@
+test interpret
+test run
+set opt_level=speed
+target aarch64
+target x86_64
+target x86_64 has_bmi1 has_bmi2
+
+;; greent patch: masks of 32 bits and bit fields, in one instruction.
+function %low32(i64) -> i64 {
+block0(v0: i64):
+    v7 = iadd v0, v0
+    v8 = iconst.i64 0xffffffff
+    v9 = band v7, v8
+    return v9
+}
+; run: %low32(0) == 0
+; run: %low32(-1) == 4294967294
+; run: %low32(1311768467463790320) == 897170912
+; run: %low32(-81985529216486896) == 3970458656
+; run: %low32(2147483649) == 2
+
+function %shl7(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 7
+    v7 = ishl v0, v1
+    v8 = iconst.i64 0xffffff80
+    v9 = band v7, v8
+    return v9
+}
+; run: %shl7(0) == 0
+; run: %shl7(-1) == 4294967168
+; run: %shl7(1311768467463790320) == 1584363520
+; run: %shl7(-81985529216486896) == 706283520
+; run: %shl7(2147483649) == 128
+
+function %shl7_full(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 7
+    v7 = ishl v0, v1
+    v8 = iconst.i64 0xffffffff
+    v9 = band v7, v8
+    return v9
+}
+; run: %shl7_full(0) == 0
+; run: %shl7_full(-1) == 4294967168
+; run: %shl7_full(1311768467463790320) == 1584363520
+; run: %shl7_full(-81985529216486896) == 706283520
+; run: %shl7_full(2147483649) == 128
+
+function %shl31(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 31
+    v7 = ishl v0, v1
+    v8 = iconst.i64 0x80000000
+    v9 = band v7, v8
+    return v9
+}
+; run: %shl31(0) == 0
+; run: %shl31(-1) == 2147483648
+; run: %shl31(1311768467463790320) == 0
+; run: %shl31(-81985529216486896) == 0
+; run: %shl31(2147483649) == 2147483648
+
+function %shl7_other(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 7
+    v7 = ishl v0, v1
+    v8 = iconst.i64 0xffffff00
+    v9 = band v7, v8
+    return v9
+}
+; run: %shl7_other(0) == 0
+; run: %shl7_other(-1) == 4294967040
+; run: %shl7_other(1311768467463790320) == 1584363520
+; run: %shl7_other(-81985529216486896) == 706283520
+; run: %shl7_other(2147483649) == 0
+
+function %field(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 13
+    v7 = ushr v0, v1
+    v8 = iconst.i64 0x3ff
+    v9 = band v7, v8
+    return v9
+}
+; run: %field(0) == 0
+; run: %field(-1) == 1023
+; run: %field(1311768467463790320) == 486
+; run: %field(-81985529216486896) == 673
+; run: %field(2147483649) == 0
+
+function %field_top(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 60
+    v7 = ushr v0, v1
+    v8 = iconst.i64 0xff
+    v9 = band v7, v8
+    return v9
+}
+; run: %field_top(0) == 0
+; run: %field_top(-1) == 15
+; run: %field_top(1311768467463790320) == 1
+; run: %field_top(-81985529216486896) == 15
+; run: %field_top(2147483649) == 0
+
+function %field32(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 5
+    v7 = ushr v0, v1
+    v8 = iconst.i32 0x1f
+    v9 = band v7, v8
+    return v9
+}
+; run: %field32(0) == 0
+; run: %field32(-1) == 31
+; run: %field32(-1698898192) == 23
+; run: %field32(1985229328) == 16
+; run: %field32(-2147483647) == 0
+
+function %not_field(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 13
+    v7 = ushr v0, v1
+    v8 = iconst.i64 0x3f0
+    v9 = band v7, v8
+    return v9
+}
+; run: %not_field(0) == 0
+; run: %not_field(-1) == 1008
+; run: %not_field(1311768467463790320) == 480
+; run: %not_field(-81985529216486896) == 672
+; run: %not_field(2147483649) == 0

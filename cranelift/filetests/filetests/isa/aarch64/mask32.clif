@@ -1,0 +1,105 @@
+;; greent patch: masks of 32 bits and bit fields, in one instruction.
+test compile precise-output
+set unwind_info=false
+set opt_level=speed
+target aarch64
+
+function %shl7(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 7
+    v7 = ishl v0, v1
+    v8 = iconst.i64 0xffffff80
+    v9 = band v7, v8
+    return v9
+}
+
+; VCode:
+; block0:
+;   lsl w0, w0, #7
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   lsl w0, w0, #7
+;   ret
+
+function %shl7_other(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 7
+    v7 = ishl v0, v1
+    v8 = iconst.i64 0xffffff00
+    v9 = band v7, v8
+    return v9
+}
+
+; VCode:
+; block0:
+;   orr x3, xzr, #4294967040
+;   and x0, x3, x0, LSL 7
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   mov x3, #0xffffff00
+;   and x0, x3, x0, lsl #7
+;   ret
+
+function %field(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 13
+    v7 = ushr v0, v1
+    v8 = iconst.i64 0x3ff
+    v9 = band v7, v8
+    return v9
+}
+
+; VCode:
+; block0:
+;   ubfm x0, x0, #13, #22
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   ubfx x0, x0, #0xd, #0xa
+;   ret
+
+function %field32(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 5
+    v7 = ushr v0, v1
+    v8 = iconst.i32 0x1f
+    v9 = band v7, v8
+    return v9
+}
+
+; VCode:
+; block0:
+;   ubfm w0, w0, #5, #9
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   ubfx w0, w0, #5, #5
+;   ret
+
+function %not_field(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 13
+    v7 = ushr v0, v1
+    v8 = iconst.i64 0x3f0
+    v9 = band v7, v8
+    return v9
+}
+
+; VCode:
+; block0:
+;   lsr x3, x0, #13
+;   and x0, x3, #1008
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   lsr x3, x0, #0xd
+;   and x0, x3, #0x3f0
+;   ret
+

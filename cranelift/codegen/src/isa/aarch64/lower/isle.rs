@@ -294,6 +294,33 @@ impl Context for IsleContext<'_, '_, MInst, AArch64Backend> {
         if n == 0 { None } else { Imm12::maybe_from_u64(n) }
     }
 
+    /// greent patch: `k`, when `(x << k) & mask` is the low 32 bits of `x << k`.
+    fn shl32_amount(&mut self, k: u64, mask: u64) -> Option<u8> {
+        if !mask32_enabled() || !(1..32).contains(&k) {
+            return None;
+        }
+        (mask | ((1 << k) - 1) == 0xffff_ffff).then_some(k as u8)
+    }
+
+    /// greent patch: the last bit of the field that `(x >> k) & mask` extracts.
+    fn field_last_bit(&mut self, ty: Type, k: u64, mask: u64) -> Option<UImm6> {
+        let bits = u64::from(ty.bits());
+        let len = u64::from(mask.trailing_ones());
+        if !mask32_enabled()
+            || !(1..bits).contains(&k)
+            || len == 0
+            || mask.checked_shr(len as u32).unwrap_or(0) != 0
+        {
+            return None;
+        }
+        UImm6::maybe_from_u8((k + len).min(bits) as u8 - 1)
+    }
+
+    /// The first bit of that field, which is less than 64.
+    fn field_first_bit(&mut self, k: u64) -> UImm6 {
+        UImm6::maybe_from_u8(k as u8).unwrap()
+    }
+
     fn store_zero_enabled(&mut self) -> bool {
         store_zero_enabled()
     }
@@ -1124,6 +1151,17 @@ fn store_zero_enabled() -> bool {
 
 #[cfg(not(feature = "std"))]
 fn store_zero_enabled() -> bool {
+    true
+}
+
+#[cfg(feature = "std")]
+fn mask32_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_MASK32").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn mask32_enabled() -> bool {
     true
 }
 
