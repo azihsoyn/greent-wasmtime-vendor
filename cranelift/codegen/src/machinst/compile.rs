@@ -77,6 +77,9 @@ pub fn compile<B: LowerBackend + TargetIsa>(
                 err
             })
             .expect("register allocation");
+        // greent patch: fewer reloads and moves between registers.
+        let early = <B::MInst as MachInst>::EARLY_RELOAD;
+        super::rename_moves::rename_moves(&vcode, &mut regalloc_ctx.output, early);
     }
 
     // Run the regalloc checker, if requested.

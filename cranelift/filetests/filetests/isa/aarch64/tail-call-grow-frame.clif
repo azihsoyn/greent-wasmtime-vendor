@@ -44,8 +44,7 @@ block0(v0: i64):
 ;   load_ext_name_far x11, TestCase(%h)+0
 ;   blr x11
 ;   mov x21, x2
-;   mov x2, x22
-;   add x20, x19, x2
+;   add x20, x19, x22
 ;   load_ext_name_far x11, TestCase(%h)+0
 ;   blr x11
 ;   mov x0, x21
@@ -55,12 +54,11 @@ block0(v0: i64):
 ;   str x12, [sp, #48]
 ;   str x11, [sp, #56]
 ;   str x19, [sp, #64]
-;   mov x2, x22
-;   str x2, [sp, #72]
+;   str x22, [sp, #72]
 ;   load_ext_name_far x9, TestCase(%g)+0
 ;   mov x6, x20
 ;   mov x5, x0
-;   mov x4, x2
+;   mov x4, x22
 ;   mov x3, x19
 ;   mov x2, x11
 ;   return_call_ind x9 new_stack_arg_size:32 x2=x2 x3=x3 x4=x4 x5=x5 x6=x6 x7=x7
@@ -89,10 +87,9 @@ block0(v0: i64):
 ;   udf #0
 ;   blr x11
 ;   mov x21, x2
-;   mov x2, x22
-;   add x20, x19, x2
-;   ldr x11, #0x64
-;   b #0x6c
+;   add x20, x19, x22
+;   ldr x11, #0x60
+;   b #0x68
 ;   udf #0 ; reloc_external Abs8 %h 0
 ;   udf #0
 ;   blr x11
@@ -103,15 +100,14 @@ block0(v0: i64):
 ;   stur x12, [sp, #0x30]
 ;   stur x11, [sp, #0x38]
 ;   stur x19, [sp, #0x40]
-;   mov x2, x22
-;   stur x2, [sp, #0x48]
-;   ldr x9, #0x9c
-;   b #0xa4
+;   stur x22, [sp, #0x48]
+;   ldr x9, #0x94
+;   b #0x9c
 ;   udf #0 ; reloc_external Abs8 %g 0
 ;   udf #0
 ;   mov x6, x20
 ;   mov x5, x0
-;   mov x4, x2
+;   mov x4, x22
 ;   mov x3, x19
 ;   mov x2, x11
 ;   ldp x19, x20, [sp], #0x10

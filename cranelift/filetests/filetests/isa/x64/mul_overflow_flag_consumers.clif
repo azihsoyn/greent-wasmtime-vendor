@@ -333,8 +333,7 @@ block0(v0: i64, v1: i32, v2: i64):
 ;   movl (%rdi), %r10d
 ;   movq %rsi, %rax
 ;   imull %r10d ;; implicit: %eax, %edx
-;   movl %eax, %eax
-;   movq %rax, %rdx
+;   movl %eax, %edx
 ;   movq %rsi, %rax
 ;   movq %rdx, %rsi
 ;   imull %r10d ;; implicit: %eax, %edx
@@ -353,8 +352,7 @@ block0(v0: i64, v1: i32, v2: i64):
 ;   movl (%rdi), %r10d ; trap: heap_oob
 ;   movq %rsi, %rax
 ;   imull %r10d
-;   movl %eax, %eax
-;   movq %rax, %rdx
+;   movl %eax, %edx
 ;   movq %rsi, %rax
 ;   movq %rdx, %rsi
 ;   imull %r10d
