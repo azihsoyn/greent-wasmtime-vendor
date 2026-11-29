@@ -1,0 +1,81 @@
+; greent patch: an integer on the stack is loaded with the size that it was
+; stored with, so that the CPU can forward the store.
+test compile precise-output
+set enable_multi_ret_implicit_sret
+target x86_64
+
+function %args(i64, i64, i64, i64, i64, i64, i32, i64, i8, i16) -> i32, i64, i8, i16 tail {
+block0(v0: i64, v1: i64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i32, v7: i64, v8: i8, v9: i16):
+    return v6, v7, v8, v9
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   movl <offset:0>+-0x20(%rbp), %eax
+;   movq <offset:0>+-0x18(%rbp), %rcx
+;   movzbq <offset:0>+-0x10(%rbp), %rdx
+;   movzwq <offset:0>+-8(%rbp), %rsi
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq $0x20
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   movl 0x10(%rbp), %eax
+;   movq 0x18(%rbp), %rcx
+;   movzbq 0x20(%rbp), %rdx
+;   movzwq 0x28(%rbp), %rsi
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq $0x20
+
+function %call(i32) -> i32 tail {
+    fn0 = colocated %callee(i64, i64, i64, i64, i64, i64, i32) -> i32 tail
+block0(v0: i32):
+    v1 = iconst.i64 0
+    v2 = call fn0(v1, v1, v1, v1, v1, v1, v0)
+    return v2
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+;   subq $0x10, %rsp
+; block0:
+;   uninit  %r9
+;   xorq %r9, %r9
+;   movl %edi, (%rsp)
+;   movq %r9, %rcx
+;   movq %r9, %rdx
+;   movq %r9, %rsi
+;   movq %r9, %rdi
+;   movq %r9, %r8
+;   call    TestCase(%callee)
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+;   subq $0x10, %rsp
+; block1: ; offset 0x8
+;   xorq %r9, %r9
+;   movl %edi, (%rsp)
+;   movq %r9, %rcx
+;   movq %r9, %rdx
+;   movq %r9, %rsi
+;   movq %r9, %rdi
+;   movq %r9, %r8
+;   callq 0x22 ; reloc_external CallPCRel4 %callee -4
+;   subq $0x10, %rsp
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+

@@ -71,6 +71,17 @@ impl X64ABIMachineSpec {
 
 impl IsaFlags for x64_settings::Flags {}
 
+#[cfg(feature = "std")]
+fn narrow_stack_loads() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_STACK_ARG").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn narrow_stack_loads() -> bool {
+    true
+}
+
 impl ABIMachineSpec for X64ABIMachineSpec {
     type I = Inst;
 
@@ -453,16 +464,17 @@ impl ABIMachineSpec for X64ABIMachineSpec {
     }
 
     fn gen_load_stack(mem: StackAMode, into_reg: Writable<Reg>, ty: Type) -> Self::I {
-        // For integer-typed values, we always load a full 64 bits (and we always spill a full 64
-        // bits as well -- see `Inst::store()`).
+        // greent patch: an integer is loaded with the size that `gen_store_stack` stored it with
+        // (spills are always 64 bits). The CPU can't forward a store to a larger load, which then
+        // waits until the store is in the cache. `GREENT_CRANELIFT_STACK_ARG=0` loads 64 bits.
         let ty = match ty {
-            types::I8 | types::I16 | types::I32 => types::I64,
+            types::I8 | types::I16 | types::I32 if !narrow_stack_loads() => types::I64,
             // Stack slots are always at least 8 bytes, so it's fine to load 4 bytes instead of only
             // two.
             types::F16 | types::I8X2 => types::F32,
             _ => ty,
         };
-        Inst::load(ty, mem, into_reg, ExtKind::None)
+        Inst::load(ty, mem, into_reg, ExtKind::ZeroExtend)
     }
 
     fn gen_store_stack(mem: StackAMode, from_reg: Reg, ty: Type) -> Self::I {
