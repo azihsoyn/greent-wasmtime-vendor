@@ -204,6 +204,7 @@ impl Stacks {
                 val_type: wasm_encoder::ValType::I32,
                 mutable: true,
                 shared: false,
+                thread_local: false,
             },
             &wasm_encoder::ConstExpr::i32_const(0),
         );
@@ -213,6 +214,7 @@ impl Stacks {
                 val_type: wasm_encoder::ValType::I32,
                 mutable: true,
                 shared: false,
+                thread_local: false,
             },
             &wasm_encoder::ConstExpr::i32_const(0),
         );

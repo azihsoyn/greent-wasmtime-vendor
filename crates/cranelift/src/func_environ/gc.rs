@@ -190,7 +190,7 @@ fn unbarriered_load_gc_ref(
 ) -> WasmResult<ir::Value> {
     debug_assert!(ty.is_vmgcref_type());
     let gc_ref = builder.ins().load(ir::types::I32, flags, ptr_to_gc_ref, 0);
-    if ty.unshared() != WasmHeapType::I31 {
+    if ty.is_vmgcref_type_and_not_i31() {
         builder.declare_value_needs_stack_map(gc_ref);
     }
     Ok(gc_ref)
@@ -324,6 +324,8 @@ pub fn read_field_at_addr(
                     gc_compiler(func_env)?
                         .translate_read_gc_reference(func_env, builder, r, addr, flags)?
                 }
+                // An i31-tagged key with no object behind it: no barriers.
+                WasmHeapTopType::Waitqueue => builder.ins().load(ir::types::I32, flags, addr, 0),
                 WasmHeapTopType::Func => {
                     let expected_ty = match r.heap_type {
                         WasmHeapType::Func => ModuleInternedTypeIndex::reserved_value(),
@@ -515,6 +517,9 @@ pub fn write_field_at_addr(
             builder.ins().istore16(flags, new_val, field_addr, 0);
         }
         WasmStorageType::Val(WasmValType::Ref(r)) => match r.heap_type.top() {
+            WasmHeapTopType::Waitqueue => {
+                builder.ins().store(flags, new_val, field_addr, 0);
+            }
             WasmHeapTopType::Func => {
                 // Convert the raw `funcref` into a `FuncRefTableId` for use in
                 // the GC heap and store the id in the field.
@@ -603,6 +608,9 @@ pub enum AtomicFieldOp {
     Set(ir::Value),
     Rmw(ir::AtomicRmwOp, ir::Value),
     Cmpxchg(ir::Value, ir::Value),
+    /// `struct.wait` / `array.wait`: the queue, the expected value, and the
+    /// timeout.
+    Wait(ir::Value, ir::Value, ir::Value),
 }
 
 /// greent patch: `struct.atomic.*`.
@@ -684,6 +692,22 @@ fn atomic_field_op(
     access: GcAccess,
     op: AtomicFieldOp,
 ) -> WasmResult<Option<ir::Value>> {
+    // The value check happens in the runtime under the queue's lock; an
+    // `eqref` field compares as its raw 32-bit reference.
+    if let AtomicFieldOp::Wait(queue, expected, timeout) = op {
+        debug_assert!(matches!(
+            ty,
+            WasmStorageType::Val(WasmValType::I32 | WasmValType::I64 | WasmValType::Ref(_))
+        ));
+        // Probe the field where a fault is a wasm trap, as GC heap bounds
+        // checks may rely on faulting.
+        let flags = func_env.gc_memflags(&mut builder.func, access);
+        let expected_ty = builder.func.dfg.value_type(expected);
+        builder.ins().load(expected_ty, flags, addr, 0);
+        return Ok(Some(
+            func_env.translate_waitqueue_wait(builder, queue, addr, expected, timeout),
+        ));
+    }
     let access_ty = match ty {
         WasmStorageType::I8 => Some(ir::types::I8),
         WasmStorageType::I16 => Some(ir::types::I16),
@@ -733,6 +757,7 @@ fn atomic_field_op(
                 let old = builder.ins().atomic_cas(flags, addr, expected, replacement);
                 Some(widen(builder, old))
             }
+            AtomicFieldOp::Wait(..) => unreachable!("handled above"),
         });
     }
 
@@ -751,6 +776,7 @@ fn atomic_field_op(
             write_field_at_addr(func_env, builder, ty, addr, access, v, Initialized::Yes)?;
             Some(old)
         }
+        AtomicFieldOp::Wait(..) => unreachable!("handled above"),
         // An `eqref` field: compared by identity, which is the raw reference.
         AtomicFieldOp::Cmpxchg(expected, replacement) => {
             let old = read_field_at_addr(func_env, builder, ty, addr, access, None)?;
@@ -1544,6 +1570,8 @@ pub fn translate_ref_test(
         | WasmHeapType::NoCont
         | WasmHeapType::Exn
         | WasmHeapType::NoExn
+        | WasmHeapType::Waitqueue
+        | WasmHeapType::NoWaitqueue
         | WasmHeapType::I31 => unreachable!("handled top, bottom, and i31 types above"),
 
         // For these abstract but non-top and non-bottom types, we check the
@@ -1999,7 +2027,9 @@ impl FuncEnvironment<'_> {
             // emitting dynamic checks for it, and the caller shouldn't call
             // this function. Should have been caught by the assertion at the
             // start of the function.
-            WasmHeapType::I31 => unreachable!(),
+            WasmHeapType::I31 | WasmHeapType::Waitqueue | WasmHeapType::NoWaitqueue => {
+                unreachable!()
+            }
 
             // Could potentially be an i31.
             WasmHeapType::Any | WasmHeapType::Eq => true,

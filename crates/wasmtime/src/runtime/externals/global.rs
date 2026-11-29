@@ -252,7 +252,13 @@ impl Global {
 
                         HeapType::NoExn => Ref::Exn(None),
 
-                        HeapType::None => Ref::Any(None),
+                        HeapType::None | HeapType::NoWaitqueue => Ref::Any(None),
+
+                        // The host sees a waitqueue as the i31 key it is.
+                        HeapType::Waitqueue => definition
+                            .as_gc_ref()
+                            .map(|r| Unrooted::<AnyRef>::new(store, r))
+                            .into(),
                     };
                     debug_assert!(
                         ref_ty.is_nullable() || !reference.is_null(),
@@ -417,6 +423,7 @@ impl Global {
                     mutability: true,
                     wasm_ty: wasmtime_environ::WasmValType::I32,
                     shared: false,
+                    thread_local: false,
                 };
                 &TY
             }

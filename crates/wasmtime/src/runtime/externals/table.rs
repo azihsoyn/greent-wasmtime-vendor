@@ -264,7 +264,8 @@ impl Table {
                     HeapTopType::Extern => {
                         Ref::from(gc_ref.map(|r| Unrooted::<ExternRef>::new(store, r)))
                     }
-                    HeapTopType::Any => {
+                    // The host sees a waitqueue as the i31 key it is.
+                    HeapTopType::Any | HeapTopType::Waitqueue => {
                         Ref::from(gc_ref.map(|r| Unrooted::<AnyRef>::new(store, r)))
                     }
                     HeapTopType::Exn => {
@@ -634,7 +635,9 @@ impl Table {
 fn element_type(ty: &TableType) -> TableElementType {
     match ty.element().heap_type().top() {
         HeapTopType::Func => TableElementType::Func,
-        HeapTopType::Exn | HeapTopType::Extern | HeapTopType::Any => TableElementType::GcRef,
+        HeapTopType::Exn | HeapTopType::Extern | HeapTopType::Any | HeapTopType::Waitqueue => {
+            TableElementType::GcRef
+        }
         HeapTopType::Cont => TableElementType::Cont,
     }
 }
