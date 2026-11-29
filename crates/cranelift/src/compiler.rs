@@ -967,6 +967,21 @@ impl wasmtime_environ::Compiler for Compiler {
             &mut func_env,
         )?;
 
+        // greent patch: experimental threaded dispatch (off by default).
+        if crate::threaded_dispatch::enabled()
+            && crate::threaded_dispatch::run(&mut context.func, symbol) > 0
+            && crate::threaded_dispatch::debug()
+        {
+            if let Err(errors) =
+                cranelift_codegen::verifier::verify_function(&context.func, &*self.isa)
+            {
+                panic!(
+                    "threaded dispatch broke `{symbol}`:\n{}",
+                    pretty_error(&context.func, errors.into())
+                );
+            }
+        }
+
         let needs_gc_heap = func_env.needs_gc_heap();
 
         if let Some((_, slot_builder)) = func_env.state_slot {

@@ -434,6 +434,18 @@ pub trait MachInst: Clone + Debug {
         false
     }
 
+    /// greent patch: is this an unconditional jump to a label? Used to copy
+    /// a jump-table dispatch into the jumping block (threaded dispatch).
+    fn is_uncond_jump(&self) -> bool {
+        false
+    }
+
+    /// greent patch: is this a jump-table dispatch sequence (with its inline
+    /// table), which may be emitted more than once?
+    fn is_jump_table_seq(&self) -> bool {
+        false
+    }
+
     /// A label-use kind: a type that describes the types of label references that
     /// can occur in an instruction.
     type LabelUse: MachInstLabelUse;
@@ -568,6 +580,24 @@ pub trait MachInstEmit: MachInst {
 
     /// Emit the instruction.
     fn emit(&self, code: &mut MachBuffers<Self>, info: &Self::Info, state: &mut Self::State);
+
+    /// greent patch: emit a jump-table sequence (see
+    /// `MachInst::is_jump_table_seq`) whose table can be shared. With
+    /// `share`, use the table bound at `table` and emit none; otherwise emit
+    /// the table inline, bind `table` at its start and return its offset.
+    /// Returns `None` (after a normal emission) when unsupported.
+    fn emit_jump_table_seq(
+        &self,
+        table: MachLabel,
+        share: bool,
+        code: &mut MachBuffers<Self>,
+        info: &Self::Info,
+        state: &mut Self::State,
+    ) -> Option<CodeOffset> {
+        let _ = (table, share);
+        self.emit(code, info, state);
+        None
+    }
 
     /// Pretty-print the instruction.
     fn pretty_print_inst(&self, state: &mut Self::State) -> String;
