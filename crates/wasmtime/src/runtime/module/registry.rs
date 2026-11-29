@@ -272,6 +272,23 @@ impl ModuleRegistry {
         Some(&mut code.code)
     }
 
+    /// greent patch: whether nothing was registered yet.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.modules.is_empty() && self.loaded_code.is_empty()
+    }
+
+    /// greent patch: whether registering each module of this registry again
+    /// rebuilds it: every piece of code belongs to a registered module (none is
+    /// only a component's).
+    pub(crate) fn holds_only_modules(&self) -> bool {
+        self.loaded_code.values().all(|c| c.modules.iter().any(|(_, m)| m.is_some()))
+    }
+
+    /// greent patch: the registered modules, in any configuration.
+    pub(crate) fn modules(&self) -> impl Iterator<Item = &'_ Module> + '_ {
+        self.modules.values()
+    }
+
     /// Gets an iterator over all modules in the registry.
     #[cfg(any(feature = "coredump", feature = "debug", feature = "gc"))]
     pub fn all_modules(&self) -> impl Iterator<Item = (RegisteredModuleId, &'_ Module)> + '_ {
