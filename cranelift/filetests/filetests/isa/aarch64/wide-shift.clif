@@ -1,0 +1,53 @@
+test compile precise-output
+set opt_level=speed
+target aarch64
+
+;; greent patch: `x << k` that can't wrap is shifted after the extension, so
+;; that the shift can be part of an address.
+function %table(i64, i32) -> i32 {
+block0(v0: i64, v1: i32):
+    v2 = iconst.i32 63
+    v3 = band v1, v2
+    v4 = iconst.i32 2
+    v5 = ishl v3, v4
+    v6 = uextend.i64 v5
+    v7 = iadd v0, v6
+    v8 = load.i32 notrap v7
+    return v8
+}
+
+; VCode:
+; block0:
+;   and w4, w1, #63
+;   ldr w0, [x0, w4, UXTW #2]
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   and w4, w1, #0x3f
+;   ldr w0, [x0, w4, uxtw #2]
+;   ret
+
+;; This one can wrap.
+function %wraps(i64, i32) -> i32 {
+block0(v0: i64, v1: i32):
+    v2 = iconst.i32 2
+    v3 = ishl v1, v2
+    v4 = uextend.i64 v3
+    v5 = iadd v0, v4
+    v6 = load.i32 notrap v5
+    return v6
+}
+
+; VCode:
+; block0:
+;   lsl w4, w1, #2
+;   ldr w0, [x0, w4, UXTW]
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   lsl w4, w1, #2
+;   ldr w0, [x0, w4, uxtw]
+;   ret
+

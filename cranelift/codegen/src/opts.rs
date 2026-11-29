@@ -475,6 +475,15 @@ impl<'a, 'b, 'c> generated_code::Context for IsleContext<'a, 'b, 'c> {
                 .is_some_and(|m| m + c <= u64::from(u32::MAX))
     }
 
+    fn shl_fits_u32(&mut self, x: Value, k: u64) -> bool {
+        // An address can scale its index by 2, 4 or 8.
+        self.ctx.wide_shifts
+            && wide_shl()
+            && (1..=3).contains(&k)
+            && max_value(&self.ctx.func.dfg, x, 4)
+                .is_some_and(|m| m << k <= u64::from(u32::MAX))
+    }
+
     fn or_is_sum(&mut self, x: Value, c: u64, k: u64) -> bool {
         // The new constant is small enough to be part of an address.
         or_sum()
@@ -541,6 +550,17 @@ fn wide_sum() -> bool {
 
 #[cfg(not(feature = "std"))]
 fn wide_sum() -> bool {
+    true
+}
+
+#[cfg(feature = "std")]
+fn wide_shl() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_WIDE_SHL").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn wide_shl() -> bool {
     true
 }
 

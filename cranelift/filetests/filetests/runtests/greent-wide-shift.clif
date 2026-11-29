@@ -1,0 +1,29 @@
+test interpret
+test run
+set opt_level=speed
+target aarch64
+target x86_64
+
+function %fits(i32) -> i64 {
+block0(v0: i32):
+    v1 = iconst.i32 0x1fff_ffff
+    v2 = band v0, v1
+    v3 = iconst.i32 3
+    v4 = ishl v2, v3
+    v5 = uextend.i64 v4
+    return v5
+}
+; run: %fits(0xffffffff) == 0xfffffff8
+; run: %fits(5) == 40
+
+function %wraps(i32) -> i64 {
+block0(v0: i32):
+    v1 = iconst.i32 0x3fff_ffff
+    v2 = band v0, v1
+    v3 = iconst.i32 3
+    v4 = ishl v2, v3
+    v5 = uextend.i64 v4
+    return v5
+}
+; run: %wraps(0xffffffff) == 0xfffffff8
+; run: %wraps(0x20000001) == 8

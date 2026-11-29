@@ -467,6 +467,10 @@ impl Context {
             // greent patch: an address holds a constant only here.
             fisa.isa
                 .is_some_and(|isa| isa.triple().architecture == Architecture::X86_64),
+            // greent patch: not faster on x86_64.
+            fisa.isa.is_some_and(|isa| {
+                matches!(isa.triple().architecture, Architecture::Aarch64(_))
+            }),
         );
         pass.run();
         log::debug!("egraph stats: {:?}", pass.stats);

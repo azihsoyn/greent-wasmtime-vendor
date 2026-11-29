@@ -13,6 +13,14 @@
 (decl pure sum_fits_u32 (Value u64) bool)
 (extern constructor sum_fits_u32 sum_fits_u32)
 
+;; greent patch: the same for `x << k` (on unless `GREENT_CRANELIFT_WIDE_SHL=0`).
+;; The shift can then be part of the address, as for `table[i & 63]`.
+(rule (simplify (uextend $I64 (ishl $I32 x (iconst_u ty k))))
+      (if-let true (shl_fits_u32 x k))
+      (subsume (ishl $I64 (uextend $I64 x) (iconst_u ty k))))
+(decl pure shl_fits_u32 (Value u64) bool)
+(extern constructor shl_fits_u32 shl_fits_u32)
+
 ;; Once something has be `uextend`ed, further `sextend`ing is the same as `uextend`
 (rule (simplify (sextend ty (uextend _intermediate_ty x)))
       (uextend ty x))

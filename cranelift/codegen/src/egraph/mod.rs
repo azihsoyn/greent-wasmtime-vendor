@@ -139,6 +139,8 @@ pub struct EgraphPass<'a> {
     hoist_large_constants: bool,
     /// greent patch: adds a constant after a zero-extension, on x86_64.
     wide_sums: bool,
+    /// greent patch: shifts after a zero-extension, on aarch64.
+    wide_shifts: bool,
 }
 
 /// The maximum number of rewrites we will take from a single call into ISLE.
@@ -172,6 +174,8 @@ where
     pub(crate) hoist_large_constants: bool,
     /// greent patch: see `EgraphPass`.
     pub(crate) wide_sums: bool,
+    /// greent patch: see `EgraphPass`.
+    pub(crate) wide_shifts: bool,
     pub(crate) stats: &'opt mut Stats,
     domtree: &'opt DominatorTree,
     /// The pre-egraph control-flow graph, used by the alias analysis to lazily
@@ -845,6 +849,7 @@ impl<'a> EgraphPass<'a> {
         keep_loop_bound: bool,
         hoist_large_constants: bool,
         wide_sums: bool,
+        wide_shifts: bool,
     ) -> Self {
         Self {
             func,
@@ -857,6 +862,7 @@ impl<'a> EgraphPass<'a> {
             keep_loop_bound,
             hoist_large_constants,
             wide_sums,
+            wide_shifts,
             branch_to_trap_analysis: BranchToTrapAnalysis::default(),
             stats: Stats::default(),
             remat_values: FxHashSet::default(),
@@ -1062,6 +1068,7 @@ impl<'a> EgraphPass<'a> {
                     remat_values: &mut self.remat_values,
                     hoist_large_constants: self.hoist_large_constants,
                     wide_sums: self.wide_sums,
+                    wide_shifts: self.wide_shifts,
                     stats: &mut self.stats,
                     domtree: &self.domtree,
                     cfg: &*self.cfg,
