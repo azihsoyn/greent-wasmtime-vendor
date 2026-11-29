@@ -1149,7 +1149,7 @@ impl Instance {
         let mut passive = Vec::new();
         // Only a module that writes its tables keeps them per thread.
         if !module.per_thread_tables {
-            return Ok(ThreadTemplate { tables, passive, modules: None });
+            return Ok(ThreadTemplate { tables, passive, modules: None, vmctx: self.vmctx().as_ptr() as usize });
         }
         for (def, (_, table)) in self.tables.iter() {
             let ty = module.tables[module.table_index(def)].clone();
@@ -1173,7 +1173,7 @@ impl Instance {
             ensure!(!seg.needs_gc_rooting, "per-thread element segments hold funcrefs only");
             passive.push(seg.elements.iter().copied().collect());
         }
-        Ok(ThreadTemplate { tables, passive, modules: None })
+        Ok(ThreadTemplate { tables, passive, modules: None, vmctx: self.vmctx().as_ptr() as usize })
     }
 
     /// greent patch: where this instance's `VMTableDefinition`s start.
@@ -2080,6 +2080,8 @@ pub struct ThreadTemplate {
     /// The module registry of the instance's store, shared with the stores
     /// that adopt the module; `None` if it cannot be shared.
     pub(crate) modules: Option<alloc::sync::Arc<crate::module::ModuleRegistry>>,
+    /// The instance's `VMContext`, for `VMStoreContext::safepoint_vmctx`.
+    pub(crate) vmctx: usize,
 }
 
 impl core::fmt::Debug for ThreadTemplate {
