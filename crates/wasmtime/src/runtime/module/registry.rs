@@ -229,10 +229,26 @@ impl ModuleRegistry {
     /// copy as `pc`, use `pc - offset + other_offset`.
     #[inline]
     pub fn code_memory_by_pc(&self, pc: usize) -> Option<(&CodeMemory, usize)> {
-        let (code, offset) = self
+        if let Some((code, offset)) = self
             .loaded_code_by_pc(pc)
-            .or_else(|| self.loaded_code_by_engine_pc(pc))?;
-        Some((code.code.code_memory(), offset))
+            .or_else(|| self.loaded_code_by_engine_pc(pc))
+        {
+            return Some((code.code.code_memory(), offset));
+        }
+        let (_, code, offset) = self.successor_by_pc(pc)?;
+        Some((code.code_memory(), offset))
+    }
+
+    /// greent patch: the code a registered module continues in
+    /// (`Module::continue_in`) that contains `pc`, and the offset there.
+    fn successor_by_pc(&self, pc: usize) -> Option<(&Module, &StoreCode, usize)> {
+        self.modules.values().find_map(|module| {
+            let mut parts = core::iter::successors(module.successor(), |(m, _)| m.successor());
+            parts.find_map(|(module, code)| {
+                let offset = StoreCodePC::offset_of(code.text_range(), pc)?;
+                Some((module, code, offset))
+            })
+        })
     }
 
     /// Fetches the `StoreCode` for a given `EngineCode`.
@@ -461,7 +477,11 @@ impl ModuleRegistry {
         &'a self,
         pc: usize,
     ) -> Option<(FrameInfo, ModuleWithCode<'a>)> {
-        let (code, text_offset) = self.loaded_code_by_pc(pc)?;
+        let Some((code, text_offset)) = self.loaded_code_by_pc(pc) else {
+            let (module, code, text_offset) = self.successor_by_pc(pc)?;
+            let info = FrameInfo::new(module.clone(), text_offset)?;
+            return Some((info, ModuleWithCode::from_raw(module, code)));
+        };
         let module_index = match code
             .index
             .func_by_text_offset(u32::try_from(text_offset).ok()?)?

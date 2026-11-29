@@ -647,10 +647,55 @@ impl CodeMemory {
         if self.gc_safepoints.is_empty() {
             return Ok(());
         }
+        // SAFETY: the sites are in the text.
+        unsafe {
+            self.edit_text(|text| {
+                let mut data = &self.mmap[self.gc_safepoints.clone()];
+                while let [a, b, c, d, len, rest @ ..] = data {
+                    let offset = u32::from_le_bytes([*a, *b, *c, *d]) as usize;
+                    let len = usize::from(*len);
+                    let (call, rest) = rest.split_at(len);
+                    let (nops, rest) = rest.split_at(len);
+                    let bytes = if enable { call } else { nops };
+                    core::ptr::copy_nonoverlapping(bytes.as_ptr(), text.add(offset), len);
+                    data = rest;
+                }
+            })
+        }
+    }
+
+    /// greent patch: writes each instruction (the first bytes, that many)
+    /// to its offset in the text, while
+    /// other threads may be running it, as `set_gc_safepoints`.
+    ///
+    /// # Safety
+    ///
+    /// The code must be published and stay alive during the call. Each offset
+    /// must be that of an instruction in the text, and the new one valid there.
+    #[cfg(all(feature = "std", has_virtual_memory))]
+    pub unsafe fn patch_text(&self, patches: &[(usize, [u8; 5], usize)]) -> Result<()> {
+        // SAFETY: the caller's.
+        unsafe {
+            self.edit_text(|text| {
+                for (offset, bytes, len) in patches {
+                    core::ptr::copy_nonoverlapping(bytes.as_ptr(), text.add(*offset), *len);
+                }
+            })
+        }
+    }
+
+    /// greent patch: calls `edit` with the start of the text while that is
+    /// writable; threads that run it meanwhile wait in the trap handlers.
+    ///
+    /// # Safety
+    ///
+    /// The code must be published and stay alive during the call.
+    #[cfg(all(feature = "std", has_virtual_memory))]
+    unsafe fn edit_text(&self, edit: impl FnOnce(*mut u8)) -> Result<()> {
         ensure!(self.published, "code is not published");
         let base = match self.mmap.mapped_ptr() {
             Some(base) if self.custom_code_memory.is_none() => base,
-            _ => bail!("GC safepoint sites need code memory that Wasmtime maps itself"),
+            _ => bail!("patching needs code memory that Wasmtime maps itself"),
         };
         let _one_at_a_time = CODE_PATCH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if !self.gc_patch_registered.load(Ordering::SeqCst) {
@@ -659,7 +704,7 @@ impl CodeMemory {
             let slot = PATCHED_TEXTS
                 .iter()
                 .find(|(start, _)| start.load(Ordering::SeqCst) == 0)
-                .ok_or_else(|| format_err!("too many modules with patched GC safepoint sites"))?;
+                .ok_or_else(|| format_err!("too many modules with patched text"))?;
             slot.1.store(start + text.len(), Ordering::SeqCst);
             slot.0.store(start, Ordering::SeqCst);
             self.gc_patch_registered.store(true, Ordering::SeqCst);
@@ -670,20 +715,7 @@ impl CodeMemory {
             // run it meanwhile wait in the trap handlers.
             unsafe {
                 self.mmap.make_readwrite(self.text.clone())?;
-                let mut data = &self.mmap[self.gc_safepoints.clone()];
-                while let [a, b, c, d, len, rest @ ..] = data {
-                    let offset = u32::from_le_bytes([*a, *b, *c, *d]) as usize;
-                    let len = usize::from(*len);
-                    let (call, rest) = rest.split_at(len);
-                    let (nops, rest) = rest.split_at(len);
-                    let bytes = if enable { call } else { nops };
-                    core::ptr::copy_nonoverlapping(
-                        bytes.as_ptr(),
-                        base.add(self.text.start + offset),
-                        len,
-                    );
-                    data = rest;
-                }
+                edit(base.add(self.text.start));
                 self.mmap
                     .make_executable(self.text.clone(), self.enable_branch_protection)
             }

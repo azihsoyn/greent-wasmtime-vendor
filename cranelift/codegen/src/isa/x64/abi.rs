@@ -625,6 +625,10 @@ impl ABIMachineSpec for X64ABIMachineSpec {
         smallvec![inst]
     }
 
+    fn gen_patchable_entry() -> Option<Self::I> {
+        Some(Inst::nop(5))
+    }
+
     fn gen_prologue_frame_setup(
         _call_conv: isa::CallConv,
         flags: &settings::Flags,

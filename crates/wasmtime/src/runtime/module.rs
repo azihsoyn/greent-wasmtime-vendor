@@ -173,6 +173,16 @@ struct ModuleInner {
 
     /// The checksum of the source binary from which this module was compiled.
     checksum: WasmChecksum,
+
+    /// greent patch: the next of the parts some functions continue in
+    /// (`Module::continue_in`).
+    successor: std::sync::OnceLock<(Module, crate::code::StoreCode)>,
+    /// greent patch: where the code of the parts goes (`Module::new_part`).
+    #[cfg(all(unix, feature = "std", has_virtual_memory))]
+    room: std::sync::Mutex<crate::vm::Room>,
+    /// greent patch: whether the GC safepoint sites are calls now
+    /// (`Module::set_gc_safepoints`).
+    gc_safepoints_on: std::sync::Mutex<bool>,
 }
 
 impl fmt::Debug for Module {
@@ -571,6 +581,10 @@ impl Module {
                 serializable,
                 offsets,
                 checksum,
+                successor: Default::default(),
+                #[cfg(all(unix, feature = "std", has_virtual_memory))]
+                room: Default::default(),
+                gc_safepoints_on: Default::default(),
             })?,
         })
     }
@@ -668,8 +682,10 @@ impl Module {
     pub fn function_body_ranges(&self) -> Vec<core::ops::Range<usize>> {
         let base = self.engine_code().text().as_ptr() as usize;
         let mut ranges: Vec<_> = self
-            .functions()
-            .map(|f| base + f.offset..base + f.offset + f.len)
+            .env_module()
+            .defined_func_indices()
+            .filter_map(|f| self.defined_func_loc(f))
+            .map(|f| base + f.start..base + f.end)
             .collect();
         ranges.sort_by_key(|r| r.start);
         ranges
@@ -688,12 +704,109 @@ impl Module {
     /// must not handle `SIGSEGV`/`SIGBUS` for it first.
     #[cfg(all(feature = "std", has_virtual_memory))]
     pub fn set_gc_safepoints(&self, enable: bool) -> Result<()> {
+        let mut on = self.inner.gc_safepoints_on.lock().unwrap();
         // SAFETY: the module keeps its published code alive.
         unsafe {
             self.engine_code()
                 .original_code_memory()
-                .set_gc_safepoints(enable)
+                .set_gc_safepoints(enable)?;
         }
+        if let Some((successor, _)) = self.successor() {
+            successor.set_gc_safepoints(enable)?;
+        }
+        *on = enable;
+        Ok(())
+    }
+
+    /// greent patch: `new` with little inlining: several times faster to
+    /// compile, and the code slower to run. For `continue_in`.
+    #[cfg(any(feature = "cranelift", feature = "winch"))]
+    pub fn new_quick(engine: &Engine, bytes: impl AsRef<[u8]>) -> Result<Module> {
+        let new = || crate::compile::quickly(|| Self::new(engine, bytes));
+        #[cfg(all(unix, feature = "std", has_virtual_memory))]
+        {
+            let mut room = crate::vm::Room::new()?;
+            let module = room.with(new)?;
+            *module.inner.room.lock().unwrap() = room;
+            Ok(module)
+        }
+        #[cfg(not(all(unix, feature = "std", has_virtual_memory)))]
+        new()
+    }
+
+    /// greent patch: compiles `bytes`, which this module was made from, as
+    /// `new` does, but only the functions of these indices among the defined
+    /// ones. For `continue_in`, and nothing else: calls of the other functions
+    /// trap until then.
+    #[cfg(all(
+        unix,
+        feature = "std",
+        has_virtual_memory,
+        any(feature = "cranelift", feature = "winch")
+    ))]
+    pub fn new_part(&self, bytes: impl AsRef<[u8]>, functions: Vec<u32>) -> Result<Module> {
+        // The one jumps to the other.
+        let mut room = self.inner.room.lock().unwrap();
+        room.with(|| crate::compile::only(functions, || Self::new(self.engine(), bytes)))
+    }
+
+    /// greent patch: where the code of a defined function is in the text.
+    fn defined_func_loc(&self, f: wasmtime_environ::DefinedFuncIndex) -> Option<Range<usize>> {
+        let key = FuncKey::DefinedWasmFunction(self.env_module().module_index, f);
+        let loc = self.compiled_module().func_loc_if_present(key)?;
+        Some(loc.start as usize..(loc.start + loc.length) as usize)
+    }
+
+    /// greent patch: makes the given defined functions of this module, which
+    /// `new_quick` made, continue in the code of `part`, which `new_part` made
+    /// of them, from their next call on, in every store. Calls in progress end
+    /// in the code they are in. Other threads may be running the code
+    /// meanwhile, as in `set_gc_safepoints`. A function is given once at most.
+    #[cfg(all(feature = "std", has_virtual_memory))]
+    pub fn continue_in(&self, part: &Module, functions: &[u32]) -> Result<()> {
+        ensure!(
+            Engine::same(self.engine(), part.engine()) && self.checksum() == part.checksum(),
+            "not a part of the same module"
+        );
+        ensure!(!self.engine().tunables().debug_guest, "stores have code of their own");
+        let functions: crate::hash_set::HashSet<u32> = functions.iter().copied().collect();
+        let (mut ours, mut theirs) = (Vec::new(), Vec::new());
+        for f in self.env_module().defined_func_indices() {
+            let Some(to) = part.defined_func_loc(f) else {
+                continue;
+            };
+            let from = self.defined_func_loc(f).ok_or_else(|| format_err!("not compiled"))?;
+            if functions.contains(&f.as_u32()) {
+                ours.push(jump(self.text(), from.start, part.text(), to.start)?);
+            } else {
+                theirs.push(jump(part.text(), to.start, self.text(), from.start)?);
+            }
+        }
+        ensure!(ours.len() == functions.len(), "not the functions of the part");
+        let code = crate::code::StoreCode::new(self.engine(), part.engine_code())?;
+        // SAFETY: both modules keep their published code alive, this one the
+        // other, which is not used without this one. The functions take the
+        // same arguments and `vmctx`.
+        unsafe { part.engine_code().original_code_memory().patch_text(&theirs)? };
+        let on = self.inner.gc_safepoints_on.lock().unwrap();
+        if *on {
+            part.set_gc_safepoints(true)?;
+        }
+        let mut last = self;
+        while let Some((next, _)) = last.successor() {
+            last = next;
+        }
+        ensure!(
+            last.inner.successor.set((part.clone(), code)).is_ok(),
+            "the part is used already"
+        );
+        // SAFETY: as above.
+        unsafe { self.engine_code().original_code_memory().patch_text(&ours) }
+    }
+
+    /// greent patch: the last part but those after it (`continue_in`).
+    pub(crate) fn successor(&self) -> Option<&(Module, crate::code::StoreCode)> {
+        self.inner.successor.get()
     }
 
     /// greent patch: whether an instance of this module can be shared by
@@ -1295,6 +1408,30 @@ impl Module {
     pub(crate) fn index(&self) -> &Arc<CompiledFunctionsTable> {
         &self.inner.module.index()
     }
+}
+
+/// greent patch: the instruction that jumps from an offset in one text to one in
+/// another: its offset, its bytes and how many. It replaces one instruction, so
+/// that no thread is in the middle.
+#[cfg(all(feature = "std", has_virtual_memory))]
+fn jump(from: &[u8], at: usize, to: &[u8], target: usize) -> Result<(usize, [u8; 5], usize)> {
+    let distance = (to.as_ptr().addr() + target).wrapping_sub(from.as_ptr().addr() + at) as isize;
+    let mut jump = [0; 5];
+    let len = if cfg!(target_arch = "aarch64") {
+        ensure!(distance.unsigned_abs() < 128 << 20, "the code is too far away");
+        let b = 0x1400_0000 | ((distance >> 2) as u32 & 0x03ff_ffff);
+        jump[..4].copy_from_slice(&b.to_le_bytes());
+        4
+    } else if cfg!(target_arch = "x86_64") {
+        let nop = from.get(at..at + 5);
+        ensure!(nop == Some(&[0x0f, 0x1f, 0x44, 0, 0]), "not a patchable function");
+        jump[0] = 0xe9;
+        jump[1..].copy_from_slice(&i32::try_from(distance - 5)?.to_le_bytes());
+        5
+    } else {
+        bail!("not for this architecture");
+    };
+    Ok((at, jump, len))
 }
 
 /// Describes a function for a given module.

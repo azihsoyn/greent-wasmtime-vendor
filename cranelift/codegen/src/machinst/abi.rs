@@ -595,6 +595,12 @@ pub trait ABIMachineSpec {
         1 << 30 // 1 GiB
     }
 
+    /// greent patch: an instruction to put before the prologue that a jump can
+    /// replace, if the first one of a prologue is too small for that.
+    fn gen_patchable_entry() -> Option<Self::I> {
+        None
+    }
+
     /// Generate the usual frame-setup sequence for this architecture: e.g.,
     /// `push rbp / mov rbp, rsp` on x86-64, or `stp fp, lr, [sp, #-16]!` on
     /// AArch64.
@@ -1291,6 +1297,8 @@ pub struct Callee<M: ABIMachineSpec> {
     /// name of the function to jump to when the stack-limit check fails,
     /// instead of trapping.
     stack_limit_handler: Option<ir::ExternalName>,
+    /// greent patch: `Function::patchable_entry`.
+    patchable_entry: bool,
 
     _mach: PhantomData<M>,
 }
@@ -1479,6 +1487,7 @@ impl<M: ABIMachineSpec> Callee<M> {
             stack_limit,
             stack_limit_from,
             stack_limit_handler,
+            patchable_entry: f.patchable_entry,
             _mach: PhantomData,
         })
     }
@@ -2535,6 +2544,12 @@ impl<M: ABIMachineSpec> Callee<M> {
     pub fn gen_prologue(&self) -> SmallInstVec<M::I> {
         let frame_layout = self.frame_layout();
         let mut insts = smallvec![];
+
+        // greent patch: the size of a `jmp rel32` on x86-64; an instruction
+        // is large enough elsewhere.
+        if self.patchable_entry {
+            insts.extend(M::gen_patchable_entry());
+        }
 
         // The stack limit check needs to cover all the stack adjustments we
         // might make, up to the next stack limit check in any function we

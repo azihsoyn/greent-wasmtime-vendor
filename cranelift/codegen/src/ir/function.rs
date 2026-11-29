@@ -265,6 +265,10 @@ pub struct FunctionStencil {
     /// The stack-limit check, if any, to perform in this function's prologue,
     /// and what to do if it fails.
     pub stack_limit: StackLimit,
+
+    /// greent patch: start with one instruction that can be replaced by a
+    /// jump to other code for this function while threads run it.
+    pub patchable_entry: bool,
 }
 
 impl FunctionStencil {
@@ -278,6 +282,7 @@ impl FunctionStencil {
         self.srclocs.clear();
         self.debug_tags.clear();
         self.stack_limit = StackLimit::None;
+        self.patchable_entry = false;
     }
 
     /// Create a `ReplaceBuilder` that will replace `inst` with a new
@@ -477,6 +482,7 @@ impl Function {
                 layout: Layout::new(),
                 srclocs: SecondaryMap::new(),
                 stack_limit: StackLimit::None,
+                patchable_entry: false,
                 debug_tags: DebugTags::default(),
             },
             params: FunctionParameters::new(),

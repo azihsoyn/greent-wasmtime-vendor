@@ -112,6 +112,10 @@ pub(crate) use sys::{component_async_tls_get, component_async_tls_set};
 #[cfg(feature = "debug-builtins")]
 pub use wasmtime_jit_debug::gdb_jit_int::GdbJitImageRegistration;
 
+/// greent patch: see `Module::new_part`.
+#[cfg(all(unix, feature = "std", has_virtual_memory))]
+pub(crate) use sys::mmap::Room;
+
 pub use crate::runtime::vm::always_mut::*;
 pub use crate::runtime::vm::export::*;
 pub use crate::runtime::vm::gc::*;

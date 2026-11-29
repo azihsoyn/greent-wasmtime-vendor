@@ -1542,6 +1542,35 @@ impl InliningCompiler for Compiler {
         Ok(())
     }
 
+    fn call_sites(&self, func_body: &CompiledFunctionBody) -> Vec<(FuncKey, bool)> {
+        let code = func_body.code.downcast_ref::<Option<Box<CompilerContext>>>();
+        let Some(Some(cx)) = code else {
+            return Vec::new();
+        };
+        let func = &cx.codegen_context.func;
+        let mut in_loops = None;
+        let mut sites = Vec::new();
+        for block in func.layout.blocks() {
+            for inst in func.layout.block_insts(block) {
+                let (ir::InstructionData::Call { func_ref, .. }
+                | ir::InstructionData::TryCall { func_ref, .. }) = func.dfg.insts[inst]
+                else {
+                    continue;
+                };
+                let ir::ExternalName::User(name) = &func.dfg.ext_funcs[func_ref].name else {
+                    continue;
+                };
+                let name = &func.params.user_named_funcs()[*name];
+                let key = FuncKey::from_raw_parts(name.namespace, name.index);
+                if let FuncKey::DefinedWasmFunction(..) = key {
+                    let in_loops = in_loops.get_or_insert_with(|| calls_in_loops(func));
+                    sites.push((key, in_loops.contains(&inst)));
+                }
+            }
+        }
+        sites
+    }
+
     fn size(&self, func_body: &CompiledFunctionBody) -> u32 {
         if func_body.code.is::<CompiledFunction>() {
             return u32::MAX;
@@ -1707,6 +1736,31 @@ impl InliningCompiler for Compiler {
         let copy = func.clone();
         cx.codegen_context.inline(InlineSelf(copy, is_self))?;
         Ok(())
+    }
+
+    fn make_patchable(&self, func: &mut CompiledFunctionBody) {
+        if let Some(Some(cx)) = func.code.downcast_mut::<Option<Box<CompilerContext>>>() {
+            cx.codegen_context.func.patchable_entry = true;
+        }
+    }
+
+    fn make_stub(&self, func: &mut CompiledFunctionBody) {
+        use cranelift_codegen::cursor::Cursor;
+        if let Some(Some(cx)) = func.code.downcast_mut::<Option<Box<CompilerContext>>>() {
+            let func = &mut cx.codegen_context.func;
+            let (name, signature) = (func.name.clone(), func.signature.clone());
+            *func = ir::Function::with_name_signature(name, signature);
+            func.patchable_entry = true;
+            let block = func.dfg.make_block();
+            func.layout.append_block(block);
+            for i in 0..func.signature.params.len() {
+                let ty = func.signature.params[i].value_type;
+                func.dfg.append_block_param(block, ty);
+            }
+            let mut pos = cranelift_codegen::cursor::FuncCursor::new(func);
+            pos.goto_bottom(block);
+            pos.ins().trap(crate::TRAP_INTERNAL_ASSERT);
+        }
     }
 
     fn finish_compiling(

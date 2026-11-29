@@ -19,6 +19,56 @@ pub fn set_reserve_hint(addr: usize) {
     let _ = addr;
 }
 
+/// greent patch: reserved addresses for the code of `Module::new_quick` and of
+/// its parts, which jump to each other.
+#[cfg(feature = "std")]
+#[derive(Debug, Default)]
+pub struct Room(Range<usize>);
+
+#[cfg(feature = "std")]
+impl Room {
+    /// An Arm branch reaches 128 MiB.
+    const SIZE: usize = 96 << 20;
+
+    pub fn new() -> Result<Room> {
+        // SAFETY: a new mapping, which takes no memory.
+        let ptr = unsafe {
+            rustix::mm::mmap_anonymous(
+                ptr::null_mut(),
+                Self::SIZE,
+                rustix::mm::ProtFlags::empty(),
+                rustix::mm::MapFlags::PRIVATE | MMAP_NORESERVE_FLAG,
+            )?
+        };
+        Ok(Room(ptr.addr()..ptr.addr() + Self::SIZE))
+    }
+
+    /// Calls `f`, in which this thread's `Mmap::new` take their addresses here.
+    pub fn with<R>(&mut self, f: impl FnOnce() -> R) -> R {
+        ROOM.set(core::mem::take(&mut self.0));
+        let result = f();
+        self.0 = ROOM.take();
+        result
+    }
+}
+
+#[cfg(feature = "std")]
+impl Drop for Room {
+    fn drop(&mut self) {
+        if !self.0.is_empty() {
+            // SAFETY: what is left was given to nobody.
+            unsafe {
+                let _ = rustix::mm::munmap(self.0.start as *mut _, self.0.len());
+            }
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+std::thread_local! {
+    static ROOM: core::cell::Cell<Range<usize>> = const { core::cell::Cell::new(0..0) };
+}
+
 fn take_reserve_hint() -> usize {
     #[cfg(feature = "std")]
     return RESERVE_HINT.with(|h| h.replace(0));
@@ -65,12 +115,28 @@ impl Mmap {
     }
 
     pub fn new(size: HostAlignedByteCount) -> Result<Self> {
+        // greent patch: see `Room`.
+        #[cfg(feature = "std")]
+        let (addr, flags) = {
+            let room = ROOM.take();
+            let fits = !room.is_empty() && room.len() >= size.byte_count();
+            let start = room.start;
+            let given = if fits { size.byte_count() } else { 0 };
+            ROOM.set(start + given..room.end);
+            if fits {
+                (start, rustix::mm::MapFlags::FIXED)
+            } else {
+                (0, rustix::mm::MapFlags::empty())
+            }
+        };
+        #[cfg(not(feature = "std"))]
+        let (addr, flags) = (0usize, rustix::mm::MapFlags::empty());
         let ptr = unsafe {
             rustix::mm::mmap_anonymous(
-                ptr::null_mut(),
+                addr as *mut core::ffi::c_void,
                 size.byte_count(),
                 rustix::mm::ProtFlags::READ | rustix::mm::ProtFlags::WRITE,
-                rustix::mm::MapFlags::PRIVATE | MMAP_NORESERVE_FLAG,
+                rustix::mm::MapFlags::PRIVATE | MMAP_NORESERVE_FLAG | flags,
             )?
         };
         let memory = std::ptr::slice_from_raw_parts_mut(ptr.cast(), size.byte_count());

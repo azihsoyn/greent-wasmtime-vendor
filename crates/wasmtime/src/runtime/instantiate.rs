@@ -183,6 +183,12 @@ impl CompiledModule {
             .expect("defined function should be present")
     }
 
+    /// greent patch: `func_loc`, if the function is in the code
+    /// (`Module::new_part`).
+    pub fn func_loc_if_present(&self, key: FuncKey) -> Option<&FunctionLoc> {
+        self.index.func_loc(key)
+    }
+
     /// Returns the original binary offset in the file that `index` was defined
     /// at.
     pub fn func_start_srcloc(&self, key: FuncKey) -> FilePos {

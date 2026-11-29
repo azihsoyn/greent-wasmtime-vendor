@@ -340,6 +340,8 @@ struct InlineHeuristicParams<'a> {
 #[derive(Default)]
 struct CompileInputs<'a> {
     inputs: Vec<CompileInput<'a>>,
+    /// greent patch: where the defined functions of the module are in `inputs`.
+    functions: Vec<usize>,
 }
 
 impl<'a> CompileInputs<'a> {
@@ -356,7 +358,7 @@ impl<'a> CompileInputs<'a> {
         translation: &'a ModuleTranslation<'a>,
         functions: PrimaryMap<DefinedFuncIndex, FunctionBodyData<'a>>,
     ) -> Self {
-        let mut ret = CompileInputs { inputs: vec![] };
+        let mut ret = CompileInputs::default();
 
         let module_index = StaticModuleIndex::from_u32(0);
         ret.collect_inputs_in_translations(types, None, [(module_index, translation, functions)]);
@@ -403,7 +405,7 @@ impl<'a> CompileInputs<'a> {
         use wasmtime_environ::Abi;
         use wasmtime_environ::component::UnsafeIntrinsic;
 
-        let mut ret = CompileInputs { inputs: vec![] };
+        let mut ret = CompileInputs::default();
 
         ret.collect_inputs_in_translations(
             types.module_types_builder(),
@@ -554,6 +556,7 @@ impl<'a> CompileInputs<'a> {
     ) {
         for (module, translation, functions) in translations {
             for (def_func_index, func_body_data) in functions {
+                self.functions.push(self.inputs.len());
                 self.push_input(move |compiler| {
                     let key = FuncKey::DefinedWasmFunction(module, def_func_index);
                     let func_index = translation.module.func_index(def_func_index);
@@ -707,8 +710,13 @@ the use case.
                 // Inlining compiler but inlining is disabled: compile each
                 // input and immediately finish its output in parallel, skipping
                 // call graph computation and all that.
+                let quick = QUICK.get();
                 engine.run_maybe_parallel::<_, _, Error, _>(self.inputs, |f| {
                     let mut compiled = f(compiler)?;
+                    // greent patch: see `quickly`.
+                    if quick {
+                        inlining_compiler.make_patchable(&mut compiled.function);
+                    }
                     inlining_compiler.finish_compiling(
                         &mut compiled.function,
                         compiled.func_body.take(),
@@ -747,16 +755,109 @@ the use case.
         Ok(UnlinkedCompileOutputs { outputs })
     }
 
+    /// greent patch: the functions `Module::new_quick` inlines into. One that is
+    /// called once does not get to the code of `Module::continue_in`, so the
+    /// calls in its loops are inlined from the start, and those of their
+    /// callees.
+    fn quick_inlining(
+        engine: &Engine,
+        compiler: &dyn InliningCompiler,
+        outputs: &PrimaryMap<OutputIndex, Option<CompileOutput<'a>>>,
+        key_to_output: &HashMap<FuncKey, OutputIndex>,
+    ) -> Result<HashMap<FuncKey, QuickInlining>> {
+        let functions: Vec<_> = inlining_functions(outputs).collect();
+        let sites = engine.run_maybe_parallel::<_, _, Error, _>(functions, |f| {
+            let output = outputs[f].as_ref().unwrap();
+            Ok((output.key, compiler.call_sites(&output.function)))
+        })?;
+        let sites: HashMap<FuncKey, Vec<(FuncKey, bool)>> = sites.into_iter().collect();
+        let mut callers = HashMap::<FuncKey, usize>::new();
+        for (callee, _) in sites.values().flatten() {
+            *callers.entry(*callee).or_default() += 1;
+        }
+        let mut quick = HashMap::new();
+        let mut once = Vec::new();
+        for key in sites.keys() {
+            let FuncKey::DefinedWasmFunction(_, index) = *key else {
+                continue;
+            };
+            let output = outputs[key_to_output[key]].as_ref().unwrap();
+            let Some(translation) = output.translation else {
+                continue;
+            };
+            let module = &translation.module;
+            let func = module.func_index(index);
+            let exported = module
+                .exports
+                .iter()
+                .any(|(_, e)| *e == wasmtime_environ::EntityIndex::Function(func));
+            if !callers.contains_key(key) && exported {
+                once.push(*key);
+            }
+        }
+        let mut in_loops = Vec::new();
+        while let Some(key) = once.pop() {
+            quick.insert(key, QuickInlining::Loops);
+            for (callee, in_loop) in &sites[&key] {
+                if *in_loop {
+                    in_loops.push(*callee);
+                } else if callers[callee] == 1 {
+                    once.push(*callee);
+                }
+            }
+        }
+        while let Some(key) = in_loops.pop() {
+            let function = &outputs[key_to_output[&key]].as_ref().unwrap().function;
+            if compiler.size(function) <= QUICK_MAX_CALLEE_SIZE
+                && !quick.contains_key(&key)
+            {
+                quick.insert(key, QuickInlining::All);
+                in_loops.extend(sites[&key].iter().map(|(callee, _)| *callee));
+            }
+        }
+        Ok(quick)
+    }
+
     fn compile_with_inlining(
         self,
         engine: &Engine,
         compiler: &dyn Compiler,
         inlining_compiler: &dyn InliningCompiler,
     ) -> Result<Vec<CompileOutput<'a>>, Error> {
+        // greent patch: with `only`, just those functions and what may be
+        // inlined into them.
+        let only = ONLY.take();
+        let CompileInputs { inputs, functions } = self;
+        let (inputs, mut rest) = match &only {
+            None => (inputs, Vec::new()),
+            Some(_) => (Vec::new(), inputs.into_iter().map(Some).collect()),
+        };
         // Our list of unlinked outputs.
         let mut outputs = PrimaryMap::<OutputIndex, Option<CompileOutput<'_>>>::from(
-            engine.run_maybe_parallel(self.inputs, |f| f(compiler).map(Some))?,
+            engine.run_maybe_parallel(inputs, |f| f(compiler).map(Some))?,
         );
+        if let Some(only) = &only {
+            let mut seen: HashSet<u32> = only.iter().copied().collect();
+            let mut next: Vec<u32> = seen.iter().copied().collect();
+            for depth in 0..=ONLY_DEPTH {
+                let batch = mem::take(&mut next).into_iter();
+                let batch: Vec<_> = batch.map(|f| rest[functions[f as usize]].take()).collect();
+                for output in engine.run_maybe_parallel(batch, |f| f.unwrap()(compiler))? {
+                    let size = inlining_compiler.size(&output.function);
+                    if depth == 0 || size <= max_callee_size_outside_loops() {
+                        for (callee, _) in inlining_compiler.call_sites(&output.function) {
+                            if let FuncKey::DefinedWasmFunction(_, f) = callee
+                                && depth < ONLY_DEPTH
+                                && seen.insert(f.as_u32())
+                            {
+                                next.push(f.as_u32());
+                            }
+                        }
+                    }
+                    outputs.push(Some(output));
+                }
+            }
+        }
 
         // A map from a `FuncKey` to its index in our unlinked outputs.
         //
@@ -808,6 +909,13 @@ the use case.
             }
         })?;
 
+        // greent patch: with `quickly`, calls are only inlined into some functions.
+        let quick = if QUICK.get() {
+            Some(Self::quick_inlining(engine, inlining_compiler, &outputs, &key_to_output)?)
+        } else {
+            None
+        };
+
         // Stratify the call graph into a sequence of layers. We process each
         // layer in order, but process functions within a layer in parallel
         // (because they either do not call each other or are part of a
@@ -835,6 +943,14 @@ the use case.
                     debug_assert!(is_inlining_function(output.key));
 
                     let caller_key = output.key;
+                    // greent patch: see `quick_inlining`.
+                    let quick = match &quick {
+                        None => None,
+                        Some(quick) => match quick.get(&caller_key) {
+                            None => return Ok(()),
+                            Some(into) => Some(*into),
+                        },
+                    };
                     let caller_needs_gc_heap =
                         output.translation.is_some_and(|t| t.module.needs_gc_heap);
                     let caller = &mut output.function;
@@ -845,7 +961,10 @@ the use case.
                         caller,
                         &mut |callee_key: FuncKey, call_site: CallSite| {
                             log::trace!("  --> considering call to {callee_key:?}");
-                            let callee_output_index: OutputIndex = key_to_output[&callee_key];
+                            if quick == Some(QuickInlining::Loops) && !call_site.in_loop {
+                                return None;
+                            }
+                            let callee_output_index = *key_to_output.get(&callee_key)?;
 
                             // NB: If the callee is not inside `outputs`, then it is
                             // in the same `Strata` layer as the caller (and
@@ -895,9 +1014,44 @@ the use case.
             }
         }
 
+        // greent patch: the other functions that are called are only jumps to
+        // code elsewhere (`Module::continue_in`).
+        if let Some(only) = &only {
+            let only: HashSet<u32> = only.iter().copied().collect();
+            let (wanted, others): (Vec<_>, Vec<_>) = Vec::from(outputs).into_iter().partition(|o| {
+                let key = o.as_ref().unwrap().key;
+                matches!(key, FuncKey::DefinedWasmFunction(_, f) if only.contains(&f.as_u32()))
+            });
+            let mut others: HashMap<FuncKey, _> =
+                others.into_iter().flatten().map(|o| (o.key, o)).collect();
+            let mut called = IndexSet::default();
+            for output in wanted.iter().flatten() {
+                inlining_compiler.calls(&output.function, &mut called)?;
+            }
+            outputs = PrimaryMap::from(wanted);
+            for key in called {
+                let FuncKey::DefinedWasmFunction(_, f) = key else {
+                    continue;
+                };
+                if only.contains(&f.as_u32()) {
+                    continue;
+                }
+                let mut output = match others.remove(&key) {
+                    Some(output) => output,
+                    None => rest[functions[f.as_u32() as usize]].take().unwrap()(compiler)?,
+                };
+                inlining_compiler.make_stub(&mut output.function);
+                output.func_body = None;
+                outputs.push(Some(output));
+            }
+        }
+
         // Fan out in parallel again and finish compiling each function.
         engine.run_maybe_parallel(outputs.into(), |output| {
             let mut output = output.unwrap();
+            if quick.is_some() {
+                inlining_compiler.make_patchable(&mut output.function);
+            }
             inlining_compiler.finish_compiling(
                 &mut output.function,
                 output.func_body.take(),
@@ -1056,6 +1210,55 @@ the use case.
         log::trace!("  --> inlining: did not find a reason we should not");
         true
     }
+}
+
+std::thread_local! {
+    /// greent patch: the defined functions this thread compiles, if not all
+    /// (`Module::new_part`).
+    static ONLY: core::cell::RefCell<Option<Vec<u32>>> = const { core::cell::RefCell::new(None) };
+}
+
+/// greent patch: how many calls deep `Module::new_part` looks for functions to
+/// inline. Deeper ones stay calls.
+const ONLY_DEPTH: usize = 4;
+
+/// greent patch: calls `f`, in which the next module compiled by this thread
+/// has only the given defined functions.
+pub(crate) fn only<R>(functions: Vec<u32>, f: impl FnOnce() -> R) -> R {
+    ONLY.set(Some(functions));
+    let result = f();
+    ONLY.take();
+    result
+}
+
+/// greent patch: which calls `Module::new_quick` inlines into a function.
+#[derive(Clone, Copy, PartialEq)]
+enum QuickInlining {
+    Loops,
+    All,
+}
+
+std::thread_local! {
+    /// greent patch: this thread compiles with little inlining (`Module::new_quick`).
+    static QUICK: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// greent patch: the largest callee, in CLIF instructions, in the loops of a
+/// function that is called once, into which `Module::new_quick` inlines.
+const QUICK_MAX_CALLEE_SIZE: u32 = 200;
+
+/// greent patch: runs `f`, compiling with little inlining and with first
+/// instructions that a jump can replace.
+pub(crate) fn quickly<R>(f: impl FnOnce() -> R) -> R {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            QUICK.set(false);
+        }
+    }
+    QUICK.set(true);
+    let _reset = Reset;
+    f()
 }
 
 /// greent patch: the largest callee, in CLIF instructions, that is inlined into

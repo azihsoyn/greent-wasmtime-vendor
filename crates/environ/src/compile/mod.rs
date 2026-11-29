@@ -527,6 +527,13 @@ pub trait InliningCompiler: Sync + Send {
     /// Enumerate the function calls that the given `func` makes.
     fn calls(&self, func: &CompiledFunctionBody, calls: &mut IndexSet<FuncKey>) -> Result<()>;
 
+    /// greent patch: the direct calls that `func` makes of Wasm functions, one
+    /// by one, and whether each is in a loop.
+    fn call_sites(&self, func: &CompiledFunctionBody) -> Vec<(FuncKey, bool)> {
+        let _ = func;
+        Vec::new()
+    }
+
     /// Get the abstract size of the given function, for the purposes of
     /// inlining heuristics.
     fn size(&self, func: &CompiledFunctionBody) -> u32;
@@ -548,6 +555,18 @@ pub trait InliningCompiler: Sync + Send {
     fn inline_self(&self, func: &mut CompiledFunctionBody, key: FuncKey) -> Result<()> {
         let _ = (func, key);
         Ok(())
+    }
+
+    /// greent patch: let the function's first instruction be replaced by a jump
+    /// later (`Module::new_quick`). Called before `finish_compiling`.
+    fn make_patchable(&self, func: &mut CompiledFunctionBody) {
+        let _ = func;
+    }
+
+    /// greent patch: replace the function's body by an instruction that can be
+    /// replaced by a jump, as in `make_patchable`, and traps until then.
+    fn make_stub(&self, func: &mut CompiledFunctionBody) {
+        let _ = func;
     }
 
     /// Finish compiling the given function.
