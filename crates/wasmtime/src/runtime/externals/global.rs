@@ -176,6 +176,20 @@ impl Global {
         self._get_numeric(store.as_context().0)
     }
 
+    /// Returns the address where this global's value is stored.
+    ///
+    /// The address stays valid for as long as the instance (or host global)
+    /// that defines it lives. Reading through it is only sound while nothing
+    /// in the store runs, for example while the store's code is suspended on
+    /// a fiber that no other thread resumes.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `store` does not own this global.
+    pub fn as_ptr(&self, store: impl AsContext) -> *mut u8 {
+        self.definition(store.as_context().0).as_ptr().cast()
+    }
+
     fn _get_numeric(&self, store: &StoreOpaque) -> Option<Val> {
         unsafe {
             let definition = self.definition(store).as_ref();
