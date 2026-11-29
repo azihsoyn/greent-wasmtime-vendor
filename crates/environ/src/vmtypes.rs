@@ -534,6 +534,14 @@ macro_rules! for_each_vm_type {
                 #[readonly]
                 #[can_move]
                 pub thread_tables: usize,
+
+                /// greent patch: the `VMContext` of the instance this store
+                /// runs (one instance shared by every store), which the
+                /// trampoline of a GC safepoint site passes to the builtin, so
+                /// that the site itself needs no argument; 0 until set.
+                #[readonly]
+                #[can_move]
+                pub safepoint_vmctx: usize,
             }
 
             /// The fixed-layout state shared between a record/replay guest
