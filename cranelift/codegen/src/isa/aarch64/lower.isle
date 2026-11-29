@@ -2780,6 +2780,11 @@
        (load $I64 (little_or_native_endian flags) address offset))
       (aarch64_uload64 (amode $I64 address offset) flags))
 
+;;;; Rules for `prefetch` ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(rule (lower (prefetch _flags address offset))
+      (side_effect (aarch64_prfm (amode $I64 address offset))))
+
 (attr rule load_i128 (tag i128))
 (attr rule load_i128 (tag vector))
 (rule load_i128 (lower

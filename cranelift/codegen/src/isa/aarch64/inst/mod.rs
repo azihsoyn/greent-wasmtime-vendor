@@ -343,6 +343,7 @@ impl Inst {
             Inst::ULoad32 { .. } => Some(I32),
             Inst::SLoad32 { .. } => Some(I32),
             Inst::ULoad64 { .. } => Some(I64),
+            Inst::Prfm { .. } => Some(I64),
             Inst::FpuLoad16 { .. } => Some(F16),
             Inst::FpuLoad32 { .. } => Some(F32),
             Inst::FpuLoad64 { .. } => Some(F64),
@@ -1069,6 +1070,7 @@ fn aarch64_get_operands(inst: &mut Inst, collector: &mut impl OperandVisitor) {
             collector.reg_def(dst);
         }
         Inst::SequencePoint { .. } => {}
+        Inst::Prfm { mem } => memarg_operands(mem, collector),
         Inst::StackProbeLoop { start, end, .. } => {
             collector.reg_early_def(start);
             collector.reg_use(end);
@@ -1234,6 +1236,7 @@ impl MachInst for Inst {
             | &Inst::ULoad32 { .. }
             | &Inst::SLoad32 { .. }
             | &Inst::ULoad64 { .. }
+            | &Inst::Prfm { .. }
             | &Inst::LoadP64 { .. }
             | &Inst::FpuLoad16 { .. }
             | &Inst::FpuLoad32 { .. }
@@ -3207,6 +3210,14 @@ impl Inst {
             }
             &Inst::SequencePoint {} => {
                 format!("sequence_point")
+            }
+            &Inst::Prfm { ref mem } => {
+                let op = match mem {
+                    AMode::Unscaled { .. } => "prfum",
+                    _ => "prfm",
+                };
+                let (mem_str, mem) = mem_finalize_for_show(mem, I64, state);
+                format!("{mem_str}{op} pldl1keep, {mem}")
             }
             &Inst::StackLimitJump { limit, ref handler } => {
                 let limit = pretty_print_reg(limit);
