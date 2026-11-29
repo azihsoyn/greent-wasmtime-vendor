@@ -42,6 +42,7 @@ mod alias_region;
 mod bounds_checks;
 mod builder;
 mod compiler;
+mod threaded_dispatch;
 mod debug;
 mod func_environ;
 mod translate;
