@@ -4101,6 +4101,38 @@ impl MachInstEmit for Inst {
                 // Nothing.
             }
 
+            &Inst::Prfm { ref mem } => {
+                let (mem_insts, mem) = mem_finalize(Some(sink), mem, I64, state);
+                for inst in mem_insts.into_iter() {
+                    inst.emit(sink, emit_info, state);
+                }
+                // The encodings of `ldr`/`ldur` of 64 bits with opc = 0b10,
+                // and the prefetch operation PLDL1KEEP (0) in the Rt field.
+                let op = 0b1111100010;
+                let rt = xreg(0);
+                match mem {
+                    AMode::Unscaled { rn, simm9 } => {
+                        sink.put4(enc_ldst_simm9(op, simm9, 0b00, rn, rt));
+                    }
+                    AMode::UnsignedOffset { rn, uimm12 } => {
+                        sink.put4(enc_ldst_uimm12(op, uimm12, rn, rt));
+                    }
+                    AMode::RegReg { rn, rm } => {
+                        sink.put4(enc_ldst_reg(op, rn, rm, false, None, rt));
+                    }
+                    AMode::RegScaled { rn, rm } => {
+                        sink.put4(enc_ldst_reg(op, rn, rm, true, None, rt));
+                    }
+                    AMode::RegScaledExtended { rn, rm, extendop } => {
+                        sink.put4(enc_ldst_reg(op, rn, rm, true, Some(extendop), rt));
+                    }
+                    AMode::RegExtended { rn, rm, extendop } => {
+                        sink.put4(enc_ldst_reg(op, rn, rm, false, Some(extendop), rt));
+                    }
+                    _ => panic!("unexpected amode for prfm: {mem:?}"),
+                }
+            }
+
             &Inst::StackLimitJump { limit, ref handler } => {
                 // Generate the following code:
                 //         subs  xzr, sp, limit, uxtx

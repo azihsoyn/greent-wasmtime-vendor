@@ -1,0 +1,65 @@
+test compile precise-output
+set unwind_info=false
+target aarch64
+
+function %prefetch_reg(i64) {
+block0(v0: i64):
+  prefetch notrap v0
+  return
+}
+
+; VCode:
+; block0:
+;   prfm pldl1keep, [x0]
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   prfm pldl1keep, [x0]
+;   ret
+
+function %prefetch_offsets(i64) {
+block0(v0: i64):
+  prefetch notrap v0+8
+  prefetch notrap v0-8
+  prefetch notrap v0+3
+  prefetch notrap v0+65536
+  return
+}
+
+; VCode:
+; block0:
+;   prfm pldl1keep, [x0, #8]
+;   prfum pldl1keep, [x0, #-8]
+;   prfum pldl1keep, [x0, #3]
+;   movz x5, #1, LSL #16
+;   prfm pldl1keep, [x0, x5]
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   prfm pldl1keep, [x0, #8]
+;   prfum pldl1keep, [x0, #-8]
+;   prfum pldl1keep, [x0, #3]
+;   mov x5, #0x10000
+;   prfm pldl1keep, [x0, x5]
+;   ret
+
+function %prefetch_uextend(i64, i32) {
+block0(v0: i64, v1: i32):
+  v2 = uextend.i64 v1
+  v3 = iadd v0, v2
+  prefetch notrap v3
+  return
+}
+
+; VCode:
+; block0:
+;   prfm pldl1keep, [x0, w1, UXTW]
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   prfm pldl1keep, [x0, w1, uxtw]
+;   ret
+
