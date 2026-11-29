@@ -567,6 +567,9 @@ impl<'module_environment> FuncEnvironment<'module_environment> {
     ) -> (ir::Value, i32) {
         let vmctx = self.vmctx_val(pos);
         if let Some(def_index) = self.module.defined_global_index(index) {
+            if let Some(location) = self.thread_global_location(pos, def_index) {
+                return location;
+            }
             let offset = i32::try_from(self.offsets.globals().at(def_index)).unwrap();
             (vmctx, offset)
         } else {
@@ -581,8 +584,38 @@ impl<'module_environment> FuncEnvironment<'module_environment> {
         }
     }
 
+    /// greent patch: where a defined global lives when it is a thread global.
+    fn thread_global_location(
+        &mut self,
+        pos: &mut FuncCursor<'_>,
+        index: DefinedGlobalIndex,
+    ) -> Option<(ir::Value, i32)> {
+        if !self.tunables.pinned_store_context {
+            return None;
+        }
+        let slot = self.module.thread_global_slot(index)?;
+        let ctx = pos.ins().get_pinned_reg(self.pointer_type());
+        let inline = u32::try_from(wasmtime_environ::NUM_THREAD_GLOBALS).unwrap();
+        if slot < inline {
+            let offset = u32::from(wasmtime_environ::PtrSize::vm_store_context(&self.offsets.ptr).thread_globals())
+                + slot * wasmtime_environ::THREAD_GLOBAL_BYTES;
+            return Some((ctx, i32::try_from(offset).unwrap()));
+        }
+        let overflow = self
+            .alias_regions
+            .vm_store_context()
+            .thread_globals_overflow()
+            .load(pos, ctx);
+        let offset = (slot - inline) * wasmtime_environ::THREAD_GLOBAL_BYTES;
+        Some((overflow, i32::try_from(offset).unwrap()))
+    }
+
     /// Get the `*mut VMStoreContext` value for our `VMContext`.
     fn get_vmstore_context_ptr(&mut self, builder: &mut FunctionBuilder) -> ir::Value {
+        // greent patch: the entry trampoline put the pointer in the pinned register.
+        if self.tunables.pinned_store_context {
+            return builder.ins().get_pinned_reg(self.pointer_type());
+        }
         let vmctx = self.vmctx_val(&mut builder.cursor());
         self.alias_regions
             .vmctx()
@@ -2068,7 +2101,48 @@ impl FuncEnvironment<'_> {
         // and its base load is `readonly` and `can_move`.
         let is_static = Some(table.limits.min) == table.limits.max;
 
-        if let Some(def_index) = self.module.defined_table_index(index) {
+        if let Some(def_index) = self.module.defined_table_index(index)
+            && self.tunables.pinned_store_context
+            && self.module.per_thread_tables
+        {
+            // greent patch: this store's own `VMTableDefinition`, reached
+            // through the store context's `thread_tables`.
+            let tables = self
+                .alias_regions
+                .vm_store_context()
+                .thread_tables()
+                .to_deferred_load(func);
+            let def_off =
+                u32::from(wasmtime_environ::PtrSize::vm_table_definition(&self.offsets.ptr).size()) * def_index.as_u32();
+            let base = VmctxLoadChain::from_pinned_reg(smallvec![
+                tables.clone(),
+                self.alias_regions
+                    .vm_table_definition()
+                    .base()
+                    .readonly_if(is_static)
+                    .can_move_if(is_static)
+                    .relative_to(def_off)
+                    .to_deferred_load(func)
+            ]);
+            let bound = if is_static {
+                TableSize::Static {
+                    bound: table.limits.min,
+                }
+            } else {
+                TableSize::Dynamic {
+                    bound: VmctxLoadChain::from_pinned_reg(smallvec![
+                        tables,
+                        self.alias_regions
+                            .vm_table_definition()
+                            .current_elements()
+                            .cast(bound_ty)
+                            .relative_to(def_off)
+                            .to_deferred_load(func)
+                    ]),
+                }
+            };
+            (base, bound)
+        } else if let Some(def_index) = self.module.defined_table_index(index) {
             // A defined table's `VMTableDefinition` is inlined into the vmctx,
             // reached at an absolute `vmctx` offset.
             let vmctx_off = self.offsets.tables().at(def_index);
@@ -3742,6 +3816,12 @@ impl FuncEnvironment<'_> {
         let func = &self.module.functions[func_index];
         assert!(func.is_escaping());
         let func_ref_offset = self.offsets.func_refs().at(func.func_ref);
+        // greent patch: instantiation wrote it (`initialize_all_funcrefs`),
+        // and the instance may be running on other threads.
+        if self.tunables.pinned_store_context {
+            let vmctx = self.vmctx_val(pos);
+            return pos.ins().iadd_imm_s(vmctx, i64::from(func_ref_offset));
+        }
         let sig = func.signature.unwrap_module_type_index();
 
         let wasm_func = self.get_or_create_defined_func_ref(pos.func, def_index);
@@ -4629,6 +4709,13 @@ impl FuncEnvironment<'_> {
         // the value 0 to the `VMContext`'s slot for this passive data segment.
         let vmctx = self.vmctx_val(&mut pos);
         let new_length = pos.ins().iconst(I32, 0);
+        // greent patch: threads sharing the instance may drop it at once.
+        if self.tunables.pinned_store_context {
+            let offset = self.offsets.runtime_data_lengths().at(runtime_index);
+            let addr = pos.ins().iadd_imm_s(vmctx, i64::from(offset));
+            pos.ins().atomic_store(ir::MemFlagsData::trusted(), new_length, addr);
+            return Ok(());
+        }
         self.alias_regions
             .vmctx()
             .runtime_data_lengths(runtime_index)
