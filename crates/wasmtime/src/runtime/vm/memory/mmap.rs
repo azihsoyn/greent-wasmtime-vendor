@@ -54,11 +54,20 @@ pub struct MmapMemory {
 
     // greent patch: see `Engine::set_dense_memories`.
     dense: bool,
+
+    // greent patch: a dense memory has the pages before this offset already.
+    populated: usize,
 }
 
 /// greent patch: how much of what a dense memory grows by gets its pages at
 /// once. Without a limit, memory a program grows into and never uses counts too.
 const POPULATE_ON_GROWTH: usize = 1 << 20;
+
+/// greent patch: a dense memory of at least this size that grows by less than a
+/// huge page gets its pages ahead, up to the end of a huge page. The kernel
+/// cannot use one for a range that becomes accessible piece by piece.
+const POPULATE_AHEAD_FROM: usize = 1 << 20;
+const HUGE_PAGE: usize = 2 << 20;
 
 impl MmapMemory {
     /// Create a new linear memory instance with specified minimum and maximum
@@ -137,6 +146,7 @@ impl MmapMemory {
             offset_guard_size: offset_guard_bytes,
             extra_to_reserve_on_growth,
             dense: false,
+            populated: 0,
         })
     }
 
@@ -148,6 +158,35 @@ impl MmapMemory {
             .expect("accessible region always fits in usize");
         debug_assert!(accessible <= self.current_capacity());
         accessible
+    }
+
+    /// greent patch: `start..end` just became accessible in a dense memory; have
+    /// the kernel provide its pages.
+    fn populate_growth(&mut self, start: usize, end: usize) {
+        let pre = self.pre_guard_size.byte_count();
+        if !cfg!(target_os = "linux") || end < POPULATE_AHEAD_FROM || end - start >= HUGE_PAGE {
+            let len = (end - start).min(POPULATE_ON_GROWTH);
+            // SAFETY: the caller made the range accessible.
+            unsafe { self.mmap.populate(pre + start, len) };
+            return;
+        }
+        if end <= self.populated {
+            return;
+        }
+        let base = self.mmap.as_ptr() as usize + pre;
+        let limit = self.maximum.map_or(usize::MAX, |max| max.max(end));
+        let ahead = (base + end).next_multiple_of(HUGE_PAGE) - base;
+        let ahead = match HostAlignedByteCount::new_rounded_up(ahead.min(limit)) {
+            Ok(n) => n.min(self.current_capacity()).byte_count(),
+            Err(_) => return,
+        };
+        // SAFETY: `end..ahead` is within the reservation, holds nothing yet, and
+        // no guest code runs meanwhile (see `Engine::set_dense_memories`).
+        unsafe {
+            self.mmap
+                .populate_ahead(pre + start.max(self.populated), pre + end, pre + ahead);
+        }
+        self.populated = ahead;
     }
 
     /// Get the amount to which this memory can grow.
@@ -217,6 +256,7 @@ unsafe impl LinearMemory for MmapMemory {
                 new_mmap.prefer_huge_pages();
             }
             self.mmap = try_new::<Arc<_>>(new_mmap)?;
+            self.populated = 0;
         } else {
             // If the new size of this heap fits within the existing allocation
             // then all we need to do is to make the new pages accessible. This
@@ -243,10 +283,10 @@ unsafe impl LinearMemory for MmapMemory {
                     )?;
                 }
                 if self.dense {
-                    let start = self.accessible().byte_count();
-                    let len = difference.byte_count().min(POPULATE_ON_GROWTH);
-                    // SAFETY: the range became accessible above.
-                    unsafe { self.mmap.populate(self.pre_guard_size.byte_count() + start, len) };
+                    self.populate_growth(
+                        self.accessible().byte_count(),
+                        new_accessible.byte_count(),
+                    );
                 }
             }
         }

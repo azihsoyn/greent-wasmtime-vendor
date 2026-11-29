@@ -949,6 +949,9 @@ impl Engine {
     /// gets its first new pages in one call instead of a fault for each. A
     /// program that touches one page in many, as one with thousands of thread
     /// stacks does, would take much more memory. Off by default.
+    ///
+    /// Turn it on only if no two threads run guest code in one memory: while a
+    /// memory grows, up to 2 MiB past its end do not trap.
     #[cfg(feature = "runtime")]
     pub fn set_dense_memories(&self, dense: bool) {
         self.inner.dense_memories.store(dense, Ordering::Relaxed);

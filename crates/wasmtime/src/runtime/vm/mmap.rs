@@ -225,6 +225,35 @@ impl Mmap<AlignedLength> {
         #[cfg(not(all(target_os = "linux", not(miri))))]
         let _ = (start, len);
     }
+
+    /// greent patch: like `populate` for `start..to`, of which `end..to` is not
+    /// accessible: it is while the kernel provides the pages, and not after.
+    ///
+    /// # Safety
+    ///
+    /// The offsets must be multiples of the page size, in this order and in this
+    /// mapping, `start..end` must be accessible, and nothing may depend on
+    /// `end..to` being inaccessible during the call.
+    pub unsafe fn populate_ahead(&self, start: usize, end: usize, to: usize) {
+        #[cfg(all(target_os = "linux", not(miri)))]
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            use rustix::mm::{MprotectFlags, mprotect};
+            let rest = self.as_non_null().as_ptr().add(end).cast();
+            let flags = MprotectFlags::READ | MprotectFlags::WRITE;
+            if end < to && mprotect(rest, to - end, flags).is_err() {
+                return;
+            }
+            self.populate(start, to - start);
+            if end < to {
+                // Going on would let the guest use memory it does not have.
+                mprotect(rest, to - end, MprotectFlags::empty())
+                    .expect("memory past the end of a linear memory is protected again");
+            }
+        }
+        #[cfg(not(all(target_os = "linux", not(miri))))]
+        let _ = (start, end, to);
+    }
 }
 
 #[cfg(feature = "std")]
