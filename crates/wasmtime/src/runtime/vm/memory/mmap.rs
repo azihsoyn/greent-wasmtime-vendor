@@ -253,7 +253,7 @@ unsafe impl LinearMemory for MmapMemory {
             }
 
             if self.dense {
-                new_mmap.prefer_huge_pages();
+                new_mmap.prefer_huge_pages(true);
             }
             self.mmap = try_new::<Arc<_>>(new_mmap)?;
             self.populated = 0;
@@ -325,8 +325,8 @@ unsafe impl LinearMemory for MmapMemory {
         Ok(true)
     }
 
-    fn expect_dense_use(&mut self) {
-        self.dense = true;
-        self.mmap.prefer_huge_pages();
+    fn set_dense_use(&mut self, dense: bool) {
+        self.dense = dense;
+        self.mmap.prefer_huge_pages(dense);
     }
 }

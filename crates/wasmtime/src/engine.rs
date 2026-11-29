@@ -951,7 +951,9 @@ impl Engine {
     /// stacks does, would take much more memory. Off by default.
     ///
     /// Turn it on only if no two threads run guest code in one memory: while a
-    /// memory grows, up to 2 MiB past its end do not trap.
+    /// memory grows, up to 2 MiB past its end do not trap. A program that starts
+    /// threads later can have a shared memory until then: see
+    /// [`SharedMemory::end_dense_use`](crate::SharedMemory::end_dense_use).
     #[cfg(feature = "runtime")]
     pub fn set_dense_memories(&self, dense: bool) {
         self.inner.dense_memories.store(dense, Ordering::Relaxed);

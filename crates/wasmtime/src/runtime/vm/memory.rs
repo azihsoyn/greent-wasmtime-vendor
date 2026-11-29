@@ -174,7 +174,7 @@ impl Memory {
         let mut allocation = creator.new_memory(&request)?;
 
         if engine.dense_memories() {
-            allocation.expect_dense_use();
+            allocation.set_dense_use(true);
         }
         let memory = LocalMemory::new(ty, &memory_tunables, allocation, memory_image)?;
         Ok(if ty.shared {
@@ -508,6 +508,11 @@ pub struct LocalMemory {
 }
 
 impl LocalMemory {
+    /// greent patch: see `SharedMemory::end_dense_use`.
+    fn end_dense_use(&mut self) {
+        self.alloc.set_dense_use(false);
+    }
+
     pub fn new(
         ty: &wasmtime_environ::Memory,
         memory_tunables: &MemoryTunables<'_>,

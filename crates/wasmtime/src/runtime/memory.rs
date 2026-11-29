@@ -1032,8 +1032,11 @@ pub unsafe trait LinearMemory: Any + Send + Sync {
 
     /// greent patch: called right after the memory is created when
     /// [`Engine::set_dense_memories`](crate::Engine::set_dense_memories) is on.
+    /// Also from [`SharedMemory::end_dense_use`], with `dense` false.
     #[doc(hidden)]
-    fn expect_dense_use(&mut self) {}
+    fn set_dense_use(&mut self, dense: bool) {
+        let _ = dense;
+    }
 }
 
 /// A copy-on-write image of the initial contents of a linear memory.
@@ -1346,6 +1349,13 @@ pub struct SharedMemory {
 }
 
 impl SharedMemory {
+    /// greent patch: from now on this memory is as one created without
+    /// [`Engine::set_dense_memories`]: call it before a second thread runs
+    /// guest code in the memory. Huge pages it already has stay.
+    pub fn end_dense_use(&self) {
+        self.vm.end_dense_use();
+    }
+
     /// greent patch: as [`SharedMemory::new`], asking the kernel to place
     /// the memory's reservation at `addr`. It is a hint: compare
     /// `data().as_ptr()` with `addr` to know whether it was honored.

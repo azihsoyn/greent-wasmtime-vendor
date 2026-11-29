@@ -30,6 +30,10 @@ impl SharedMemory {
         match self {}
     }
 
+    pub fn end_dense_use(&self) {
+        match *self {}
+    }
+
     pub fn vmmemory_ptr(&self) -> NonNull<VMMemoryDefinition> {
         match *self {}
     }
