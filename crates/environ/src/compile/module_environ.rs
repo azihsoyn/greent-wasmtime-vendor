@@ -451,6 +451,13 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
         }
     }
 
+    /// greent patch: translates a core module of a component (see
+    /// `Module::component_core`).
+    pub fn in_component(mut self) -> Self {
+        self.result.module.component_core = true;
+        self
+    }
+
     /// Translate a wasm module using this environment.
     ///
     /// This function will translate the `data` provided with `parser`,
@@ -692,9 +699,11 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
                 // greent patch: only modules that can run on several threads
                 // (some memory, all of it shared) keep per-thread globals.
                 // Memories, imported or defined, precede the global section.
+                // In a component only `thread_local` ones are.
                 let memories = &self.result.module.memories;
+                let component_core = self.result.module.component_core;
                 let per_thread_globals =
-                    !memories.is_empty() && memories.values().all(|m| m.shared);
+                    !component_core && !memories.is_empty() && memories.values().all(|m| m.shared);
 
                 for entry in globals {
                     let wasmparser::Global { ty, init_expr } = entry?;
@@ -710,7 +719,7 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
                     let index = self.result.module.globals.push(ty)?;
                     let defined_index = self.result.module.defined_global_index(index).unwrap();
                     // A shared global is one value for every thread.
-                    if ty.mutability && !ty.shared && per_thread_globals {
+                    if ty.mutability && !ty.shared && (per_thread_globals || (component_core && ty.thread_local)) {
                         self.result.module.thread_globals.push(defined_index)?;
                     }
                     // greent patch: a null GC reference is the raw value 0,
@@ -928,6 +937,7 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
                 // writes its tables keeps them per thread.
                 if self.tunables.pinned_store_context
                     && !self.result.module.per_thread_tables
+                    && !self.result.module.component_core
                     && !self.result.module.memories.is_empty()
                     && self.result.module.memories.values().all(|m| m.shared)
                 {
