@@ -202,6 +202,14 @@ impl Context {
 
         if opt_level != OptLevel::None {
             self.egraph_pass(isa, ctrl_plane)?;
+            // greent patch: shared addends (`share_addend.rs`).
+            if matches!(
+                isa.triple().architecture,
+                target_lexicon::Architecture::Aarch64(_)
+            ) {
+                crate::share_addend::do_share_addends(&mut self.func);
+                self.verify_if(isa)?;
+            }
         }
 
         Ok(())
