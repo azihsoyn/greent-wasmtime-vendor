@@ -3381,7 +3381,11 @@ pub fn translate_operator(
         Operator::GlobalAtomicGet { global_index, .. } => {
             let index = GlobalIndex::from_u32(*global_index);
             let val = match environ.global_atomic_addr(builder, index) {
-                Some((addr, ty, flags)) => builder.ins().atomic_load(ty, flags, addr),
+                Some((addr, ty, flags)) => {
+                    let v = builder.ins().atomic_load(ty, flags, addr);
+                    environ.note_atomic_ref(builder, environ.global_wasm_ty(index), v);
+                    v
+                }
                 None => {
                     builder.ins().fence();
                     let val = environ.translate_global_get(builder, index)?;
@@ -3428,7 +3432,9 @@ pub fn translate_operator(
             let (expected, replacement) = environ.stacks.pop2();
             let old = match environ.global_atomic_addr(builder, index) {
                 Some((addr, _, flags)) => {
-                    builder.ins().atomic_cas(flags, addr, expected, replacement)
+                    let v = builder.ins().atomic_cas(flags, addr, expected, replacement);
+                    environ.note_atomic_ref(builder, environ.global_wasm_ty(index), v);
+                    v
                 }
                 // An `eqref` global: compared by identity, which is the raw
                 // reference.
@@ -3450,6 +3456,56 @@ pub fn translate_operator(
                 }
             };
             environ.stacks.push1(old);
+        }
+        Operator::TableAtomicGet { table_index, .. }
+            if let Some(ty) = environ.direct_table_atomics(TableIndex::from_u32(*table_index)) =>
+        {
+            let index = environ.stacks.pop1();
+            let (addr, flags) = environ.table_elem_addr_and_flags(
+                builder,
+                TableIndex::from_u32(*table_index),
+                index,
+            );
+            let v = builder.ins().atomic_load(I32, flags, addr);
+            environ.note_atomic_ref(builder, WasmValType::Ref(ty), v);
+            environ.stacks.push1(v);
+        }
+        Operator::TableAtomicSet { table_index, .. }
+            if environ.direct_table_atomics(TableIndex::from_u32(*table_index)).is_some() =>
+        {
+            let (index, value) = environ.stacks.pop2();
+            let (addr, flags) = environ.table_elem_addr_and_flags(
+                builder,
+                TableIndex::from_u32(*table_index),
+                index,
+            );
+            builder.ins().atomic_store(flags, value, addr);
+        }
+        Operator::TableAtomicRmwXchg { table_index, .. }
+            if let Some(ty) = environ.direct_table_atomics(TableIndex::from_u32(*table_index)) =>
+        {
+            let (index, value) = environ.stacks.pop2();
+            let (addr, flags) = environ.table_elem_addr_and_flags(
+                builder,
+                TableIndex::from_u32(*table_index),
+                index,
+            );
+            let v = builder.ins().atomic_rmw(I32, flags, AtomicRmwOp::Xchg, addr, value);
+            environ.note_atomic_ref(builder, WasmValType::Ref(ty), v);
+            environ.stacks.push1(v);
+        }
+        Operator::TableAtomicRmwCmpxchg { table_index, .. }
+            if let Some(ty) = environ.direct_table_atomics(TableIndex::from_u32(*table_index)) =>
+        {
+            let (index, expected, replacement) = environ.stacks.pop3();
+            let (addr, flags) = environ.table_elem_addr_and_flags(
+                builder,
+                TableIndex::from_u32(*table_index),
+                index,
+            );
+            let v = builder.ins().atomic_cas(flags, addr, expected, replacement);
+            environ.note_atomic_ref(builder, WasmValType::Ref(ty), v);
+            environ.stacks.push1(v);
         }
         Operator::TableAtomicGet { table_index, .. } => {
             let table_index = TableIndex::from_u32(*table_index);
@@ -4529,7 +4585,11 @@ fn translate_global_atomic_rmw(
     let index = GlobalIndex::from_u32(global_index);
     let arg = environ.stacks.pop1();
     let old = match environ.global_atomic_addr(builder, index) {
-        Some((addr, ty, flags)) => builder.ins().atomic_rmw(ty, flags, op, addr, arg),
+        Some((addr, ty, flags)) => {
+            let v = builder.ins().atomic_rmw(ty, flags, op, addr, arg);
+            environ.note_atomic_ref(builder, environ.global_wasm_ty(index), v);
+            v
+        }
         None => {
             builder.ins().fence();
             let old = environ.translate_global_get(builder, index)?;
