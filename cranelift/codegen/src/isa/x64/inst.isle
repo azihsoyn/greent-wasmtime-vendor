@@ -4121,6 +4121,16 @@
       (let ((b Gpr (put_in_reg b)))
         (CondResult.CC (x64_test ty b b) (intcc_swap_args cc))))
 
+;; greent patch (on unless `GREENT_CRANELIFT_TEST_BAND=0`): compare `a & b`
+;; with 0 as `test a, b`. `test` sets SF and ZF from `a & b` and clears CF and
+;; OF, the same flags as `cmp (a & b), 0`, so every condition holds; the
+;; `and` is no longer needed when nothing else uses its result.
+(decl pure test_band_enabled () bool)
+(extern constructor test_band_enabled test_band_enabled)
+(rule 7 (emit_cmp cc (band _ a @ (value_type (ty_int (fits_in_64 ty))) b) (u64_from_iconst 0))
+      (if-let true (test_band_enabled))
+      (CondResult.CC (x64_test ty a b) cc))
+
 ;; For I128 values (held in two GPRs), the instruction sequences depend on what
 ;; kind of condition is tested.
 (rule 4 (emit_cmp cc a @ (value_type $I128) b)
