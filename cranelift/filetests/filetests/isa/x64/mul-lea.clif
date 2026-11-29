@@ -1,0 +1,136 @@
+test compile precise-output
+set opt_level=speed
+target x86_64
+
+function %times3(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 3
+    v2 = imul v0, v1
+    return v2
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   leal (%rdi, %rdi, 2), %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   leal (%rdi, %rdi, 2), %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %times5(i64) -> i64 {
+block0(v0: i64):
+    v1 = iconst.i64 5
+    v2 = imul v0, v1
+    return v2
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   leaq (%rdi, %rdi, 4), %rax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   leaq (%rdi, %rdi, 4), %rax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %times9(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 9
+    v2 = imul v0, v1
+    return v2
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   leal (%rdi, %rdi, 8), %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   leal (%rdi, %rdi, 8), %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %times24(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 24
+    v2 = imul v0, v1
+    return v2
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   leal (%rdi, %rdi, 2), %eax
+;   shll $0x3, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   leal (%rdi, %rdi, 2), %eax
+;   shll $3, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+
+function %times7(i32) -> i32 {
+block0(v0: i32):
+    v1 = iconst.i32 7
+    v2 = imul v0, v1
+    return v2
+}
+
+; VCode:
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block0:
+;   imull $0x7, %edi, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   pushq %rbp
+;   movq %rsp, %rbp
+; block1: ; offset 0x4
+;   imull $7, %edi, %eax
+;   movq %rbp, %rsp
+;   popq %rbp
+;   retq
+

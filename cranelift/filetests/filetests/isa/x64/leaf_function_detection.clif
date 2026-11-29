@@ -24,7 +24,8 @@ block0(v0: i32):
 ;   pushq %rbp
 ;   movq %rsp, %rbp
 ; block0:
-;   imull $0xa, %edi, %eax
+;   leal (%rdi, %rdi, 4), %eax
+;   shll $1, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq
@@ -34,7 +35,8 @@ block0(v0: i32):
 ;   pushq %rbp
 ;   movq %rsp, %rbp
 ; block1: ; offset 0x4
-;   imull $0xa, %edi, %eax
+;   leal (%rdi, %rdi, 4), %eax
+;   shll $1, %eax
 ;   movq %rbp, %rsp
 ;   popq %rbp
 ;   retq

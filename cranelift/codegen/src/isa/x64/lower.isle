@@ -1265,6 +1265,22 @@
 (rule -3 (lower (imul (ty_int_ref_16_to_64 ty) (i32_from_iconst x) y))
          (x64_imul_imm ty y x))
 
+;; greent patch (on unless `GREENT_CRANELIFT_MUL_LEA=0`): `x * 9` is `x + x * 8`,
+;; one `lea` that takes a cycle where `imul` takes three. The same for 3 and 5,
+;; and with a shift after it for these times a power of two.
+(rule 6 (lower (imul (ty_32_or_64 ty) x (i32_from_iconst c)))
+      (if-let scale (mul_lea_scale c))
+      (let ((x Gpr (put_in_gpr x))
+            (y Gpr (x64_lea ty (Amode.ImmRegRegShift (zero_offset) x x scale (mem_flags_trusted_data)))))
+        (mul_lea_shift ty y (mul_lea_amount c))))
+(decl mul_lea_shift (Type Gpr u8) Gpr)
+(rule 0 (mul_lea_shift ty x k) (x64_shl ty x (Imm8Gpr.Imm8 k)))
+(rule 1 (mul_lea_shift ty x 0) x)
+(decl pure partial mul_lea_scale (i32) u8)
+(extern constructor mul_lea_scale mul_lea_scale)
+(decl pure mul_lea_amount (i32) u8)
+(extern constructor mul_lea_amount mul_lea_amount)
+
 ;; Special case widening multiplication from 8-to-16-bits with a single
 ;; instruction since the 8-bit-multiply places both the high and low halves in
 ;; the same register
