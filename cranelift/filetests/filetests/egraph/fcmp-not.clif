@@ -1,0 +1,26 @@
+test optimize
+set opt_level=speed
+target aarch64
+target x86_64
+
+function %not_lt(f64, f64) -> i8 {
+block0(v0: f64, v1: f64):
+    v2 = fcmp lt v0, v1
+    v3 = iconst.i8 0
+    v4 = icmp eq v2, v3
+    return v4
+}
+
+; check: v5 = fcmp uge v0, v1
+; check: return v5
+
+function %not_extended(f32, f32) -> i8 {
+block0(v0: f32, v1: f32):
+    v2 = fcmp eq v0, v1
+    v3 = uextend.i32 v2
+    v4 = iconst.i32 0
+    v5 = icmp eq v3, v4
+    return v5
+}
+
+; check: fcmp ne v0, v1
