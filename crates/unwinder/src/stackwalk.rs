@@ -68,6 +68,12 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// greent patch: a frame that a walk cannot find, of a function that runs
+    /// without a frame record.
+    pub fn new(pc: usize, fp: usize) -> Frame {
+        Frame { pc, fp }
+    }
+
     /// Get this frame's program counter.
     pub fn pc(&self) -> usize {
         self.pc

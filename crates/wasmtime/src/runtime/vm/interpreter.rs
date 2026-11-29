@@ -1,7 +1,8 @@
 use crate::error::OutOfMemory;
 use crate::runtime::vm::vmcontext::VMArrayCallNative;
 use crate::runtime::vm::{
-    Instance, StoreBox, TrapRegisters, VMContext, VMOpaqueContext, f32x4, f64x2, i8x16, tls,
+    Instance, LeafReturn, StoreBox, TrapRegisters, VMContext, VMOpaqueContext, f32x4, f64x2, i8x16,
+    tls,
 };
 use crate::{Engine, ValRaw};
 use core::marker;
@@ -523,6 +524,7 @@ impl InterpreterRef<'_> {
             pc: pc.as_ptr() as usize,
             fp: self.vm().fp() as usize,
             lr,
+            leaf_return: LeafReturn::None,
         };
         let trap = match kind {
             Some(kind) => match kind {
@@ -542,7 +544,8 @@ impl InterpreterRef<'_> {
                         trap = store
                             .modules()
                             .code_memory_by_pc(regs.pc)
-                            .and_then(|(code, text_offset)| code.lookup_trap_code(text_offset));
+                            .and_then(|(code, text_offset)| code.lookup_trap_code(text_offset))
+                            .map(|(trap, _)| trap);
                     });
                 }
                 match trap {
@@ -560,13 +563,13 @@ impl InterpreterRef<'_> {
         // handler, and this activation has no Wasm frames for the backtrace, so
         // record the trap and return to the host directly.
         if lr.is_some() && self.vm().lr_is_host_return() {
-            tls::with(|s| s.unwrap().record_jit_trap(regs.pc, None, trap, None));
+            tls::with(|s| s.unwrap().record_jit_trap(regs.pc, None, trap, None, None));
             return None;
         }
 
         let handler = tls::with(|s| {
             let s = s.unwrap();
-            s.set_jit_trap(regs, None, trap);
+            s.set_jit_trap(regs, None, trap, false);
             s.entry_trap_handler()
         });
         unsafe {

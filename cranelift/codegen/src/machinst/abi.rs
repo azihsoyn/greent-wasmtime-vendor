@@ -358,6 +358,19 @@ impl<'a> ArgsAccumulator<'a> {
     }
 }
 
+/// greent patch: whether functions that call nothing and use no stack go
+/// without a frame record although `preserve_frame_pointers` is on (off with
+/// `GREENT_CRANELIFT_LEAF_FRAME=0`). The frame pointer stays the caller's in
+/// them, so the chain of frames is whole, but a walk from inside one needs the
+/// return address too (`MachBufferFrameLayout::leaf_without_frame`).
+///
+/// Nops take the place of the record: without them, code elsewhere moves, and
+/// some programs got up to 15% slower from that alone.
+pub(crate) fn leaf_frame_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_LEAF_FRAME").is_none_or(|v| v != "0"))
+}
+
 /// Trait implemented by machine-specific backend to provide information about
 /// register assignments and to allow generating the specific instructions for
 /// stack loads/saves, prologues/epilogues, etc.
@@ -1216,6 +1229,8 @@ impl FrameLayout {
 
 /// ABI object for a function body.
 pub struct Callee<M: ABIMachineSpec> {
+    /// greent patch: an instruction reads the frame record or the stack pointer.
+    keep_frame: bool,
     /// CLIF-level signature, possibly normalized.
     ir_sig: ir::Signature,
     /// Signature: arg and retval regs.
@@ -1435,6 +1450,7 @@ impl<M: ABIMachineSpec> Callee<M> {
         let tail_args_size = sigs[sig].sized_stack_arg_space;
 
         Ok(Self {
+            keep_frame: false,
             ir_sig: ensure_struct_return_ptr_is_returned(&f.signature),
             sig,
             dynamic_stackslots,
@@ -2461,6 +2477,12 @@ impl<M: ABIMachineSpec> Callee<M> {
             // Align the stack.
             .and_then(|size| checked_round_up(size, mask))
             .ok_or(CodegenError::ImplLimitExceeded)?;
+        // greent patch: see `keep_frame`.
+        let function_calls = if self.keep_frame {
+            FunctionCalls::Regular
+        } else {
+            function_calls
+        };
         let frame_layout = M::compute_frame_layout(
             self.call_conv,
             &self.flags,
@@ -2735,6 +2757,12 @@ impl<M: ABIMachineSpec> Callee<M> {
         M::gen_stack_pair(off, lo.1.into(), hi.1.into(), self.frame_layout())
     }
 
+    /// greent patch: the function needs its frame record even if it is a leaf
+    /// (`leaf_frame_enabled`).
+    pub fn keep_frame(&mut self) {
+        self.keep_frame = leaf_frame_enabled() && self.flags.preserve_frame_pointers();
+    }
+
     /// Provide metadata to be emitted alongside machine code.
     ///
     /// This metadata describes the frame layout sufficiently to find
@@ -2754,6 +2782,8 @@ impl<M: ABIMachineSpec> Callee<M> {
         MachBufferFrameLayout {
             frame_to_fp_offset,
             stackslots,
+            leaf_without_frame: self.flags.preserve_frame_pointers()
+                && self.frame_layout().setup_area_size == 0,
         }
     }
 }

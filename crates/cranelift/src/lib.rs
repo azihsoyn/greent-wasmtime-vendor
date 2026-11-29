@@ -330,6 +330,7 @@ pub fn mach_trap_to_trap(trap: &MachTrap, tunables: &Tunables) -> Option<TrapInf
     Some(TrapInformation {
         code_offset: offset,
         trap_code: clif_trap_to_env_trap(code, tunables)?,
+        leaf_without_frame: false,
     })
 }
 

@@ -622,6 +622,10 @@ impl ABIMachineSpec for X64ABIMachineSpec {
         let r_rbp = Gpr::RBP;
         let w_rbp = Writable::from_reg(r_rbp);
         let mut insts = SmallVec::new();
+        if frame_layout.setup_area_size == 0 {
+            insts.push(Inst::nop(4));
+            return insts;
+        }
         // `push %rbp`
         // RSP before the call will be 0 % 16.  So here, it is 8 % 16.
         insts.push(Inst::External {
@@ -649,12 +653,16 @@ impl ABIMachineSpec for X64ABIMachineSpec {
         _call_conv: isa::CallConv,
         _flags: &settings::Flags,
         _isa_flags: &x64_settings::Flags,
-        _frame_layout: &FrameLayout,
+        frame_layout: &FrameLayout,
     ) -> SmallInstVec<Self::I> {
         let rbp = Gpr::RBP;
         let rsp = Gpr::RSP;
 
         let mut insts = SmallVec::new();
+        if frame_layout.setup_area_size == 0 {
+            insts.push(Inst::nop(4));
+            return insts;
+        }
         // `mov %rbp, %rsp`
         insts.push(Inst::External {
             inst: asm::inst::movq_mr::new(Writable::from_reg(rsp), rbp).into(),
@@ -1047,7 +1055,21 @@ impl ABIMachineSpec for X64ABIMachineSpec {
         let clobber_size = compute_clobber_size(&regs);
 
         // Compute setup area size.
-        let setup_area_size = 16; // RBP, return address
+        // greent patch: only the return address if a leaf uses no stack.
+        let setup_area_size = if crate::machinst::abi::leaf_frame_enabled()
+            && flags.preserve_frame_pointers()
+            && function_calls == FunctionCalls::None
+            && matches!(call_conv, CallConv::Tail | CallConv::Fast | CallConv::SystemV)
+            && tail_args_size == 0
+            && clobber_size == 0
+            && fixed_frame_storage_size == 0
+            && stackslots_size == 0
+            && outgoing_args_size == 0
+        {
+            0
+        } else {
+            16 // RBP, return address
+        };
 
         // Return FrameLayout structure.
         FrameLayout {

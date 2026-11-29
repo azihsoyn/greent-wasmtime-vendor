@@ -43,7 +43,7 @@
 )]
 
 use crate::runtime::module::lookup_code;
-use crate::runtime::vm::traphandlers::{TrapRegisters, tls};
+use crate::runtime::vm::traphandlers::{LeafReturn, TrapRegisters, tls};
 use mach2::exc::*;
 use mach2::exception_types::*;
 use mach2::kern_return::*;
@@ -333,7 +333,7 @@ unsafe fn handle_exception(request: &mut ExceptionRequest) -> bool {
                 state.__rbp as usize,
             );
 
-            let resume = |state: &mut ThreadState, pc: usize, fp: usize, fault1: usize, fault2: usize, trap: CompiledTrap| {
+            let resume = |state: &mut ThreadState, pc: usize, fp: usize, fault1: usize, fault2: usize, trap: u8, leaf: usize| {
                 // The x86_64 ABI requires a 16-byte stack alignment for
                 // functions, so typically we'll be 16-byte aligned. In this
                 // case we simulate a `call` instruction by decrementing the
@@ -353,6 +353,14 @@ unsafe fn handle_exception(request: &mut ExceptionRequest) -> bool {
                 // the stack frame by overwriting %rip. This technically loses
                 // the precise frame that was interrupted, but that's probably
                 // not the end of the world anyway.
+                //
+                // greent patch: nor in a leaf without a frame record, whose
+                // return address `leaf` (0 for other functions) is at the top.
+                let leaf = if leaf != 0 {
+                    unsafe { *(state.__rsp as *const usize) }
+                } else {
+                    0
+                };
                 if state.__rsp % 16 == 0 {
                     state.__rsp -= 8;
                     unsafe {
@@ -364,7 +372,8 @@ unsafe fn handle_exception(request: &mut ExceptionRequest) -> bool {
                 state.__rsi = fp as u64;
                 state.__rdx = fault1 as u64;
                 state.__rcx = fault2 as u64;
-                state.__r8 = trap.as_u8().into();
+                state.__r8 = trap.into();
+                state.__r9 = leaf as u64;
             };
             let mut thread_state = ThreadState::new();
         }
@@ -378,11 +387,15 @@ unsafe fn handle_exception(request: &mut ExceptionRequest) -> bool {
                 state.__fp as usize,
             );
 
-            let resume = |state: &mut ThreadState, pc: usize, fp: usize, fault1: usize, fault2: usize, trap: CompiledTrap| {
+            let resume = |state: &mut ThreadState, pc: usize, fp: usize, fault1: usize, fault2: usize, trap: u8, leaf: usize| {
                 // Clobber LR with the faulting PC, so unwinding resumes at the
                 // faulting instruction. The previous value of LR has been saved
                 // by the callee (in Cranelift generated code), so no need to
                 // stash it.
+                //
+                // greent patch: except in a leaf without a frame record
+                // (`leaf` is not 0), where LR still has the return address.
+                let leaf = if leaf != 0 { state.__lr } else { 0 };
                 state.__lr = pc as u64;
 
                 // Fill in the argument to unwind here, and set PC to it, so
@@ -391,7 +404,8 @@ unsafe fn handle_exception(request: &mut ExceptionRequest) -> bool {
                 state.__x[1] = fp as u64;
                 state.__x[2] = fault1 as u64;
                 state.__x[3] = fault2 as u64;
-                state.__x[4] = trap.as_u8().into();
+                state.__x[4] = trap.into();
+                state.__x[5] = leaf;
                 state.__pc = (unwind as *const ()).addr() as u64;
             };
             let mut thread_state = unsafe { mem::zeroed::<ThreadState>() };
@@ -435,7 +449,7 @@ unsafe fn handle_exception(request: &mut ExceptionRequest) -> bool {
         return false;
     };
 
-    let Some(trap) = code.lookup_trap_code(text_offset) else {
+    let Some((trap, leaf)) = code.lookup_trap_code(text_offset) else {
         return false;
     };
 
@@ -447,7 +461,15 @@ unsafe fn handle_exception(request: &mut ExceptionRequest) -> bool {
         None => (0, 0),
         Some(addr) => (1, addr),
     };
-    resume(&mut thread_state, pc as usize, fp, fault1, fault2, trap);
+    resume(
+        &mut thread_state,
+        pc as usize,
+        fp,
+        fault1,
+        fault2,
+        trap.as_u8(),
+        usize::from(leaf),
+    );
     let kret = unsafe {
         thread_set_state(
             origin_thread,
@@ -466,16 +488,31 @@ unsafe fn handle_exception(request: &mut ExceptionRequest) -> bool {
 /// a native backtrace once we've switched back to the thread itself. After
 /// the backtrace is captured we can do the usual resumption back to the source
 /// of the wasm code.
-unsafe extern "C" fn unwind(pc: usize, fp: usize, fault1: usize, fault2: usize, trap: u8) -> ! {
+///
+/// greent patch: `leaf` is the return address if the function that trapped has
+/// no frame record, or 0.
+unsafe extern "C" fn unwind(
+    pc: usize,
+    fp: usize,
+    fault1: usize,
+    fault2: usize,
+    trap: u8,
+    leaf: usize,
+) -> ! {
     let handler = tls::with(|state| {
         let state = state.unwrap();
-        let regs = TrapRegisters { pc, fp, lr: None };
+        let regs = TrapRegisters {
+            pc,
+            fp,
+            lr: None,
+            leaf_return: LeafReturn::Register(leaf),
+        };
         let faulting_addr = match fault1 {
             0 => None,
             _ => Some(fault2),
         };
         let trap = CompiledTrap::from_u8(trap).unwrap();
-        state.set_jit_trap(regs, faulting_addr, trap);
+        state.set_jit_trap(regs, faulting_addr, trap, leaf != 0);
         state.entry_trap_handler()
     });
     unsafe {

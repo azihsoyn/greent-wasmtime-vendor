@@ -752,7 +752,7 @@ impl CodeMemory {
 
     /// Looks up the given offset within this module's text section and returns
     /// the trap code associated with that instruction, if there is one.
-    pub fn lookup_trap_code(&self, text_offset: usize) -> Option<CompiledTrap> {
+    pub fn lookup_trap_code(&self, text_offset: usize) -> Option<(CompiledTrap, bool)> {
         lookup_trap_code(self.trap_data(), text_offset)
     }
 

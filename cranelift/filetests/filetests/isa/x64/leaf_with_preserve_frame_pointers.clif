@@ -11,21 +11,17 @@ block0(v0: i64):
 }
 
 ; VCode:
-;   pushq %rbp
-;   movq %rsp, %rbp
+;   nopl (%rax)
 ; block0:
 ;   movq %rdi, %rax
-;   movq %rbp, %rsp
-;   popq %rbp
+;   nopl (%rax)
 ;   retq
 ;
 ; Disassembled:
 ; block0: ; offset 0x0
-;   pushq %rbp
-;   movq %rsp, %rbp
+;   nopl (%rax)
 ; block1: ; offset 0x4
 ;   movq %rdi, %rax
-;   movq %rbp, %rsp
-;   popq %rbp
+;   nopl (%rax)
 ;   retq
 

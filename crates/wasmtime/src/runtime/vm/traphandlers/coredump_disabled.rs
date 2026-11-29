@@ -10,6 +10,7 @@ impl CallThreadState {
         &self,
         _ctx: *const VMStoreContext,
         _trap_pc_and_fp: Option<(usize, usize)>,
+        _leaf_pc: Option<usize>,
     ) -> Option<CoreDumpStack> {
         None
     }

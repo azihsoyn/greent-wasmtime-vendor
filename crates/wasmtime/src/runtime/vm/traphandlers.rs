@@ -59,6 +59,21 @@ pub(crate) struct TrapRegisters {
     /// set up its frame, while `fp` is still its caller's frame pointer. See
     /// `set_jit_trap` for how this is used.
     pub lr: Option<usize>,
+    /// greent patch: where the return address is if the trapping function has
+    /// no frame record (`TrapInformation::leaf_without_frame`).
+    pub leaf_return: LeafReturn,
+}
+
+/// greent patch: see `TrapRegisters::leaf_return`.
+#[derive(Clone, Copy)]
+#[allow(dead_code, reason = "each platform makes one of these")]
+pub(crate) enum LeafReturn {
+    /// Such functions are not compiled here.
+    None,
+    /// The value of the link register.
+    Register(usize),
+    /// The stack pointer; the return address is at the top of the stack.
+    Stack(usize),
 }
 
 /// Return value from `test_if_trap`.
@@ -1113,8 +1128,8 @@ impl CallThreadState {
                 // If doesn't yet already have a backtrace, and one's not been
                 // captured yet, then assign one now.
                 if !has_backtrace {
-                    trap.backtrace = self.capture_backtrace(store.vm_store_context_mut(), None);
-                    trap.coredumpstack = self.capture_coredump(store.vm_store_context_mut(), None);
+                    trap.backtrace = self.capture_backtrace(store.vm_store_context_mut(), None, None);
+                    trap.coredumpstack = self.capture_coredump(store.vm_store_context_mut(), None, None);
                 }
 
                 // Apply `CallKind` if we've come this far (as caught
@@ -1180,12 +1195,15 @@ impl CallThreadState {
         &self,
         limits: *const VMStoreContext,
         trap_pc_and_fp: Option<(usize, usize)>,
+        leaf_pc: Option<usize>,
     ) -> Option<Backtrace> {
         if !self.capture_backtrace {
             return None;
         }
 
-        Some(unsafe { Backtrace::new_with_trap_state(limits, self.unwinder, self, trap_pc_and_fp) })
+        Some(unsafe {
+            Backtrace::new_with_trap_state(limits, self.unwinder, self, trap_pc_and_fp, leaf_pc)
+        })
     }
 
     pub(crate) fn iter<'a>(&'a self) -> impl Iterator<Item = &'a Self> + 'a {
@@ -1243,22 +1261,28 @@ impl CallThreadState {
         // trapping, then that's a bug in Cranelift/Winch/etc. Don't try to
         // catch the trap and pretend this isn't wasm so the program likely
         // aborts.
-        let Some(trap) = code.lookup_trap_code(text_offset) else {
+        let Some((trap, leaf)) = code.lookup_trap_code(text_offset) else {
             return TrapTest::NotWasm;
         };
 
         // If all that passed then this is indeed a wasm trap, so return the
         // `Handler` setup in the original wasm frame.
-        self.set_jit_trap(regs, faulting_addr, trap);
+        self.set_jit_trap(regs, faulting_addr, trap, leaf);
         let entry_handler = self.entry_trap_handler();
         TrapTest::Trap(entry_handler)
     }
 
     pub(crate) fn set_jit_trap(
         &self,
-        TrapRegisters { pc, fp, lr }: TrapRegisters,
+        TrapRegisters {
+            pc,
+            fp,
+            lr,
+            leaf_return,
+        }: TrapRegisters,
         faulting_addr: Option<usize>,
         trap: wasmtime_environ::CompiledTrap,
+        leaf: bool,
     ) {
         // The backtrace starts at the trapping PC and FP, except for stack
         // overflows that are detected before the trapping function has set up
@@ -1276,7 +1300,21 @@ impl CallThreadState {
             }
             _ => pc,
         };
-        self.record_jit_trap(pc, faulting_addr, trap, Some((backtrace_pc, fp)));
+        // greent patch: `fp` is the caller's in a leaf without a frame record,
+        // so the walk starts in the caller and the leaf is put before it.
+        let leaf_return = match leaf_return {
+            _ if !leaf => None,
+            LeafReturn::None => None,
+            LeafReturn::Register(pc) => Some(pc),
+            // SAFETY: such a function never moves the stack pointer, so the
+            // return address that its caller pushed is at the top.
+            LeafReturn::Stack(sp) => Some(unsafe { *(sp as *const usize) }),
+        };
+        let (start_pc, leaf_pc) = match leaf_return {
+            Some(return_pc) => (return_pc, Some(pc)),
+            None => (backtrace_pc, None),
+        };
+        self.record_jit_trap(pc, faulting_addr, trap, Some((start_pc, fp)), leaf_pc);
     }
 
     /// Records a trap at `pc`, capturing a backtrace starting from
@@ -1284,12 +1322,16 @@ impl CallThreadState {
     ///
     /// If `backtrace_pc_and_fp` is `None` then the current activation has no
     /// Wasm frames, and only older activations are included in the backtrace.
+    ///
+    /// greent patch: `leaf_pc` is where a leaf without a frame record trapped,
+    /// which `backtrace_pc_and_fp` is the caller of.
     pub(crate) fn record_jit_trap(
         &self,
         pc: usize,
         faulting_addr: Option<usize>,
         trap: wasmtime_environ::CompiledTrap,
         backtrace_pc_and_fp: Option<(usize, usize)>,
+        leaf_pc: Option<usize>,
     ) {
         let mut unwind = UnwindReason::from(TrapReason::Jit {
             pc,
@@ -1297,10 +1339,9 @@ impl CallThreadState {
             trap,
         });
         if let UnwindReason::Trap(Ok(trap)) = &mut unwind {
-            trap.backtrace =
-                self.capture_backtrace(self.vm_store_context.get().as_ptr(), backtrace_pc_and_fp);
-            trap.coredumpstack =
-                self.capture_coredump(self.vm_store_context.get().as_ptr(), backtrace_pc_and_fp);
+            let ctx = self.vm_store_context.get().as_ptr();
+            trap.backtrace = self.capture_backtrace(ctx, backtrace_pc_and_fp, leaf_pc);
+            trap.coredumpstack = self.capture_coredump(ctx, backtrace_pc_and_fp, leaf_pc);
         }
         self.record_unwind(unwind);
     }
@@ -1324,8 +1365,9 @@ fn entry_trap_handler(vm_store_context: &VMStoreContext) -> Handler {
 ///
 /// Only on the thread whose innermost wasm activation was interrupted at `pc`
 /// in a wasm function body, before it resumes; `fp` is its frame pointer
-/// then, which heads a valid frame chain (in a prologue or an epilogue it is
-/// the caller's).
+/// then, which heads a valid frame chain (in a prologue, an epilogue or a leaf
+/// without a frame record it is the caller's, and the backtrace leaves the
+/// caller out).
 pub(super) unsafe fn record_preemption_trap(pc: usize, fp: usize, reason: UnwindReason) -> Handler {
     tls::with(|state| {
         let Some(state) = state else {
@@ -1334,8 +1376,8 @@ pub(super) unsafe fn record_preemption_trap(pc: usize, fp: usize, reason: Unwind
         let mut unwind = reason;
         if let UnwindReason::Trap(Ok(trap)) = &mut unwind {
             let ctx = state.vm_store_context.get().as_ptr();
-            trap.backtrace = state.capture_backtrace(ctx, Some((pc, fp)));
-            trap.coredumpstack = state.capture_coredump(ctx, Some((pc, fp)));
+            trap.backtrace = state.capture_backtrace(ctx, Some((pc, fp)), None);
+            trap.coredumpstack = state.capture_coredump(ctx, Some((pc, fp)), None);
         }
         state.record_unwind(unwind);
         state.entry_trap_handler()

@@ -14,23 +14,19 @@ block0:
 }
 
 ; VCode:
-;   pushq %rbp
-;   movq %rsp, %rbp
+;   nopl (%rax)
 ; block0:
 ;   uninit  %xmm0
 ;   pcmpeqd %xmm0, %xmm0
-;   movq %rbp, %rsp
-;   popq %rbp
+;   nopl (%rax)
 ;   retq
 ;
 ; Disassembled:
 ; block0: ; offset 0x0
-;   pushq %rbp
-;   movq %rsp, %rbp
+;   nopl (%rax)
 ; block1: ; offset 0x4
 ;   pcmpeqd %xmm0, %xmm0
-;   movq %rbp, %rsp
-;   popq %rbp
+;   nopl (%rax)
 ;   retq
 
 function %scalar_to_vector() -> i16x8 fast {

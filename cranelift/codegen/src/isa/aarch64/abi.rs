@@ -798,12 +798,15 @@ impl ABIMachineSpec for AArch64MachineDeps {
             });
         }
 
+        if !setup_frame && flags.preserve_frame_pointers() {
+            insts.extend([Inst::Nop4, Inst::Nop4]);
+        }
         insts
     }
 
     fn gen_epilogue_frame_restore(
         call_conv: isa::CallConv,
-        _flags: &settings::Flags,
+        flags: &settings::Flags,
         _isa_flags: &aarch64_settings::Flags,
         frame_layout: &FrameLayout,
     ) -> SmallInstVec<Inst> {
@@ -836,6 +839,9 @@ impl ABIMachineSpec for AArch64MachineDeps {
             insts.extend(Self::gen_sp_reg_adjust(callee_pop_size.try_into().unwrap()));
         }
 
+        if !setup_frame && flags.preserve_frame_pointers() {
+            insts.push(Inst::Nop4);
+        }
         insts
     }
 
@@ -1497,7 +1503,10 @@ impl ABIMachineSpec for AArch64MachineDeps {
         // Compute clobber size.
         let clobber_size = compute_clobber_size(call_conv, &regs);
 
-        let needs_linkage_frame = flags.preserve_frame_pointers()
+        let needs_linkage_frame = (flags.preserve_frame_pointers()
+            && !(crate::machinst::abi::leaf_frame_enabled()
+                && function_calls == FunctionCalls::None
+                && stackslots_size == 0))
                 // The function arguments that are passed on the stack are addressed
                 // relative to the Frame Pointer.
                 || incoming_args_size > 0

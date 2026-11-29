@@ -198,10 +198,18 @@ impl CompiledFunction {
         &'a self,
         tunables: &'a Tunables,
     ) -> impl Iterator<Item = TrapInformation> + 'a {
-        self.buffer
-            .traps()
-            .iter()
-            .filter_map(move |t| mach_trap_to_trap(t, tunables))
+        // greent patch: Winch's and the external compiler's buffers have no
+        // layout; their functions always set up a frame.
+        let leaf_without_frame = self
+            .buffer
+            .frame_layout()
+            .is_some_and(|l| l.leaf_without_frame);
+        self.buffer.traps().iter().filter_map(move |t| {
+            Some(TrapInformation {
+                leaf_without_frame,
+                ..mach_trap_to_trap(t, tunables)?
+            })
+        })
     }
 
     /// Get the function's address map from the metadata.
