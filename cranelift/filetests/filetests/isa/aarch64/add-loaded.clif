@@ -1,0 +1,68 @@
+test compile precise-output
+target aarch64
+
+;; greent patch: a 32-bit value that was loaded is added without extending it.
+function %chain(i64, i32) -> i32 {
+block0(v0: i64, v1: i32):
+  v2 = uextend.i64 v1
+  v3 = iadd v0, v2
+  v4 = load.i32 v3+8
+  v5 = uextend.i64 v4
+  v6 = iadd v0, v5
+  v7 = uload16.i32 v6+4
+  v8 = uextend.i64 v7
+  v9 = iadd v8, v0
+  v10 = load.i32 v9+12
+  return v10
+}
+
+; VCode:
+; block0:
+;   add x8, x0, x1, UXTW
+;   ldr w8, [x8, #8]
+;   add x8, x0, x8
+;   ldrh w8, [x8, #4]
+;   add x8, x0, x8
+;   ldr w0, [x8, #12]
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   add x8, x0, w1, uxtw
+;   ldr w8, [x8, #8] ; trap: heap_oob
+;   add x8, x0, x8
+;   ldrh w8, [x8, #4] ; trap: heap_oob
+;   add x8, x0, x8
+;   ldr w0, [x8, #0xc] ; trap: heap_oob
+;   ret
+
+;; A signed load or extension still needs its extension.
+function %signed(i64) -> i64, i64 {
+block0(v0: i64):
+  v1 = sload8.i32 v0
+  v2 = uextend.i64 v1
+  v3 = iadd v0, v2
+  v4 = load.i32 v0
+  v5 = sextend.i64 v4
+  v6 = iadd v0, v5
+  return v3, v6
+}
+
+; VCode:
+; block0:
+;   ldrsb x5, [x0]
+;   add x5, x0, x5, UXTW
+;   ldr w6, [x0]
+;   add x1, x0, x6, SXTW
+;   mov x0, x5
+;   ret
+;
+; Disassembled:
+; block0: ; offset 0x0
+;   ldrsb x5, [x0] ; trap: heap_oob
+;   add x5, x0, w5, uxtw
+;   ldr w6, [x0] ; trap: heap_oob
+;   add x1, x0, w6, sxtw
+;   mov x0, x5
+;   ret
+

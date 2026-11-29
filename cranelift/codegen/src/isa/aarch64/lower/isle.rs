@@ -685,6 +685,19 @@ impl Context for IsleContext<'_, '_, MInst, AArch64Backend> {
         Some(ExtendedValue { val, extend })
     }
 
+    /// greent patch: the value, if it is a zero-extended `i32` that a load gave.
+    /// Such a load clears the upper half of its register, and moves, spills and
+    /// reloads keep all 64 bits.
+    fn loaded_u32(&mut self, v: &ExtendedValue) -> Option<Value> {
+        if !matches!(v.extend, ExtendOp::UXTW) || !add_loaded_enabled() {
+            return None;
+        }
+        let dfg = self.lower_ctx.dfg();
+        let inst = dfg.value_def(v.val).inst()?;
+        let op = dfg.insts[inst].opcode();
+        matches!(op, Opcode::Load | Opcode::Uload8 | Opcode::Uload16).then_some(v.val)
+    }
+
     fn put_extended_in_reg(&mut self, reg: &ExtendedValue) -> Reg {
         self.put_in_reg(reg.val)
     }
@@ -1303,6 +1316,17 @@ fn mul_add_enabled() -> bool {
 
 #[cfg(not(feature = "std"))]
 fn mul_add_enabled() -> bool {
+    true
+}
+
+#[cfg(feature = "std")]
+fn add_loaded_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_ADD_LOADED").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn add_loaded_enabled() -> bool {
     true
 }
 

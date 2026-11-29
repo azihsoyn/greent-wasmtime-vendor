@@ -3328,6 +3328,14 @@
 (attr add_extend (veri chain))
 (decl add_extend (Type Reg ExtendedValue) Reg)
 (rule (add_extend ty x y) (alu_rr_extend_reg (ALUOp.Add) ty x y))
+;; greent patch (on unless `GREENT_CRANELIFT_ADD_LOADED=0`): a 32-bit value that
+;; was just loaded is already zero-extended, and an `add` that doesn't extend
+;; takes one cycle instead of two on Neoverse.
+(rule 1 (add_extend $I64 x y)
+      (if-let r (loaded_u32 y))
+      (add $I64 x r))
+(decl pure partial loaded_u32 (ExtendedValue) Value)
+(extern constructor loaded_u32 loaded_u32)
 
 (attr add_shift (veri chain))
 (decl add_shift (Type Reg Reg ShiftOpAndAmt) Reg)
