@@ -1,0 +1,305 @@
+test interpret
+test run
+set opt_level=speed
+target x86_64
+target x86_64 has_avx
+target aarch64
+
+; Both of two float comparisons, each true, false and with a NaN.
+
+function %both_eq_f64_le_f64(f64, f64, f64, f64) -> i32 {
+block0(v0: f64, v1: f64, v2: f64, v3: f64):
+    v4 = fcmp eq v0, v1
+    v5 = fcmp le v2, v3
+    v6 = band v4, v5
+    v7 = uextend.i32 v6
+    return v7
+}
+; run: %both_eq_f64_le_f64(0x1.0, 0x2.0, 0x1.0, 0x2.0) == 0
+; run: %both_eq_f64_le_f64(0x1.0, 0x2.0, +NaN, 0x1.0) == 0
+; run: %both_eq_f64_le_f64(0x2.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_eq_f64_le_f64(0x2.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_eq_f64_le_f64(0x2.0, 0x1.0, 0.0, -0.0) == 0
+; run: %both_eq_f64_le_f64(0x1.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_eq_f64_le_f64(0x1.0, 0x1.0, 0x1.0, 0x1.0) == 1
+; run: %both_eq_f64_le_f64(0x1.0, 0x1.0, 0x1.0, +NaN) == 0
+; run: %both_eq_f64_le_f64(+NaN, 0x1.0, 0x1.0, 0x2.0) == 0
+; run: %both_eq_f64_le_f64(+NaN, 0x1.0, +NaN, 0x1.0) == 0
+; run: %both_eq_f64_le_f64(0x1.0, +NaN, 0x1.0, 0x1.0) == 0
+; run: %both_eq_f64_le_f64(0x1.0, +NaN, 0x1.0, +NaN) == 0
+; run: %both_eq_f64_le_f64(0x1.0, +NaN, 0.0, -0.0) == 0
+; run: %both_eq_f64_le_f64(0.0, -0.0, 0x2.0, 0x1.0) == 0
+; run: %both_eq_f64_le_f64(0.0, -0.0, 0x1.0, +NaN) == 0
+; run: %both_eq_f64_le_f64(0.0, -0.0, 0.0, -0.0) == 1
+
+function %both_eq_f32_le_f64(f32, f32, f64, f64) -> i8 {
+block0(v0: f32, v1: f32, v2: f64, v3: f64):
+    v4 = fcmp eq v0, v1
+    v5 = fcmp le v2, v3
+    v6 = band v4, v5
+    return v6
+}
+; run: %both_eq_f32_le_f64(0x1.0, 0x2.0, 0x1.0, 0x2.0) == 0
+; run: %both_eq_f32_le_f64(0x1.0, 0x2.0, +NaN, 0x1.0) == 0
+; run: %both_eq_f32_le_f64(0x2.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_eq_f32_le_f64(0x2.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_eq_f32_le_f64(0x2.0, 0x1.0, 0.0, -0.0) == 0
+; run: %both_eq_f32_le_f64(0x1.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_eq_f32_le_f64(0x1.0, 0x1.0, 0x1.0, 0x1.0) == 1
+; run: %both_eq_f32_le_f64(0x1.0, 0x1.0, 0x1.0, +NaN) == 0
+; run: %both_eq_f32_le_f64(+NaN, 0x1.0, 0x1.0, 0x2.0) == 0
+; run: %both_eq_f32_le_f64(+NaN, 0x1.0, +NaN, 0x1.0) == 0
+; run: %both_eq_f32_le_f64(0x1.0, +NaN, 0x1.0, 0x1.0) == 0
+; run: %both_eq_f32_le_f64(0x1.0, +NaN, 0x1.0, +NaN) == 0
+; run: %both_eq_f32_le_f64(0x1.0, +NaN, 0.0, -0.0) == 0
+; run: %both_eq_f32_le_f64(0.0, -0.0, 0x2.0, 0x1.0) == 0
+; run: %both_eq_f32_le_f64(0.0, -0.0, 0x1.0, +NaN) == 0
+; run: %both_eq_f32_le_f64(0.0, -0.0, 0.0, -0.0) == 1
+
+function %both_ne_f32_gt_f32(f32, f32, f32, f32) -> i32 {
+block0(v0: f32, v1: f32, v2: f32, v3: f32):
+    v4 = fcmp ne v0, v1
+    v5 = fcmp gt v2, v3
+    v6 = band v4, v5
+    v7 = uextend.i32 v6
+    return v7
+}
+; run: %both_ne_f32_gt_f32(0x1.0, 0x2.0, 0x1.0, 0x2.0) == 0
+; run: %both_ne_f32_gt_f32(0x1.0, 0x2.0, +NaN, 0x1.0) == 0
+; run: %both_ne_f32_gt_f32(0x2.0, 0x1.0, 0x2.0, 0x1.0) == 1
+; run: %both_ne_f32_gt_f32(0x2.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_ne_f32_gt_f32(0x2.0, 0x1.0, 0.0, -0.0) == 0
+; run: %both_ne_f32_gt_f32(0x1.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_ne_f32_gt_f32(0x1.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_ne_f32_gt_f32(0x1.0, 0x1.0, 0x1.0, +NaN) == 0
+; run: %both_ne_f32_gt_f32(+NaN, 0x1.0, 0x1.0, 0x2.0) == 0
+; run: %both_ne_f32_gt_f32(+NaN, 0x1.0, +NaN, 0x1.0) == 0
+; run: %both_ne_f32_gt_f32(0x1.0, +NaN, 0x1.0, 0x1.0) == 0
+; run: %both_ne_f32_gt_f32(0x1.0, +NaN, 0x1.0, +NaN) == 0
+; run: %both_ne_f32_gt_f32(0x1.0, +NaN, 0.0, -0.0) == 0
+; run: %both_ne_f32_gt_f32(0.0, -0.0, 0x2.0, 0x1.0) == 0
+; run: %both_ne_f32_gt_f32(0.0, -0.0, 0x1.0, +NaN) == 0
+; run: %both_ne_f32_gt_f32(0.0, -0.0, 0.0, -0.0) == 0
+
+function %both_ne_f64_gt_f32(f64, f64, f32, f32) -> i64 {
+block0(v0: f64, v1: f64, v2: f32, v3: f32):
+    v4 = fcmp ne v0, v1
+    v5 = fcmp gt v2, v3
+    v6 = band v4, v5
+    v7 = uextend.i64 v6
+    return v7
+}
+; run: %both_ne_f64_gt_f32(0x1.0, 0x2.0, 0x1.0, 0x2.0) == 0
+; run: %both_ne_f64_gt_f32(0x1.0, 0x2.0, +NaN, 0x1.0) == 0
+; run: %both_ne_f64_gt_f32(0x2.0, 0x1.0, 0x2.0, 0x1.0) == 1
+; run: %both_ne_f64_gt_f32(0x2.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_ne_f64_gt_f32(0x2.0, 0x1.0, 0.0, -0.0) == 0
+; run: %both_ne_f64_gt_f32(0x1.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_ne_f64_gt_f32(0x1.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_ne_f64_gt_f32(0x1.0, 0x1.0, 0x1.0, +NaN) == 0
+; run: %both_ne_f64_gt_f32(+NaN, 0x1.0, 0x1.0, 0x2.0) == 0
+; run: %both_ne_f64_gt_f32(+NaN, 0x1.0, +NaN, 0x1.0) == 0
+; run: %both_ne_f64_gt_f32(0x1.0, +NaN, 0x1.0, 0x1.0) == 0
+; run: %both_ne_f64_gt_f32(0x1.0, +NaN, 0x1.0, +NaN) == 0
+; run: %both_ne_f64_gt_f32(0x1.0, +NaN, 0.0, -0.0) == 0
+; run: %both_ne_f64_gt_f32(0.0, -0.0, 0x2.0, 0x1.0) == 0
+; run: %both_ne_f64_gt_f32(0.0, -0.0, 0x1.0, +NaN) == 0
+; run: %both_ne_f64_gt_f32(0.0, -0.0, 0.0, -0.0) == 0
+
+function %both_lt_f64_ge_f64(f64, f64, f64, f64) -> i32 {
+block0(v0: f64, v1: f64, v2: f64, v3: f64):
+    v4 = fcmp lt v0, v1
+    v5 = fcmp ge v2, v3
+    v6 = band v4, v5
+    v7 = uextend.i32 v6
+    return v7
+}
+; run: %both_lt_f64_ge_f64(0x1.0, 0x2.0, 0x1.0, 0x2.0) == 0
+; run: %both_lt_f64_ge_f64(0x1.0, 0x2.0, +NaN, 0x1.0) == 0
+; run: %both_lt_f64_ge_f64(0x2.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_lt_f64_ge_f64(0x2.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_lt_f64_ge_f64(0x2.0, 0x1.0, 0.0, -0.0) == 0
+; run: %both_lt_f64_ge_f64(0x1.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_lt_f64_ge_f64(0x1.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_lt_f64_ge_f64(0x1.0, 0x1.0, 0x1.0, +NaN) == 0
+; run: %both_lt_f64_ge_f64(+NaN, 0x1.0, 0x1.0, 0x2.0) == 0
+; run: %both_lt_f64_ge_f64(+NaN, 0x1.0, +NaN, 0x1.0) == 0
+; run: %both_lt_f64_ge_f64(0x1.0, +NaN, 0x1.0, 0x1.0) == 0
+; run: %both_lt_f64_ge_f64(0x1.0, +NaN, 0x1.0, +NaN) == 0
+; run: %both_lt_f64_ge_f64(0x1.0, +NaN, 0.0, -0.0) == 0
+; run: %both_lt_f64_ge_f64(0.0, -0.0, 0x2.0, 0x1.0) == 0
+; run: %both_lt_f64_ge_f64(0.0, -0.0, 0x1.0, +NaN) == 0
+; run: %both_lt_f64_ge_f64(0.0, -0.0, 0.0, -0.0) == 0
+
+function %both_lt_f32_ge_f64(f32, f32, f64, f64) -> i8 {
+block0(v0: f32, v1: f32, v2: f64, v3: f64):
+    v4 = fcmp lt v0, v1
+    v5 = fcmp ge v2, v3
+    v6 = band v4, v5
+    return v6
+}
+; run: %both_lt_f32_ge_f64(0x1.0, 0x2.0, 0x1.0, 0x2.0) == 0
+; run: %both_lt_f32_ge_f64(0x1.0, 0x2.0, +NaN, 0x1.0) == 0
+; run: %both_lt_f32_ge_f64(0x2.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_lt_f32_ge_f64(0x2.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_lt_f32_ge_f64(0x2.0, 0x1.0, 0.0, -0.0) == 0
+; run: %both_lt_f32_ge_f64(0x1.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_lt_f32_ge_f64(0x1.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_lt_f32_ge_f64(0x1.0, 0x1.0, 0x1.0, +NaN) == 0
+; run: %both_lt_f32_ge_f64(+NaN, 0x1.0, 0x1.0, 0x2.0) == 0
+; run: %both_lt_f32_ge_f64(+NaN, 0x1.0, +NaN, 0x1.0) == 0
+; run: %both_lt_f32_ge_f64(0x1.0, +NaN, 0x1.0, 0x1.0) == 0
+; run: %both_lt_f32_ge_f64(0x1.0, +NaN, 0x1.0, +NaN) == 0
+; run: %both_lt_f32_ge_f64(0x1.0, +NaN, 0.0, -0.0) == 0
+; run: %both_lt_f32_ge_f64(0.0, -0.0, 0x2.0, 0x1.0) == 0
+; run: %both_lt_f32_ge_f64(0.0, -0.0, 0x1.0, +NaN) == 0
+; run: %both_lt_f32_ge_f64(0.0, -0.0, 0.0, -0.0) == 0
+
+function %both_le_f32_eq_f32(f32, f32, f32, f32) -> i32 {
+block0(v0: f32, v1: f32, v2: f32, v3: f32):
+    v4 = fcmp le v0, v1
+    v5 = fcmp eq v2, v3
+    v6 = band v4, v5
+    v7 = uextend.i32 v6
+    return v7
+}
+; run: %both_le_f32_eq_f32(0x1.0, 0x2.0, 0x1.0, 0x2.0) == 0
+; run: %both_le_f32_eq_f32(0x1.0, 0x2.0, +NaN, 0x1.0) == 0
+; run: %both_le_f32_eq_f32(0x2.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_le_f32_eq_f32(0x2.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_le_f32_eq_f32(0x2.0, 0x1.0, 0.0, -0.0) == 0
+; run: %both_le_f32_eq_f32(0x1.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_le_f32_eq_f32(0x1.0, 0x1.0, 0x1.0, 0x1.0) == 1
+; run: %both_le_f32_eq_f32(0x1.0, 0x1.0, 0x1.0, +NaN) == 0
+; run: %both_le_f32_eq_f32(+NaN, 0x1.0, 0x1.0, 0x2.0) == 0
+; run: %both_le_f32_eq_f32(+NaN, 0x1.0, +NaN, 0x1.0) == 0
+; run: %both_le_f32_eq_f32(0x1.0, +NaN, 0x1.0, 0x1.0) == 0
+; run: %both_le_f32_eq_f32(0x1.0, +NaN, 0x1.0, +NaN) == 0
+; run: %both_le_f32_eq_f32(0x1.0, +NaN, 0.0, -0.0) == 0
+; run: %both_le_f32_eq_f32(0.0, -0.0, 0x2.0, 0x1.0) == 0
+; run: %both_le_f32_eq_f32(0.0, -0.0, 0x1.0, +NaN) == 0
+; run: %both_le_f32_eq_f32(0.0, -0.0, 0.0, -0.0) == 1
+
+function %both_le_f64_eq_f32(f64, f64, f32, f32) -> i64 {
+block0(v0: f64, v1: f64, v2: f32, v3: f32):
+    v4 = fcmp le v0, v1
+    v5 = fcmp eq v2, v3
+    v6 = band v4, v5
+    v7 = uextend.i64 v6
+    return v7
+}
+; run: %both_le_f64_eq_f32(0x1.0, 0x2.0, 0x1.0, 0x2.0) == 0
+; run: %both_le_f64_eq_f32(0x1.0, 0x2.0, +NaN, 0x1.0) == 0
+; run: %both_le_f64_eq_f32(0x2.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_le_f64_eq_f32(0x2.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_le_f64_eq_f32(0x2.0, 0x1.0, 0.0, -0.0) == 0
+; run: %both_le_f64_eq_f32(0x1.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_le_f64_eq_f32(0x1.0, 0x1.0, 0x1.0, 0x1.0) == 1
+; run: %both_le_f64_eq_f32(0x1.0, 0x1.0, 0x1.0, +NaN) == 0
+; run: %both_le_f64_eq_f32(+NaN, 0x1.0, 0x1.0, 0x2.0) == 0
+; run: %both_le_f64_eq_f32(+NaN, 0x1.0, +NaN, 0x1.0) == 0
+; run: %both_le_f64_eq_f32(0x1.0, +NaN, 0x1.0, 0x1.0) == 0
+; run: %both_le_f64_eq_f32(0x1.0, +NaN, 0x1.0, +NaN) == 0
+; run: %both_le_f64_eq_f32(0x1.0, +NaN, 0.0, -0.0) == 0
+; run: %both_le_f64_eq_f32(0.0, -0.0, 0x2.0, 0x1.0) == 0
+; run: %both_le_f64_eq_f32(0.0, -0.0, 0x1.0, +NaN) == 0
+; run: %both_le_f64_eq_f32(0.0, -0.0, 0.0, -0.0) == 1
+
+function %both_gt_f64_ne_f64(f64, f64, f64, f64) -> i32 {
+block0(v0: f64, v1: f64, v2: f64, v3: f64):
+    v4 = fcmp gt v0, v1
+    v5 = fcmp ne v2, v3
+    v6 = band v4, v5
+    v7 = uextend.i32 v6
+    return v7
+}
+; run: %both_gt_f64_ne_f64(0x1.0, 0x2.0, 0x1.0, 0x2.0) == 0
+; run: %both_gt_f64_ne_f64(0x1.0, 0x2.0, +NaN, 0x1.0) == 0
+; run: %both_gt_f64_ne_f64(0x2.0, 0x1.0, 0x2.0, 0x1.0) == 1
+; run: %both_gt_f64_ne_f64(0x2.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_gt_f64_ne_f64(0x2.0, 0x1.0, 0.0, -0.0) == 0
+; run: %both_gt_f64_ne_f64(0x1.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_gt_f64_ne_f64(0x1.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_gt_f64_ne_f64(0x1.0, 0x1.0, 0x1.0, +NaN) == 0
+; run: %both_gt_f64_ne_f64(+NaN, 0x1.0, 0x1.0, 0x2.0) == 0
+; run: %both_gt_f64_ne_f64(+NaN, 0x1.0, +NaN, 0x1.0) == 0
+; run: %both_gt_f64_ne_f64(0x1.0, +NaN, 0x1.0, 0x1.0) == 0
+; run: %both_gt_f64_ne_f64(0x1.0, +NaN, 0x1.0, +NaN) == 0
+; run: %both_gt_f64_ne_f64(0x1.0, +NaN, 0.0, -0.0) == 0
+; run: %both_gt_f64_ne_f64(0.0, -0.0, 0x2.0, 0x1.0) == 0
+; run: %both_gt_f64_ne_f64(0.0, -0.0, 0x1.0, +NaN) == 0
+; run: %both_gt_f64_ne_f64(0.0, -0.0, 0.0, -0.0) == 0
+
+function %both_gt_f32_ne_f64(f32, f32, f64, f64) -> i8 {
+block0(v0: f32, v1: f32, v2: f64, v3: f64):
+    v4 = fcmp gt v0, v1
+    v5 = fcmp ne v2, v3
+    v6 = band v4, v5
+    return v6
+}
+; run: %both_gt_f32_ne_f64(0x1.0, 0x2.0, 0x1.0, 0x2.0) == 0
+; run: %both_gt_f32_ne_f64(0x1.0, 0x2.0, +NaN, 0x1.0) == 0
+; run: %both_gt_f32_ne_f64(0x2.0, 0x1.0, 0x2.0, 0x1.0) == 1
+; run: %both_gt_f32_ne_f64(0x2.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_gt_f32_ne_f64(0x2.0, 0x1.0, 0.0, -0.0) == 0
+; run: %both_gt_f32_ne_f64(0x1.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_gt_f32_ne_f64(0x1.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_gt_f32_ne_f64(0x1.0, 0x1.0, 0x1.0, +NaN) == 0
+; run: %both_gt_f32_ne_f64(+NaN, 0x1.0, 0x1.0, 0x2.0) == 0
+; run: %both_gt_f32_ne_f64(+NaN, 0x1.0, +NaN, 0x1.0) == 0
+; run: %both_gt_f32_ne_f64(0x1.0, +NaN, 0x1.0, 0x1.0) == 0
+; run: %both_gt_f32_ne_f64(0x1.0, +NaN, 0x1.0, +NaN) == 0
+; run: %both_gt_f32_ne_f64(0x1.0, +NaN, 0.0, -0.0) == 0
+; run: %both_gt_f32_ne_f64(0.0, -0.0, 0x2.0, 0x1.0) == 0
+; run: %both_gt_f32_ne_f64(0.0, -0.0, 0x1.0, +NaN) == 0
+; run: %both_gt_f32_ne_f64(0.0, -0.0, 0.0, -0.0) == 0
+
+function %both_ge_f32_lt_f32(f32, f32, f32, f32) -> i32 {
+block0(v0: f32, v1: f32, v2: f32, v3: f32):
+    v4 = fcmp ge v0, v1
+    v5 = fcmp lt v2, v3
+    v6 = band v4, v5
+    v7 = uextend.i32 v6
+    return v7
+}
+; run: %both_ge_f32_lt_f32(0x1.0, 0x2.0, 0x1.0, 0x2.0) == 0
+; run: %both_ge_f32_lt_f32(0x1.0, 0x2.0, +NaN, 0x1.0) == 0
+; run: %both_ge_f32_lt_f32(0x2.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_ge_f32_lt_f32(0x2.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_ge_f32_lt_f32(0x2.0, 0x1.0, 0.0, -0.0) == 0
+; run: %both_ge_f32_lt_f32(0x1.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_ge_f32_lt_f32(0x1.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_ge_f32_lt_f32(0x1.0, 0x1.0, 0x1.0, +NaN) == 0
+; run: %both_ge_f32_lt_f32(+NaN, 0x1.0, 0x1.0, 0x2.0) == 0
+; run: %both_ge_f32_lt_f32(+NaN, 0x1.0, +NaN, 0x1.0) == 0
+; run: %both_ge_f32_lt_f32(0x1.0, +NaN, 0x1.0, 0x1.0) == 0
+; run: %both_ge_f32_lt_f32(0x1.0, +NaN, 0x1.0, +NaN) == 0
+; run: %both_ge_f32_lt_f32(0x1.0, +NaN, 0.0, -0.0) == 0
+; run: %both_ge_f32_lt_f32(0.0, -0.0, 0x2.0, 0x1.0) == 0
+; run: %both_ge_f32_lt_f32(0.0, -0.0, 0x1.0, +NaN) == 0
+; run: %both_ge_f32_lt_f32(0.0, -0.0, 0.0, -0.0) == 0
+
+function %both_ge_f64_lt_f32(f64, f64, f32, f32) -> i64 {
+block0(v0: f64, v1: f64, v2: f32, v3: f32):
+    v4 = fcmp ge v0, v1
+    v5 = fcmp lt v2, v3
+    v6 = band v4, v5
+    v7 = uextend.i64 v6
+    return v7
+}
+; run: %both_ge_f64_lt_f32(0x1.0, 0x2.0, 0x1.0, 0x2.0) == 0
+; run: %both_ge_f64_lt_f32(0x1.0, 0x2.0, +NaN, 0x1.0) == 0
+; run: %both_ge_f64_lt_f32(0x2.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_ge_f64_lt_f32(0x2.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_ge_f64_lt_f32(0x2.0, 0x1.0, 0.0, -0.0) == 0
+; run: %both_ge_f64_lt_f32(0x1.0, 0x1.0, 0x2.0, 0x1.0) == 0
+; run: %both_ge_f64_lt_f32(0x1.0, 0x1.0, 0x1.0, 0x1.0) == 0
+; run: %both_ge_f64_lt_f32(0x1.0, 0x1.0, 0x1.0, +NaN) == 0
+; run: %both_ge_f64_lt_f32(+NaN, 0x1.0, 0x1.0, 0x2.0) == 0
+; run: %both_ge_f64_lt_f32(+NaN, 0x1.0, +NaN, 0x1.0) == 0
+; run: %both_ge_f64_lt_f32(0x1.0, +NaN, 0x1.0, 0x1.0) == 0
+; run: %both_ge_f64_lt_f32(0x1.0, +NaN, 0x1.0, +NaN) == 0
+; run: %both_ge_f64_lt_f32(0x1.0, +NaN, 0.0, -0.0) == 0
+; run: %both_ge_f64_lt_f32(0.0, -0.0, 0x2.0, 0x1.0) == 0
+; run: %both_ge_f64_lt_f32(0.0, -0.0, 0x1.0, +NaN) == 0
+; run: %both_ge_f64_lt_f32(0.0, -0.0, 0.0, -0.0) == 0
