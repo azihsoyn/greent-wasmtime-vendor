@@ -284,6 +284,24 @@ impl Context for IsleContext<'_, '_, MInst, AArch64Backend> {
         sadd_overflow_enabled()
     }
 
+    fn ccmp_enabled(&mut self) -> bool {
+        ccmp_enabled()
+    }
+
+    fn nzcv_for(&mut self, cond: &Cond) -> NZCV {
+        match cond {
+            Cond::Eq | Cond::Le => NZCV::new(false, true, false, false),
+            Cond::Hs | Cond::Hi => NZCV::new(false, false, true, false),
+            Cond::Mi | Cond::Lt => NZCV::new(true, false, false, false),
+            Cond::Vs => NZCV::new(false, false, false, true),
+            _ => NZCV::new(false, false, false, false),
+        }
+    }
+
+    fn uimm5_from_u64(&mut self, x: u64) -> Option<UImm5> {
+        UImm5::maybe_from_u8(u8::try_from(x).ok()?)
+    }
+
     /// greent patch: `-c` as an `Imm12`, for `cmn`.
     fn imm12_from_negated(&mut self, ty: Type, c: u64) -> Option<Imm12> {
         if !cmn_enabled() {
@@ -1184,6 +1202,17 @@ fn lse_swp_enabled() -> bool {
 
 #[cfg(not(feature = "std"))]
 fn lse_swp_enabled() -> bool {
+    true
+}
+
+#[cfg(feature = "std")]
+fn ccmp_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_CCMP").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn ccmp_enabled() -> bool {
     true
 }
 
