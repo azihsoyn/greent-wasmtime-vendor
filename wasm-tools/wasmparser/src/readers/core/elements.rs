@@ -22,6 +22,8 @@ use core::ops::Range;
 /// Represents a core WebAssembly element segment.
 #[derive(Clone)]
 pub struct Element<'a> {
+    /// Whether the segment is shared (shared-everything-threads, flag bit 3).
+    pub shared: bool,
     /// The kind of the element segment.
     pub kind: ElementKind<'a>,
     /// The initial elements of the element segment.
@@ -75,6 +77,8 @@ impl<'a> FromReader<'a> for Element<'a> {
         //
         // See also https://github.com/WebAssembly/spec/issues/1439
         let flags = reader.read_var_u32()?;
+        let shared = flags & 0b1000 != 0;
+        let flags = flags & !0b1000;
         if (flags & !0b111) != 0 {
             return Err(Error::new(
                 "invalid flags byte in element segment",
@@ -148,6 +152,11 @@ impl<'a> FromReader<'a> for Element<'a> {
         let elem_end = reader.original_position();
         let range = elem_start..elem_end;
 
-        Ok(Element { kind, items, range })
+        Ok(Element {
+            shared,
+            kind,
+            items,
+            range,
+        })
     }
 }

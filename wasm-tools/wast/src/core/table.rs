@@ -133,6 +133,9 @@ pub struct Elem<'a> {
     pub kind: ElemKind<'a>,
     /// The payload of this element segment, typically a list of functions.
     pub payload: ElemPayload<'a>,
+    /// Whether the segment is shared (shared-everything-threads), written as
+    /// a `shared` keyword in front of the element list.
+    pub shared: bool,
 }
 
 /// Different ways to define an element segment in an mdoule.
@@ -185,7 +188,9 @@ impl<'a> Parse<'a> for Elem<'a> {
         // * `(elem (offset ...`
         // * `(elem (<instr> ...` (omitted `offset`)
         let mut table_omitted = false;
-        let kind = if parser.peek::<kw::declare>()? {
+        let kind = if parser.peek::<kw::shared>()? {
+            ElemKind::Passive
+        } else if parser.peek::<kw::declare>()? {
             parser.parse::<kw::declare>()?;
             ElemKind::Declared
         } else if parser.peek::<u32>()?
@@ -221,6 +226,7 @@ impl<'a> Parse<'a> for Elem<'a> {
         // * `<reftype> (ref.null func) ...` - list of expressions
         // * `0 1 ...` - list of indices, only if the table was omitted for the
         //   legacy way tables were printed.
+        let shared = parser.parse::<Option<kw::shared>>()?.is_some();
         let indices = if parser.peek::<kw::func>()? {
             parser.parse::<kw::func>()?;
             true
@@ -244,6 +250,7 @@ impl<'a> Parse<'a> for Elem<'a> {
             name,
             kind,
             payload,
+            shared,
         })
     }
 }
