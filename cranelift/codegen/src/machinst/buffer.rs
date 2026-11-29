@@ -466,11 +466,13 @@ impl DerefMut for MachBufferFinalized {
 
 impl MachBufferFinalized {
     /// greent patch: a finalized buffer holding machine code produced outside
-    /// Cranelift, with its external relocations and trap sites.
+    /// Cranelift, with its external relocations, trap sites and source
+    /// locations (start, end, location; sorted).
     pub fn from_external(
         data: &[u8],
         relocs: Vec<MachReloc>,
         traps: Vec<MachTrap>,
+        srclocs: &[(CodeOffset, CodeOffset, SourceLoc)],
         min_alignment: u32,
     ) -> Self {
         MachBufferFinalized {
@@ -486,7 +488,14 @@ impl MachBufferFinalized {
                 user_stack_maps: SmallVec::new(),
                 unwind_info: SmallVec::new(),
                 frame_layout: None,
-                srclocs: SmallVec::new(),
+                srclocs: srclocs
+                    .iter()
+                    .map(|&(start, end, loc)| MachSrcLoc {
+                        start,
+                        end,
+                        loc: MaybeRelSourceLoc::abs(loc),
+                    })
+                    .collect(),
                 min_alignment,
             }),
             nop_units: Vec::new(),
