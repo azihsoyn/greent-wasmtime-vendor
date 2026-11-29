@@ -481,6 +481,23 @@ impl ABIMachineSpec for AArch64MachineDeps {
         Inst::gen_move(to_reg, from_reg, ty)
     }
 
+    fn gen_stack_pair(
+        off: i64,
+        lo: Reg,
+        hi: Reg,
+        frame_layout: &FrameLayout,
+    ) -> Option<Inst> {
+        // Slot offsets are from the end of the outgoing arguments.
+        let off = off + i64::from(frame_layout.outgoing_args_size);
+        let simm7 = SImm7Scaled::maybe_from_i64(off, I64)?;
+        let mem = PairAMode::SignedOffset {
+            reg: stack_reg(),
+            simm7,
+        };
+        let flags = MemFlagsData::trusted();
+        Some(Inst::StoreP64 { rt: lo, rt2: hi, mem, flags })
+    }
+
     fn gen_extend(
         to_reg: Writable<Reg>,
         from_reg: Reg,

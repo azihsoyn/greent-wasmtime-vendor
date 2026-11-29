@@ -94,6 +94,19 @@ pub fn reload_copy_enabled() -> bool {
     true
 }
 
+/// Whether two spills to adjacent slots become one instruction.
+#[cfg(feature = "std")]
+pub fn pair_spills_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_PAIR_SPILLS").is_none_or(|v| v != "0"))
+}
+
+/// Whether two spills to adjacent slots become one instruction.
+#[cfg(not(feature = "std"))]
+pub fn pair_spills_enabled() -> bool {
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
