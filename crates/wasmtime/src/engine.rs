@@ -472,7 +472,9 @@ information about this check\
             // otherwise if they are enabled it could change the behavior of
             // generated code.
             "enable_llvm_abi_extensions" => *value == FlagValue::Bool(false),
-            "enable_pinned_reg" => *value == FlagValue::Bool(false),
+            // greent patch: the pinned register holds the `VMStoreContext`
+            // pointer (`Config::pinned_store_context`).
+            "enable_pinned_reg" => true,
             "use_colocated_libcalls" => *value == FlagValue::Bool(false),
             "use_pinned_reg_as_heap_base" => *value == FlagValue::Bool(false),
 
