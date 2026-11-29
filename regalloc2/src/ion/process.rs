@@ -886,9 +886,9 @@ impl<'a, F: Function> Env<'a, F> {
         bundle: LiveBundleIndex,
         point: ProgPoint,
     ) -> Option<(ProgPoint, ProgPoint)> {
-        // In a longer loop, a register for the whole loop costs more than the
-        // moves it saves.
-        const MAX_INSTS: usize = 128;
+        // A longer loop has more values than registers more often, and then a
+        // register for the whole loop costs more than the moves it saves.
+        const MAX_INSTS: usize = 80;
         let ranges = &self.ctx.bundles[bundle].ranges;
         // One range is what `loops_covered` looks at.
         if ranges.len() < 2 || !keep_loop_variables_enabled() {
@@ -914,14 +914,16 @@ impl<'a, F: Function> Env<'a, F> {
                 last += 1;
             }
             if last + 1 == depth.len()
-                || cfg.block_entry[last + 1].inst().index() - cfg.block_entry[first].inst().index()
-                    > MAX_INSTS
                 || !live(cfg.block_entry[first])
                 || !live(cfg.block_entry[last + 1].prev())
             {
                 break;
             }
-            carried = Some((cfg.block_entry[first], cfg.block_entry[last + 1]));
+            let (from, to) = (cfg.block_entry[first], cfg.block_entry[last + 1]);
+            if to.inst().index() - from.inst().index() > MAX_INSTS {
+                return None;
+            }
+            carried = Some((from, to));
         }
         // A call takes most registers from the variable anyway.
         carried.filter(|&(from, to)| !self.clobbers_between(from, to))
