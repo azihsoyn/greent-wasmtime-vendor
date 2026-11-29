@@ -1096,6 +1096,8 @@ impl<I: VCodeInst> VCode<I> {
         let mut paired: SmallVec<[usize; 8]> = SmallVec::new();
         // Pairs that a later spill emits: its index and the instruction.
         let mut sunk: SmallVec<[(usize, PReg, I); 4]> = SmallVec::new();
+        // Registers that hold a value for an early reload, and until when.
+        let mut reserved: SmallVec<[(usize, PReg); 8]> = SmallVec::new();
 
         for &block in final_order.iter() {
             trace!("emitting block {:?}", block);
@@ -1241,6 +1243,7 @@ impl<I: VCodeInst> VCode<I> {
                 regalloc.block_insts_and_edits(&self, block).collect();
             paired.clear();
             debug_assert!(sunk.is_empty());
+            reserved.clear();
             for (k, inst_or_edit) in items.iter().cloned().enumerate() {
                 match inst_or_edit {
                     InstOrEdit::Inst(iix) => {
@@ -1539,16 +1542,25 @@ impl<I: VCodeInst> VCode<I> {
                                     let spill = self.abi.gen_spill(to, from_rreg);
                                     do_aux_emit(&spill, &mut disasm, &mut buffer, &mut state);
                                 }
-                                // greent patch: copy the value now to the
-                                // register that soon reloads it, if that one
-                                // is free until then. The reload then finds
-                                // its value there. A spill that moved down
-                                // still has to read its register.
+                                // greent patch: copy the value now to a
+                                // register that is free until the reload,
+                                // which then finds it there. A spill that
+                                // moved down still has to read its register.
                                 if early_reload
-                                    && let Some(reg) =
-                                        self.early_reload(regalloc, &items, k, from, to)
-                                    && sunk.iter().all(|s| s.1 != reg)
+                                    && let Some((end, reg)) = self.early_reload(
+                                        regalloc,
+                                        &items,
+                                        k,
+                                        from,
+                                        to,
+                                        |r| {
+                                            sunk.iter().any(|s| s.1 == r)
+                                                || reserved.iter().any(|&(e, q)| e > k && q == r)
+                                        },
+                                    )
                                 {
+                                    reserved.retain(|r| r.0 > k);
+                                    reserved.push((end, reg));
                                     let mv = I::gen_move(
                                         Writable::from_reg(reg.into()),
                                         from.into(),
@@ -1721,9 +1733,12 @@ impl<I: VCodeInst> VCode<I> {
         }
     }
 
-    /// greent patch: the register that a later edit in `items` reloads `slot`
-    /// into, where edit `k` spills `reg` to `slot`, if nothing in between uses
-    /// that register or writes `slot`, and something writes `reg`.
+    /// greent patch: a register that can hold `reg`, which edit `k` spills to
+    /// `slot`, until a later edit in `items` reloads it, and the index of that
+    /// edit. Nothing in between writes `slot`, and something writes `reg`. It
+    /// is the register that is reloaded if nothing uses that one until then,
+    /// or else, in a long block, one that is written before it is next read.
+    /// Never one that is `taken`.
     fn early_reload(
         &self,
         regalloc: &regalloc2::Output,
@@ -1731,12 +1746,20 @@ impl<I: VCodeInst> VCode<I> {
         k: usize,
         reg: PReg,
         slot: SpillSlot,
-    ) -> Option<PReg> {
+        taken: impl Fn(PReg) -> bool,
+    ) -> Option<(usize, PReg)> {
         const WINDOW: usize = 32;
+        // In a long block a chain of reloads can take longer than the rest of
+        // the work, so it is worth another instruction.
+        const LONG_BLOCK: usize = 256;
+        const LONG_WINDOW: usize = 80;
+        const NEXT_DEF: usize = 128;
         if reg.class() != RegClass::Int {
             return None;
         }
-        let rest = &items[k + 1..items.len().min(k + 1 + WINDOW)];
+        let long = items.len() >= LONG_BLOCK;
+        let window = if long { LONG_WINDOW } else { WINDOW };
+        let rest = &items[k + 1..items.len().min(k + 1 + window)];
         let (len, to) = rest.iter().enumerate().find_map(|(j, item)| match item {
             InstOrEdit::Edit(Edit::Move { from, to }) if from.as_stack() == Some(slot) => {
                 Some((j, to.as_reg()?))
@@ -1744,6 +1767,7 @@ impl<I: VCodeInst> VCode<I> {
             _ => None,
         })?;
         let mut overwritten = false;
+        let mut touched = PRegSet::empty();
         for item in &rest[..len] {
             match item {
                 InstOrEdit::Inst(iix) => {
@@ -1752,24 +1776,78 @@ impl<I: VCodeInst> VCode<I> {
                     }
                     for (op, a) in self.inst_operands(*iix).iter().zip(regalloc.inst_allocs(*iix)) {
                         let def = op.kind() == OperandKind::Def;
-                        if a.as_reg() == Some(to) || (def && a.as_stack() == Some(slot)) {
+                        if def && a.as_stack() == Some(slot) {
                             return None;
+                        }
+                        if let Some(r) = a.as_reg() {
+                            touched.add(r);
                         }
                         overwritten |= def && a.as_reg() == Some(reg);
                     }
                 }
                 InstOrEdit::Edit(Edit::Move { from, to: dst }) => {
-                    if from.as_reg() == Some(to)
-                        || dst.as_reg() == Some(to)
-                        || dst.as_stack() == Some(slot)
-                    {
+                    if dst.as_stack() == Some(slot) {
                         return None;
+                    }
+                    for r in [from.as_reg(), dst.as_reg()].into_iter().flatten() {
+                        touched.add(r);
                     }
                     overwritten |= dst.as_reg() == Some(reg);
                 }
             }
         }
-        (overwritten && to != reg).then_some(to)
+        if !overwritten || to == reg {
+            return None;
+        }
+        let end = k + 1 + len;
+        let free = |r: PReg, touched: PRegSet| {
+            r.class() == RegClass::Int && !touched.contains(r) && !taken(r)
+        };
+        if free(to, touched) {
+            return Some((end, to));
+        }
+        if !long {
+            return None;
+        }
+        // Another register that nothing uses until the reload, and that is
+        // written before it is read after it.
+        for item in items[end + 1..].iter().take(NEXT_DEF) {
+            match item {
+                InstOrEdit::Inst(iix) => {
+                    if self.clobbers.contains_key(iix) {
+                        return None;
+                    }
+                    let allocs = regalloc.inst_allocs(*iix);
+                    let ops = self.inst_operands(*iix).iter().zip(allocs);
+                    for (op, a) in ops.clone() {
+                        if op.kind() == OperandKind::Use
+                            && let Some(r) = a.as_reg()
+                        {
+                            touched.add(r);
+                        }
+                    }
+                    for (op, a) in ops {
+                        if op.kind() == OperandKind::Def
+                            && let Some(r) = a.as_reg()
+                            && free(r, touched)
+                        {
+                            return Some((end, r));
+                        }
+                    }
+                }
+                InstOrEdit::Edit(Edit::Move { from, to }) => {
+                    if let Some(r) = from.as_reg() {
+                        touched.add(r);
+                    }
+                    if let Some(r) = to.as_reg()
+                        && free(r, touched)
+                    {
+                        return Some((end, r));
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// greent patch: a later edit in `items` that spills an integer register
