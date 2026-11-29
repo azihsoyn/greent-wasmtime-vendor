@@ -99,6 +99,8 @@ pub use debug::*;
 pub use exception::*;
 pub use externals::*;
 pub use func::*;
+#[cfg(feature = "async")]
+pub use fiber::HandoffTarget;
 pub use gc::*;
 pub use instance::{Instance, InstancePre};
 pub use instantiate::CompiledModule;
