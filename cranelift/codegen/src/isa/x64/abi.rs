@@ -862,8 +862,10 @@ impl ABIMachineSpec for X64ABIMachineSpec {
             + frame_layout.clobber_size
             + frame_layout.outgoing_args_size;
 
-        // Adjust RSP back upward.
-        if stack_size > 0 {
+        // Adjust RSP back upward. greent patch (on unless
+        // `GREENT_CRANELIFT_EPILOGUE_ADD=1`): not needed, as the frame restore that
+        // follows always sets RSP from RBP.
+        if stack_size > 0 && epilogue_add() {
             let rsp = Writable::from_reg(regs::rsp());
             let stack_size = i32::try_from(stack_size)
                 .expect("`stack_size` is too large to fit in a 32-bit immediate");
@@ -1459,4 +1461,16 @@ mod tests {
             &layout, ONE_GIB
         ));
     }
+}
+
+/// greent patch: whether the epilogue still adjusts RSP before `mov %rbp, %rsp`.
+#[cfg(feature = "std")]
+fn epilogue_add() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_EPILOGUE_ADD").is_some_and(|v| v == "1"))
+}
+
+#[cfg(not(feature = "std"))]
+fn epilogue_add() -> bool {
+    false
 }
