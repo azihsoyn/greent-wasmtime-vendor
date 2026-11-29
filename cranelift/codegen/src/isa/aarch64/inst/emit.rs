@@ -3698,6 +3698,17 @@ impl MachInstEmit for Inst {
                 // in this case.
                 start_off = sink.cur_offset();
             }
+            &Inst::PatchableBr { taken, not_taken } => {
+                // Not declared to the buffer as a branch, which would let it
+                // remove or invert it.
+                let off = sink.cur_offset();
+                if let Some(l) = taken.as_label() {
+                    sink.use_label_at_offset(off, l, LabelUse::Branch26);
+                }
+                sink.put4(enc_jump26(0b000101, taken.as_offset26_or_zero()));
+                sink.add_patchable_call_site(4);
+                Inst::Jump { dest: not_taken }.emit(sink, emit_info, state);
+            }
             &Inst::CondBr {
                 taken,
                 not_taken,

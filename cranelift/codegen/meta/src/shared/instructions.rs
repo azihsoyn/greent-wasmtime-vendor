@@ -1416,6 +1416,27 @@ pub(crate) fn define(
         ]),
     );
 
+    // greent patch: see `frontend/safepoints.rs`.
+    ig.push(
+        Inst::new(
+            "patched_in",
+            r#"
+        Whether the branch on this value has been patched in: 0 until then.
+
+        Only a `brif` may use it. The branch is a NOP that falls through to the
+        `else` block, and a patchable site (`MachBuffer::patchable_call_sites`)
+        that an embedder overwrites with a jump to the `then` block.
+
+        `N` tells apart the sites that were made in the same function. Inlining
+        can bring sites with the same `N` together, so no pass may merge
+        branches because their `N` is the same: a site would disappear.
+        "#,
+            &formats.unary_imm,
+        )
+        .operands_in(&[Operand::new("N", &imm.imm64)])
+        .operands_out(&[Operand::new("a", i8).with_doc("1 once patched in")]),
+    );
+
     ig.push(
         Inst::new(
             "f16const",

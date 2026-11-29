@@ -2690,6 +2690,8 @@ impl<'a> Parser<'a> {
                     Some(types::I16) => self.match_imm16(&msg(16))? as u16 as i64,
                     Some(types::I32) => self.match_imm32(&msg(32))? as u32 as i64,
                     Some(types::I64) => self.match_imm64(&msg(64))?.bits(),
+                    // greent patch: its result is always an i8.
+                    None if opcode == Opcode::PatchedIn => self.match_imm64(&msg(64))?.bits(),
                     _ => {
                         return err!(
                             self.loc,

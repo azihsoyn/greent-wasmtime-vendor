@@ -86,6 +86,7 @@ impl Inst {
             | Inst::CvtUint64ToFloatSeq { .. }
             | Inst::JmpCond { .. }
             | Inst::JmpCondOr { .. }
+            | Inst::PatchableBr { .. }
             | Inst::WinchJmpIf { .. }
             | Inst::JmpKnown { .. }
             | Inst::JmpTableSeq { .. }
@@ -729,6 +730,11 @@ impl PrettyPrint for Inst {
                 format!("{op} {taken}; j {not_taken}")
             }
 
+            Inst::PatchableBr { taken, not_taken } => {
+                let op = ljustify("jmp".into());
+                format!("{op} {}; patchable; j {}", taken.to_string(), not_taken.to_string())
+            }
+
             Inst::JmpTableSeq {
                 idx, tmp1, tmp2, ..
             } => {
@@ -1233,6 +1239,7 @@ fn x64_get_operands(inst: &mut Inst, collector: &mut impl OperandVisitor) {
         | Inst::WinchJmpIf { .. }
         | Inst::JmpCond { .. }
         | Inst::JmpCondOr { .. }
+        | Inst::PatchableBr { .. }
         | Inst::TrapIf { .. }
         | Inst::TrapIfAnd { .. }
         | Inst::TrapIfOr { .. } => {
@@ -1401,6 +1408,7 @@ impl MachInst for Inst {
             &Self::JmpKnown { .. } => MachTerminator::Branch,
             &Self::JmpCond { .. } => MachTerminator::Branch,
             &Self::JmpCondOr { .. } => MachTerminator::Branch,
+            &Self::PatchableBr { .. } => MachTerminator::Branch,
             &Self::JmpTableSeq { .. } => MachTerminator::Branch,
             &Self::CallKnown { ref info } if info.try_call_info.is_some() => MachTerminator::Branch,
             &Self::CallUnknown { ref info } if info.try_call_info.is_some() => {

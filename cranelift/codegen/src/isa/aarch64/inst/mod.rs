@@ -950,6 +950,7 @@ fn aarch64_get_operands(inst: &mut Inst, collector: &mut impl OperandVisitor) {
         }
         Inst::Ret { .. } | Inst::AuthenticatedRet { .. } => {}
         Inst::Jump { .. } => {}
+        Inst::PatchableBr { .. } => {}
         Inst::Call { info, .. } => {
             let CallInfo { uses, defs, .. } = &mut **info;
             for CallArgPair { vreg, preg } in uses {
@@ -1209,6 +1210,7 @@ impl MachInst for Inst {
             &Inst::ReturnCall { .. } | &Inst::ReturnCallInd { .. } => MachTerminator::RetCall,
             &Inst::Jump { .. } => MachTerminator::Branch,
             &Inst::CondBr { .. } => MachTerminator::Branch,
+            &Inst::PatchableBr { .. } => MachTerminator::Branch,
             &Inst::TestBitAndBranch { .. } => MachTerminator::Branch,
             &Inst::IndirectBr { .. } => MachTerminator::Branch,
             &Inst::JTSequence { .. } => MachTerminator::Branch,
@@ -2994,6 +2996,14 @@ impl Inst {
             &Inst::Jump { ref dest } => {
                 let dest = dest.pretty_print(0);
                 format!("b {dest}")
+            }
+            &Inst::PatchableBr {
+                ref taken,
+                ref not_taken,
+            } => {
+                let taken = taken.pretty_print(0);
+                let not_taken = not_taken.pretty_print(0);
+                format!("b {taken} ; patchable ; b {not_taken}")
             }
             &Inst::CondBr {
                 ref taken,

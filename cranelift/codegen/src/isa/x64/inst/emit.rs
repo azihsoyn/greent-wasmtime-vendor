@@ -802,6 +802,17 @@ pub(crate) fn emit(
             uncond_jmp(sink, *not_taken);
         }
 
+        Inst::PatchableBr { taken, not_taken } => {
+            // Not declared to the buffer as a branch, which would let it
+            // remove or invert it.
+            let start = sink.cur_offset();
+            sink.use_label_at_offset(start + 1, *taken, LabelUse::JmpRel32);
+            sink.put1(0xe9);
+            sink.put4(0);
+            sink.add_patchable_call_site(5);
+            uncond_jmp(sink, *not_taken);
+        }
+
         Inst::JmpTableSeq { .. } => {
             // This sequence is *one* instruction in the vcode, and is expanded only here at
             // emission time, because we cannot allow the regalloc to insert spills/reloads in

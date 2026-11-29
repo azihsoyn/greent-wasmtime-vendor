@@ -957,6 +957,12 @@
         (not_taken BranchTarget)
         (kind CondBrKind))
 
+       ;; greent patch: a jump to `taken` that the embedder turns into a NOP
+       ;; and back (`patched_in`), then a jump to `not_taken`.
+       (PatchableBr
+        (taken BranchTarget)
+        (not_taken BranchTarget))
+
        ;; A conditional branch which tests the `bit` of `rn` and branches
        ;; depending on `kind`.
        (TestBitAndBranch

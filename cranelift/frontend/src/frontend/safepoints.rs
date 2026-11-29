@@ -4,6 +4,20 @@ use super::*;
 use crate::{HashMap, HashSet};
 use core::ops::{Index, IndexMut};
 
+/// greent patch: whether to run `SafepointSpiller::move_site_spills_aside`.
+/// `GREENT_CRANELIFT_COLD_SITES=0` turns it off, for comparisons.
+fn cold_sites_enabled() -> bool {
+    #[cfg(feature = "std")]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_COLD_SITES").is_none_or(|v| v != "0"))
+    }
+    #[cfg(not(feature = "std"))]
+    {
+        false
+    }
+}
+
 #[derive(Clone, Copy)]
 #[repr(u8)]
 enum SlotSize {
@@ -685,12 +699,257 @@ impl SafepointSpiller {
 
         self.clear();
         self.liveness.run(func, stack_map_values);
+        // greent patch: spills at patchable sites move to where the patched
+        // branch goes. The function changes, and so do the values that need
+        // stack maps.
+        if let Some(values) = self.move_site_spills_aside(func, stack_map_values, pointer_type) {
+            self.liveness.run(func, &values);
+        }
         self.rewrite(func, pointer_type);
 
         log::trace!(
             "after inserting safepoint spills and reloads:\n{}",
             func.display()
         );
+    }
+
+    /// greent patch: whether `inst` is a GC safepoint site, a call that stays
+    /// NOPs until a collection patches it in (`Tunables::gc_safepoint_sites` in
+    /// Wasmtime). Breakpoints are patchable too, but pass an argument.
+    fn is_site(func: &Function, inst: ir::Inst) -> bool {
+        let ir::InstructionData::Call { func_ref, .. } = func.dfg.insts[inst] else {
+            return false;
+        };
+        let callee = &func.dfg.ext_funcs[func_ref];
+        callee.patchable && func.dfg.signatures[callee.signature].params.is_empty()
+    }
+
+    /// greent patch: a site is a safepoint, so the values live across it would
+    /// be spilled where they are defined and reloaded where they are used,
+    /// though the site is almost never patched in.
+    ///
+    /// For values that are live across sites and across no other safepoint,
+    /// this makes the site a branch to a cold block that spills them, calls
+    /// what the site called, reloads them and comes back:
+    ///
+    /// ```text
+    ///     brif patched_in, cold, next
+    /// cold:
+    ///     store v, slot
+    ///     call gc_safepoint    ; stack map: slot
+    ///     v1 = load slot
+    ///     jump next
+    /// next:                    ; uses of v become uses of phi(v, v1)
+    /// ```
+    ///
+    /// A collection may move the object, so no use of `v` may be left that can
+    /// run after the call. Values live across another safepoint too are in
+    /// slots anyway. They stay as they are, and the call in the cold block gets
+    /// stack map entries for them like any other safepoint.
+    ///
+    /// Returns the values that need stack maps, if it changed the function.
+    fn move_site_spills_aside(
+        &mut self,
+        func: &mut Function,
+        stack_map_values: &EntitySet<ir::Value>,
+        pointer_type: ir::Type,
+    ) -> Option<EntitySet<ir::Value>> {
+        if !cold_sites_enabled() {
+            return None;
+        }
+        let mut sites = Vec::new();
+        let mut elsewhere: EntitySet<ir::Value> = EntitySet::new();
+        for (&inst, live) in self.liveness.safepoints.iter() {
+            if Self::is_site(func, inst) {
+                sites.push((inst, live.clone()));
+            } else {
+                elsewhere.extend(live.iter().copied());
+            }
+        }
+        for (_, live) in &mut sites {
+            live.retain(|v| !elsewhere.contains(*v));
+        }
+        sites.retain(|(_, live)| !live.is_empty());
+        if sites.is_empty() {
+            return None;
+        }
+        sites.sort_unstable_by_key(|(inst, _)| *inst);
+
+        // One variable per value.
+        let mut vars: HashMap<ir::Value, Variable> = HashMap::new();
+        let mut values = Vec::new();
+        for (_, live) in &sites {
+            for &v in live {
+                vars.entry(v).or_insert_with(|| {
+                    values.push(v);
+                    Variable::from_u32(u32::try_from(values.len() - 1).unwrap())
+                });
+            }
+        }
+
+        let mut ssa = SSABuilder::default();
+        for i in 0..values.len() {
+            ssa.mark_var_needs_stack_map(Variable::from_u32(u32::try_from(i).unwrap()));
+        }
+
+        // Split the blocks. The slots are used only within a cold block, so
+        // all of them can use the same ones.
+        let mut slots: Vec<(ir::Type, ir::StackSlot)> = Vec::new();
+        // Each cold block, and the branch to it. Not the branch's block: a
+        // later split of that block moves the branch to a new one.
+        let mut cold_blocks: HashMap<ir::Block, ir::Inst> = HashMap::new();
+        let mut reloads = Vec::new();
+        for (n, (site, live)) in sites.iter().enumerate() {
+            let block = func.layout.inst_block(*site).unwrap();
+            let srcloc = func.srcloc(*site);
+            let ir::InstructionData::Call { func_ref, .. } = func.dfg.insts[*site] else {
+                unreachable!()
+            };
+            let next = func.dfg.make_block();
+            let cold = func.dfg.make_block();
+            let after = func.layout.next_inst(*site).unwrap();
+            func.layout.split_block(next, after);
+            if func.layout.is_cold(block) {
+                func.layout.set_cold(next);
+            }
+            func.layout.insert_block_after(cold, next);
+            func.layout.set_cold(cold);
+            func.layout.remove_inst(*site);
+
+            let mut callee = func.dfg.ext_funcs[func_ref].clone();
+            callee.patchable = false;
+            let callee = func.import_function(callee);
+
+            let mut pos = FuncCursor::new(func).at_bottom(block).with_srcloc(srcloc);
+            let flag = pos.ins().patched_in(i64::try_from(n).unwrap());
+            let branch = pos.ins().brif(flag, cold, &[], next, &[]);
+
+            let mut pos = FuncCursor::new(func).at_bottom(cold).with_srcloc(srcloc);
+            let mut used = vec![false; slots.len()];
+            let mut places = Vec::new();
+            for &v in live {
+                let ty = pos.func.dfg.value_type(v);
+                let i = match (0..slots.len()).find(|&i| !used[i] && slots[i].0 == ty) {
+                    Some(i) => i,
+                    None => {
+                        let slot = pos.func.create_sized_stack_slot(ir::StackSlotData::new(
+                            ir::StackSlotKind::ExplicitSlot,
+                            ty.bytes(),
+                            ty.bytes().ilog2().try_into().unwrap(),
+                        ));
+                        slots.push((ty, slot));
+                        used.push(false);
+                        slots.len() - 1
+                    }
+                };
+                used[i] = true;
+                let slot = slots[i].1;
+                let mut flags = ir::MemFlagsData::trusted();
+                if let Some(make_alias_region) = &self.make_alias_region {
+                    if let Some(region) =
+                        make_alias_region(&mut pos.func.dfg.alias_regions, ty, slot, 0)
+                    {
+                        flags.set_alias_region(Some(region));
+                    }
+                }
+                let addr = pos.ins().stack_addr(pointer_type, slot, 0);
+                pos.ins().store(flags, v, addr, 0);
+                places.push((v, ty, slot, flags));
+            }
+            let call = pos.ins().call(callee, &[]);
+            for &(v, ty, slot, flags) in &places {
+                pos.func.dfg.append_user_stack_map_entry(
+                    call,
+                    ir::UserStackMapEntry { ty, slot, offset: 0 },
+                );
+                let addr = pos.ins().stack_addr(pointer_type, slot, 0);
+                let reload = pos.ins().load(ty, flags, addr, 0);
+                reloads.push((vars[&v], reload, cold));
+            }
+            pos.ins().jump(next, &[]);
+            cold_blocks.insert(cold, branch);
+        }
+
+        // Rebuild SSA form for the values, which now have several definitions.
+        let blocks: Vec<ir::Block> = func.layout.blocks().collect();
+        for &block in &blocks {
+            ssa.declare_block(block);
+        }
+        for &block in &blocks {
+            let Some(term) = func.layout.last_inst(block) else { continue };
+            let mut dests: SmallVec<[ir::Block; 4]> = func.dfg.insts[term]
+                .branch_destination(&func.dfg.jump_tables, &func.dfg.exception_tables)
+                .iter()
+                .map(|call| call.block(&func.dfg.value_lists))
+                .collect();
+            dests.sort_unstable();
+            dests.dedup();
+            for dest in dests {
+                ssa.declare_block_predecessor(dest, term);
+            }
+        }
+        let _ = ssa.seal_all_blocks(func);
+        for (i, &v) in values.iter().enumerate() {
+            let block = match func.dfg.value_def(v) {
+                ir::ValueDef::Result(inst, _) => func.layout.inst_block(inst).unwrap(),
+                ir::ValueDef::Param(block, _) => block,
+                ir::ValueDef::Union(..) => unreachable!("only the egraph pass makes unions"),
+            };
+            ssa.def_var(Variable::from_u32(u32::try_from(i).unwrap()), v, block);
+        }
+        for &(var, reload, cold) in &reloads {
+            ssa.def_var(var, reload, cold);
+        }
+        // A block has at most one definition of each variable, and only the
+        // cold blocks use a value before it: they store what the block that
+        // branches to them had.
+        let mut renamed: SmallVec<[(ir::Value, ir::Value); 8]> = SmallVec::new();
+        let mut operands: SmallVec<[ir::Value; 8]> = SmallVec::new();
+        for &block in &blocks {
+            let from = match cold_blocks.get(&block) {
+                Some(&branch) => func.layout.inst_block(branch).unwrap(),
+                None => block,
+            };
+            let mut next_inst = func.layout.first_inst(block);
+            while let Some(inst) = next_inst {
+                operands.clear();
+                operands.extend(func.dfg.inst_values(inst));
+                renamed.clear();
+                for &operand in &operands {
+                    let v = func.dfg.resolve_aliases(operand);
+                    if let Some(&var) = vars.get(&v) {
+                        let ty = func.dfg.value_type(v);
+                        let (new, _) = ssa.use_var(func, var, ty, from);
+                        renamed.push((v, new));
+                    }
+                }
+                if renamed.iter().any(|(v, new)| v != new) {
+                    // `use_var` may have added arguments to this very branch,
+                    // so read its operands again. An added argument is what
+                    // its variable has at the end of this block, which is also
+                    // what `renamed` gives for it.
+                    operands.clear();
+                    operands.extend(func.dfg.inst_values(inst));
+                    for operand in &mut operands {
+                        let v = func.dfg.resolve_aliases(*operand);
+                        if let Some(&(_, new)) = renamed.iter().find(|(old, _)| *old == v) {
+                            *operand = new;
+                        }
+                    }
+                    func.dfg
+                        .overwrite_inst_values(inst, operands.iter().copied());
+                }
+                next_inst = func.layout.next_inst(inst);
+            }
+        }
+
+        let mut result = stack_map_values.clone();
+        result.extend(
+            ssa.stack_map_values()
+                .iter()
+                .map(|v| func.dfg.resolve_aliases(v)),
+        );
+        Some(result)
     }
 
     /// Spill this value to a stack slot if it has been declared that it must be
@@ -3708,6 +3967,136 @@ block0:
     v2 = load.i32 notrap aligned region0 v1
     call fn0(v2)
     return
+}
+            "#
+        );
+    }
+
+    /// A function with two patchable sites in its only block, both crossed by
+    /// its parameter. `reversed`: the first site has the higher instruction
+    /// number, so it is split off after the second.
+    fn two_sites_in_a_block(reversed: bool) -> Function {
+        let mut sig = Signature::new(CallConv::SystemV);
+        sig.params.push(AbiParam::new(ir::types::I32));
+        sig.returns.push(AbiParam::new(ir::types::I32));
+        let mut fn_ctx = FunctionBuilderContext::new();
+        let mut func = Function::with_name_signature(ir::UserFuncName::testcase("sample"), sig);
+        let mut builder = FunctionBuilder::new(&mut func, &mut fn_ctx);
+        let name = builder
+            .func
+            .declare_imported_user_function(ir::UserExternalName {
+                namespace: 0,
+                index: 0,
+            });
+        let signature = builder
+            .func
+            .import_signature(Signature::new(CallConv::PreserveAll));
+        let site = builder.import_function(ir::ExtFuncData {
+            name: ir::ExternalName::user(name),
+            signature,
+            colocated: true,
+            patchable: true,
+        });
+
+        let block0 = builder.create_block();
+        builder.append_block_params_for_function_params(block0);
+        builder.switch_to_block(block0);
+        let a = builder.func.dfg.block_params(block0)[0];
+        builder.declare_value_needs_stack_map(a);
+        let call = builder.ins().call(site, &[]);
+        if reversed {
+            FuncCursor::new(builder.func).at_inst(call).ins().call(site, &[]);
+        } else {
+            builder.ins().call(site, &[]);
+        }
+        builder.ins().return_(&[a]);
+        builder.seal_all_blocks();
+        builder.finalize(systemv_frontend_config());
+        func
+    }
+
+    #[test]
+    fn patchable_sites_spill_in_cold_blocks() {
+        assert_eq_output!(
+            two_sites_in_a_block(false).display().to_string(),
+            r#"
+function %sample(i32) -> i32 system_v {
+    ss0 = explicit_slot 4, align = 4
+    sig0 = () preserve_all
+    fn0 = colocated patchable u0:0 sig0
+    fn1 = colocated u0:0 sig0
+    fn2 = colocated u0:0 sig0
+
+block0(v0: i32):
+    v1 = patched_in 0
+    brif v1, block2, block1(v0)  ; v1 = 0
+
+block1(v10: i32):
+    v5 = patched_in 1
+    brif v5, block4, block3(v10)  ; v5 = 1
+
+block3(v9: i32):
+    return v9
+
+block4 cold:
+    v6 = stack_addr.i64 ss0
+    store.i32 notrap aligned v10, v6
+    call fn2(), stack_map=[i32 @ ss0+0]
+    v7 = stack_addr.i64 ss0
+    v8 = load.i32 notrap aligned v7
+    jump block3(v8)
+
+block2 cold:
+    v2 = stack_addr.i64 ss0
+    store.i32 notrap aligned v0, v2
+    call fn1(), stack_map=[i32 @ ss0+0]
+    v3 = stack_addr.i64 ss0
+    v4 = load.i32 notrap aligned v3
+    jump block1(v4)
+}
+            "#
+        );
+    }
+
+    // The second site's cold block must store what the first site reloaded.
+    #[test]
+    fn patchable_sites_split_out_of_order() {
+        assert_eq_output!(
+            two_sites_in_a_block(true).display().to_string(),
+            r#"
+function %sample(i32) -> i32 system_v {
+    ss0 = explicit_slot 4, align = 4
+    sig0 = () preserve_all
+    fn0 = colocated patchable u0:0 sig0
+    fn1 = colocated u0:0 sig0
+    fn2 = colocated u0:0 sig0
+
+block0(v0: i32):
+    v5 = patched_in 1
+    brif v5, block4, block3(v0)  ; v5 = 1
+
+block3(v10: i32):
+    v1 = patched_in 0
+    brif v1, block2, block1(v10)  ; v1 = 0
+
+block4 cold:
+    v6 = stack_addr.i64 ss0
+    store.i32 notrap aligned v0, v6
+    call fn2(), stack_map=[i32 @ ss0+0]
+    v7 = stack_addr.i64 ss0
+    v8 = load.i32 notrap aligned v7
+    jump block3(v8)
+
+block1(v9: i32):
+    return v9
+
+block2 cold:
+    v2 = stack_addr.i64 ss0
+    store.i32 notrap aligned v10, v2
+    call fn1(), stack_map=[i32 @ ss0+0]
+    v3 = stack_addr.i64 ss0
+    v4 = load.i32 notrap aligned v3
+    jump block1(v4)
 }
             "#
         );
