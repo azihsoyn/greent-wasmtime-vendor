@@ -426,6 +426,17 @@ pub trait ABIMachineSpec {
     /// Generate a load from the stack.
     fn gen_load_stack(mem: StackAMode, into_reg: Writable<Reg>, ty: Type) -> Self::I;
 
+    /// greent patch: one instruction that stores the integer registers `lo`
+    /// and `hi` to the slots at `off` and `off + 8`, if the target has one.
+    fn gen_stack_pair(
+        _off: i64,
+        _lo: Reg,
+        _hi: Reg,
+        _frame_layout: &FrameLayout,
+    ) -> Option<Self::I> {
+        None
+    }
+
     /// Generate a store to the stack.
     fn gen_store_stack(mem: StackAMode, from_reg: Reg, ty: Type) -> Self::I;
 
@@ -2665,6 +2676,24 @@ impl<M: ABIMachineSpec> Callee<M> {
 
         let from = StackAMode::Slot(sp_off);
         <M>::gen_load_stack(from, to_reg.map(Reg::from), ty)
+    }
+
+    /// greent patch: one instruction for two spills of integer registers in
+    /// adjacent slots, if the target has one.
+    pub fn gen_spill_pair(
+        &self,
+        a: (SpillSlot, RealReg),
+        b: (SpillSlot, RealReg),
+    ) -> Option<M::I> {
+        if a.1.class() != RegClass::Int || b.1.class() != RegClass::Int {
+            return None;
+        }
+        let (lo, hi) = if a.0.index() < b.0.index() { (a, b) } else { (b, a) };
+        let off = self.get_spillslot_offset(lo.0);
+        if self.get_spillslot_offset(hi.0) != off + 8 {
+            return None;
+        }
+        M::gen_stack_pair(off, lo.1.into(), hi.1.into(), self.frame_layout())
     }
 
     /// Provide metadata to be emitted alongside machine code.

@@ -24,11 +24,11 @@ use crate::ranges::Ranges;
 use crate::timing;
 use crate::trace;
 use crate::{LabelValueLoc, ValueLocRange};
-use super::slot_copies::{SlotCopies, reload_copy_enabled};
+use super::slot_copies::{SlotCopies, pair_spills_enabled, reload_copy_enabled};
 use crate::{machinst::*, trace_log_enabled};
 use regalloc2::{
     Edit, Function as RegallocFunction, InstOrEdit, InstPosition, InstRange, Operand,
-    OperandConstraint, OperandKind, OperandPos, PRegSet, ProgPoint, RegClass,
+    OperandConstraint, OperandKind, OperandPos, PReg, PRegSet, ProgPoint, RegClass,
 };
 
 use crate::HashMap;
@@ -1088,6 +1088,11 @@ impl<I: VCodeInst> VCode<I> {
 
         let mut slot_copies = SlotCopies::default();
         let reload_copy = reload_copy_enabled();
+        let pair_spills = pair_spills_enabled();
+        // Edits already emitted as the second half of a pair.
+        let mut paired: SmallVec<[usize; 8]> = SmallVec::new();
+        // Pairs that a later spill emits: its index and the instruction.
+        let mut sunk: SmallVec<[(usize, I); 4]> = SmallVec::new();
 
         for &block in final_order.iter() {
             trace!("emitting block {:?}", block);
@@ -1229,7 +1234,11 @@ impl<I: VCodeInst> VCode<I> {
                 do_aux_emit(&block_start, &mut disasm, &mut buffer, &mut state);
             }
 
-            for inst_or_edit in regalloc.block_insts_and_edits(&self, block) {
+            let items: Vec<InstOrEdit<'_>> =
+                regalloc.block_insts_and_edits(&self, block).collect();
+            paired.clear();
+            debug_assert!(sunk.is_empty());
+            for (k, inst_or_edit) in items.iter().cloned().enumerate() {
                 match inst_or_edit {
                     InstOrEdit::Inst(iix) => {
                         if !self.debug_value_labels.is_empty() {
@@ -1493,9 +1502,40 @@ impl<I: VCodeInst> VCode<I> {
                                 let to = to.as_stack().unwrap();
                                 let size = self.abi.get_spillslot_size(from.class()) as usize;
                                 slot_copies.spill(from, to, size);
-                                let from_rreg = RealReg::from(from);
-                                let spill = self.abi.gen_spill(to, from_rreg);
-                                do_aux_emit(&spill, &mut disasm, &mut buffer, &mut state);
+                                // greent patch: store with a later spill of
+                                // the adjacent slot as one instruction.
+                                // Either this spill moves down to the later
+                                // one, or the later one moves up to here.
+                                let pair_at = |sink: bool| {
+                                    self.pair_partner(regalloc, &items, k, sink, to, from, &paired)
+                                        .and_then(|(j, slot, reg)| {
+                                            self.abi
+                                                .gen_spill_pair((to, from.into()), (slot, reg.into()))
+                                                .map(|inst| (j, slot, reg, inst))
+                                        })
+                                };
+                                let mut done = false;
+                                if let Some(i) = sunk.iter().position(|s| s.0 == k) {
+                                    let (_, inst) = sunk.swap_remove(i);
+                                    do_aux_emit(&inst, &mut disasm, &mut buffer, &mut state);
+                                    done = true;
+                                } else if pair_spills && !paired.contains(&k) {
+                                    if let Some((j, _, _, inst)) = pair_at(true) {
+                                        sunk.push((j, inst));
+                                        paired.push(j);
+                                        done = true;
+                                    } else if let Some((j, slot, reg, inst)) = pair_at(false) {
+                                        do_aux_emit(&inst, &mut disasm, &mut buffer, &mut state);
+                                        slot_copies.spill(reg, slot, size);
+                                        paired.push(j);
+                                        done = true;
+                                    }
+                                }
+                                if !done && !paired.contains(&k) {
+                                    let from_rreg = RealReg::from(from);
+                                    let spill = self.abi.gen_spill(to, from_rreg);
+                                    do_aux_emit(&spill, &mut disasm, &mut buffer, &mut state);
+                                }
                             }
                             (None, Some(to)) => {
                                 // Load from spillslot to register.
@@ -1658,6 +1698,88 @@ impl<I: VCodeInst> VCode<I> {
 
             next_offset = inst_offset;
         }
+    }
+
+    /// greent patch: a later edit in `items` that spills an integer register
+    /// to a slot next to `slot`, where edit `k` spills `reg` to `slot`, and
+    /// nothing in between is a call or a safepoint. Either the later spill can
+    /// move up to `k`: nothing in between touches its register or its slot.
+    /// Or, with `sink`, the spill at `k` can move down to the later one:
+    /// nothing in between writes `reg` or touches `slot`. Returns its index,
+    /// slot and register.
+    fn pair_partner(
+        &self,
+        regalloc: &regalloc2::Output,
+        items: &[InstOrEdit<'_>],
+        k: usize,
+        sink: bool,
+        slot: SpillSlot,
+        reg: PReg,
+        taken: &[usize],
+    ) -> Option<(usize, SpillSlot, PReg)> {
+        const WINDOW: usize = 8;
+        // A single load of one half of a pair store, soon after it, waits for
+        // the store instead of taking its value. Near the end of a block the
+        // load may be in the block after.
+        const STORE_FORWARD: usize = 24;
+        if reg.class() != RegClass::Int {
+            return None;
+        }
+        let end = items.len().min(k + 1 + WINDOW);
+        for j in k + 1..end {
+            let InstOrEdit::Edit(Edit::Move { from, to }) = &items[j] else {
+                continue;
+            };
+            if taken.contains(&j) {
+                continue;
+            }
+            let (Some(r2), Some(s2)) = (from.as_reg(), to.as_stack()) else {
+                continue;
+            };
+            let adjacent = s2.index() + 1 == slot.index() || slot.index() + 1 == s2.index();
+            if r2.class() != RegClass::Int || !adjacent {
+                continue;
+            }
+            // The register and slot whose store moves.
+            let (mr, ms) = if sink { (reg, slot) } else { (r2, s2) };
+            let clear = items[k + 1..j].iter().all(|item| match item {
+                InstOrEdit::Inst(iix) => {
+                    let inst = &self.insts[iix.index()];
+                    !inst.is_safepoint()
+                        && inst.is_term() == MachTerminator::None
+                        && !self.clobbers.contains_key(iix)
+                        && self
+                            .inst_operands(*iix)
+                            .iter()
+                            .zip(regalloc.inst_allocs(*iix))
+                            .all(|(op, a)| {
+                                a.as_stack().is_none()
+                                    && (a.as_reg() != Some(mr)
+                                        || (sink && op.kind() == OperandKind::Use))
+                            })
+                }
+                InstOrEdit::Edit(Edit::Move { from, to }) => {
+                    to.as_reg() != Some(mr)
+                        && (sink || from.as_reg() != Some(mr))
+                        && from.as_stack() != Some(ms)
+                        && to.as_stack() != Some(ms)
+                }
+            });
+            let reloaded_soon = |s: SpillSlot| {
+                items[k + 1..items.len().min(j + 1 + STORE_FORWARD)].iter().any(|item| {
+                    matches!(item, InstOrEdit::Edit(Edit::Move { from, to })
+                        if to.is_reg() && from.as_stack() == Some(s))
+                })
+            };
+            if clear
+                && j + STORE_FORWARD < items.len()
+                && !reloaded_soon(slot)
+                && !reloaded_soon(s2)
+            {
+                return Some((j, s2, r2));
+            }
+        }
+        None
     }
 
     fn compute_value_labels_ranges(
