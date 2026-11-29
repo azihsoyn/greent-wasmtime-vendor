@@ -352,6 +352,7 @@ impl Metadata<'_> {
             // engine configured either way.
             branch_hinting: _,
             pinned_store_context,
+            async_preemption,
         } = self.tunables;
 
         Self::check_collector(collector, other.collector)?;
@@ -391,6 +392,7 @@ impl Metadata<'_> {
             other.pinned_store_context,
             "pinned store context",
         )?;
+        Self::check_bool(async_preemption, other.async_preemption, "async preemption")?;
         Self::check_bool(memory_may_move, other.memory_may_move, "memory may move")?;
         Self::check_bool(
             guard_before_linear_memory,

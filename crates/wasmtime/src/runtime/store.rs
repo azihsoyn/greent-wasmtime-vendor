@@ -2393,18 +2393,31 @@ impl StoreOpaque {
     ///
     /// Only for code called from wasm, which runs on that store's behalf.
     pub(crate) unsafe fn running_pinned_store() -> Option<NonNull<dyn VMStore>> {
+        // SAFETY: per this function's contract.
+        let opaque = unsafe { Self::running_store()? };
+        // SAFETY: the activation's store outlives this call.
+        let opaque = unsafe { opaque.as_ref() };
+        if !opaque.engine().tunables().pinned_store_context {
+            return None;
+        }
+        Some(opaque.traitobj())
+    }
+
+    /// greent patch: the store of the innermost wasm activation on this
+    /// thread, in any mode.
+    ///
+    /// # Safety
+    ///
+    /// Only for code called from (or interrupting) wasm, which runs on that
+    /// store's behalf.
+    pub(crate) unsafe fn running_store() -> Option<NonNull<StoreOpaque>> {
         let ctx = crate::runtime::vm::tls::with(|state| state.map(|s| s.vm_store_context.get()))?;
-        // SAFETY: every `VMStoreContext` lives in a `StoreOpaque`, and the
-        // activation's store outlives it.
+        // SAFETY: every `VMStoreContext` lives in a `StoreOpaque`.
         unsafe {
-            let opaque = ctx
-                .byte_sub(core::mem::offset_of!(StoreOpaque, vm_store_context))
-                .cast::<StoreOpaque>();
-            let opaque = opaque.as_ref();
-            if !opaque.engine().tunables().pinned_store_context {
-                return None;
-            }
-            Some(opaque.traitobj())
+            Some(
+                ctx.byte_sub(core::mem::offset_of!(StoreOpaque, vm_store_context))
+                    .cast::<StoreOpaque>(),
+            )
         }
     }
 

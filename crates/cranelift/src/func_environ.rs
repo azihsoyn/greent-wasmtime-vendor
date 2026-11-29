@@ -856,6 +856,10 @@ impl<'module_environment> FuncEnvironment<'module_environment> {
     }
 
     fn epoch_function_entry(&mut self, builder: &mut FunctionBuilder<'_>) {
+        // greent patch: a signal stops the wasm instead (`async_preemption`).
+        if self.tunables.async_preemption {
+            return;
+        }
         debug_assert!(self.epoch_deadline_var.is_reserved_value());
         self.epoch_deadline_var = builder.declare_var(ir::types::I64);
         // Let epoch_check_full load the current deadline and call def_var
@@ -943,6 +947,9 @@ impl<'module_environment> FuncEnvironment<'module_environment> {
     }
 
     fn epoch_check(&mut self, builder: &mut FunctionBuilder<'_>) {
+        if self.tunables.async_preemption {
+            return;
+        }
         let continuation_block = builder.create_block();
 
         // Load new epoch and check against the cached deadline.
