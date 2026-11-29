@@ -84,9 +84,9 @@ pub struct GcStore {
     /// greent patch: the allocatable bytes at the last collection.
     pub capacity_at_last_gc: usize,
 
-    /// greent patch: the last collection this store asked for of its shared
-    /// heap was another store's, which it only waited for: others may have
-    /// filled the heap again before this store retried its allocation.
+    /// greent patch: the last collection of this store's shared heap was
+    /// another store's, which it only waited for: others may have filled the
+    /// heap again before this store retried its allocation.
     pub waited_for_shared_collection: bool,
 
     /// An allocation counter that triggers GC when it reaches zero.
