@@ -1120,7 +1120,8 @@ unsafe impl WasmTy for Rooted<ArrayRef> {
         _nullable: bool,
         ty: &HeapType,
     ) -> Result<()> {
-        match ty {
+        match &ty.unshared() {
+            HeapType::Shared(_) => unreachable!("unshared() is never Shared"),
             HeapType::Any | HeapType::Eq | HeapType::Array => Ok(()),
             HeapType::ConcreteArray(ty) => self.ensure_matches_ty(store, ty),
 
@@ -1219,7 +1220,8 @@ unsafe impl WasmTy for OwnedRooted<ArrayRef> {
         _: bool,
         ty: &HeapType,
     ) -> Result<()> {
-        match ty {
+        match &ty.unshared() {
+            HeapType::Shared(_) => unreachable!("unshared() is never Shared"),
             HeapType::Any | HeapType::Eq | HeapType::Array => Ok(()),
             HeapType::ConcreteArray(ty) => self.ensure_matches_ty(store, ty),
 

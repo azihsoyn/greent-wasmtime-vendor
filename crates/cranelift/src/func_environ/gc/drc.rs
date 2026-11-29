@@ -477,7 +477,7 @@ impl GcCompiler for DrcCompiler {
         // Special case for references to uninhabited bottom types: the
         // reference must either be nullable and we can just eagerly return
         // null, or we are in dynamically unreachable code and should just trap.
-        if let WasmHeapType::None = ty.heap_type {
+        if let WasmHeapType::None = ty.heap_type.unshared() {
             let null = builder.ins().iconst(reference_type, 0);
 
             // If the `flags` can trap, then we need to do an actual load. We
@@ -506,7 +506,7 @@ impl GcCompiler for DrcCompiler {
         };
 
         // Special case for `i31` references: they don't need barriers.
-        if let WasmHeapType::I31 = ty.heap_type {
+        if let WasmHeapType::I31 = ty.heap_type.unshared() {
             return unbarriered_load_gc_ref(builder, ty.heap_type, src, flags);
         }
 
@@ -666,7 +666,7 @@ impl DrcCompiler {
         // Special case for references to uninhabited bottom types: either the
         // reference is nullable and we can just eagerly store null into `dst`
         // or we are in unreachable code and should just trap.
-        if let WasmHeapType::None = ty.heap_type {
+        if let WasmHeapType::None = ty.heap_type.unshared() {
             if ty.nullable {
                 let null = builder.ins().iconst(ref_ty, 0);
                 builder.ins().store(flags, null, dst, 0);
@@ -681,7 +681,7 @@ impl DrcCompiler {
         };
 
         // Special case for `i31` references: they don't need barriers.
-        if let WasmHeapType::I31 = ty.heap_type {
+        if let WasmHeapType::I31 = ty.heap_type.unshared() {
             return unbarriered_store_gc_ref(builder, ty.heap_type, dst, new_val, flags);
         }
 
@@ -871,7 +871,7 @@ impl DrcCompiler {
 
         // Special case for references to uninhabited bottom types: see
         // `write_initialized_gc_reference` for details.
-        if let WasmHeapType::None = ty.heap_type {
+        if let WasmHeapType::None = ty.heap_type.unshared() {
             if ty.nullable {
                 let null = builder.ins().iconst(ref_ty, 0);
                 builder.ins().store(flags, null, dst, 0);
@@ -883,7 +883,7 @@ impl DrcCompiler {
         };
 
         // Special case for `i31ref`s: no need for any barriers.
-        if let WasmHeapType::I31 = ty.heap_type {
+        if let WasmHeapType::I31 = ty.heap_type.unshared() {
             return unbarriered_store_gc_ref(builder, ty.heap_type, dst, new_val, flags);
         }
 

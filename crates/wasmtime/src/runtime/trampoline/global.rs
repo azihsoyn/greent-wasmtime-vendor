@@ -23,6 +23,7 @@ pub fn generate_global_export(
             Mutability::Const => false,
             Mutability::Var => true,
         },
+        shared: ty.is_shared(),
     };
     let ctx = StoreBox::new(VMHostGlobalContext {
         ty: global,
