@@ -1547,6 +1547,14 @@
 (rule 10 (lower (band (fits_in_64 (ty_scalar_float ty)) (bnot _ y) x))
       (bic_vec x y (float_vector_size_in_64 ty)))
 
+;; greent patch (on unless `GREENT_CRANELIFT_MASK_MOV=0`): the low 32 bits as `mov wd, wn`,
+;; which many cores do by renaming the register, instead of `and`.
+(rule 9 (lower (band $I64 x (u64_from_iconst 0xffff_ffff)))
+      (if-let true (mask_mov_enabled))
+      (extend x false 32 64))
+(decl pure mask_mov_enabled () bool)
+(extern constructor mask_mov_enabled mask_mov_enabled)
+
 ;; greent patch (on unless `GREENT_CRANELIFT_MASK32=0`): a shift and a mask in
 ;; one instruction. The low 32 bits of a 64-bit value shifted left are a 32-bit
 ;; shift, and the low bits of a value shifted right are a bitfield extract.
