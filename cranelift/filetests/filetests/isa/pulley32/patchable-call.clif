@@ -89,9 +89,9 @@ block2(v1: i32):
 ;   push_frame_save 144, {x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, sp, spilltmp0}
 ; block0:
 ;   xstore64 Slot(0), x0 // flags =  notrap aligned
-;   x1 = xload64 Slot(0) // flags = notrap aligned
-;   x2 = xload64 Slot(0) // flags = notrap aligned
-;   x3 = xload64 Slot(0) // flags = notrap aligned
+;   xmov x1, x0
+;   xmov x2, x1
+;   xmov x3, x2
 ;   call CallInfo { dest: PulleyCall { name: TestCase(%f), args: [] }, uses: [CallArgPair { vreg: p0i, preg: p0i }, CallArgPair { vreg: p1i, preg: p1i }, CallArgPair { vreg: p2i, preg: p2i }, CallArgPair { vreg: p3i, preg: p3i }], defs: [CallRetPair { vreg: Writable { reg: p0i }, location: Reg(p0i, types::I32) }, CallRetPair { vreg: Writable { reg: p1i }, location: Reg(p1i, types::I32) }], clobbers: PRegSet { bits: [4294967292, 4294967295, 4294967295, 0] }, callee_conv: PreserveAll, caller_conv: SystemV, callee_pop_size: 0, try_call_info: Some(TryCallInfo { continuation: MachLabel(1), exception_handlers: [Default(MachLabel(2))] }), patchable: true }; jump MachLabel(1); catch [default: MachLabel(2)]
 ; block1:
 ;   x0 = xload64 Slot(0) // flags = notrap aligned
@@ -105,10 +105,10 @@ block2(v1: i32):
 ; Disassembled:
 ; push_frame_save 144, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, sp, spilltmp0
 ; xstore64le_o32 sp, 0, x0
-; xload64le_o32 x1, sp, 0
-; xload64le_o32 x2, sp, 0
-; xload64le_o32 x3, sp, 0
-; call 0x1    // target = 0x22
+; xmov x1, x0
+; xmov x2, x1
+; xmov x3, x2
+; call 0x1    // target = 0x16
 ; xload64le_o32 x0, sp, 0
 ; pop_frame_restore 144, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, sp, spilltmp0
 ; ret

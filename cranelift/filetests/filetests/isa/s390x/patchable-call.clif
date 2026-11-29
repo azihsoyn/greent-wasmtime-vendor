@@ -115,9 +115,9 @@ block2(v1: i64):
 ;   std %f15, 224(%r15)
 ; block0:
 ;   stg %r2, 160(%r15)
-;   lg %r3, 160(%r15)
-;   lg %r4, 160(%r15)
-;   lg %r5, 160(%r15)
+;   lgr %r3, %r2
+;   lgr %r4, %r3
+;   lgr %r5, %r4
 ;   brasl %r14, %f; jg MachLabel(1); catch [default: MachLabel(2)]
 ; block1:
 ;   lg %r2, 160(%r15)
@@ -158,11 +158,11 @@ block2(v1: i64):
 ;   std %f15, 0xe0(%r15)
 ; block1: ; offset 0x2a
 ;   stg %r2, 0xa0(%r15)
-;   lg %r3, 0xa0(%r15)
-;   lg %r4, 0xa0(%r15)
-;   lg %r5, 0xa0(%r15)
-;   brasl %r14, 0x42 ; reloc_external PLTRel32Dbl %f 2 ; patchable call: NOP out last 6 bytes
-; block2: ; offset 0x48
+;   lgr %r3, %r2
+;   lgr %r4, %r3
+;   lgr %r5, %r4
+;   brasl %r14, 0x3c ; reloc_external PLTRel32Dbl %f 2 ; patchable call: NOP out last 6 bytes
+; block2: ; offset 0x42
 ;   lg %r2, 0xa0(%r15)
 ;   ld %f8, 0xa8(%r15)
 ;   ld %f9, 0xb0(%r15)
@@ -174,7 +174,7 @@ block2(v1: i64):
 ;   ld %f15, 0xe0(%r15)
 ;   lmg %r6, %r15, 0x118(%r15)
 ;   br %r14
-; block3: ; offset 0x76
+; block3: ; offset 0x70
 ;   lgr %r2, %r6
 ;   ld %f8, 0xa8(%r15)
 ;   ld %f9, 0xb0(%r15)
