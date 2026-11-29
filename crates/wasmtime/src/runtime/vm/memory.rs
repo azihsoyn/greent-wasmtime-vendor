@@ -365,7 +365,7 @@ impl Memory {
     ) -> Result<Option<usize>, Error> {
         let result = match self {
             Memory::Local(mem) => mem.grow(delta_pages, limiter).await?,
-            Memory::Shared(mem) => mem.grow(delta_pages)?,
+            Memory::Shared(mem) => mem.grow_limited(delta_pages, limiter).await?,
         };
         match result {
             Some((old, _new)) => Ok(Some(old)),
