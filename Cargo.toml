@@ -249,6 +249,8 @@ check-cfg = [
   'cfg(pulley_assume_llvm_makes_tail_calls)',
   'cfg(pulley_disable_interp_simd)',
   'cfg(arc_try_new)',
+  # greent patch: ThreadSanitizer fiber annotations (crates/fiber/src/unix.rs).
+  'cfg(greent_tsan)',
 
   # Activated by `cargo fuzz` when building for fuzzing.
   'cfg(fuzzing)',

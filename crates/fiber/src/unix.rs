@@ -244,6 +244,8 @@ where
         let initial = inner.take_resume::<A, B, C>();
         let mut inner =
             super::Suspend::<A, B, C>::execute(inner, initial, Box::from_raw(arg0.cast::<F>()));
+        #[cfg(greent_tsan)]
+        tsan::leave(inner.top_of_stack);
         asan::fiber_exit(&mut inner.previous);
         inner.top_of_stack
     }
@@ -276,7 +278,18 @@ impl Fiber {
             let addr = stack.top().unwrap().cast::<usize>().offset(-1);
             addr.write(result as *const _ as usize);
 
+            #[cfg(greent_tsan)]
+            tsan::enter(stack.top().unwrap());
             asan::fiber_switch(stack.top().unwrap(), &mut asan::PreviousStack::new(stack));
+            #[cfg(greent_tsan)]
+            {
+                let r = result.replace(RunResult::Executing);
+                let finished = !matches!(r, RunResult::Yield(_));
+                result.set(r);
+                if finished {
+                    tsan::finished(stack.top().unwrap());
+                }
+            }
 
             // null this out to help catch use-after-free
             addr.write(0);
@@ -300,6 +313,8 @@ impl Suspend {
             // Calculate 0xAff8 and then write to it
             (*self.result_location::<A, B, C>()).set(result);
 
+            #[cfg(greent_tsan)]
+            tsan::leave(self.top_of_stack);
             asan::fiber_switch(self.top_of_stack, &mut self.previous);
 
             self.take_resume::<A, B, C>()
@@ -321,6 +336,8 @@ impl Suspend {
             (*(cell as *const Cell<RunResult<A, B, C>>)).set(RunResult::Resuming(val));
             to_slot.write(cell);
             my_slot.write(0);
+            #[cfg(greent_tsan)]
+            tsan::handoff(self.top_of_stack, to_top);
             wasmtime_fiber_handoff(self.top_of_stack, to_top);
             self.take_resume::<A, B, C>()
         }
@@ -566,3 +583,70 @@ mod asan_disabled {
 
 #[cfg(not(asan))]
 use asan_disabled as asan;
+
+/// greent patch: tells ThreadSanitizer about fiber switches (build with
+/// `RUSTFLAGS="-Zsanitizer=thread --cfg greent_tsan"`); without it, TSan
+/// unwinds into the wrong stack and crashes. A fiber is known by its stack top;
+/// its resumer is recorded on every resume, as fibers move between threads.
+#[cfg(greent_tsan)]
+mod tsan {
+    use core::ffi::c_void;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    unsafe extern "C" {
+        fn __tsan_get_current_fiber() -> *mut c_void;
+        fn __tsan_create_fiber(flags: u32) -> *mut c_void;
+        fn __tsan_destroy_fiber(fiber: *mut c_void);
+        fn __tsan_switch_to_fiber(fiber: *mut c_void, flags: u32);
+    }
+
+    /// Stack top -> (the fiber's TSan fiber, its resumer's TSan fiber).
+    static FIBERS: Mutex<Option<HashMap<usize, (usize, usize)>>> = Mutex::new(None);
+
+    fn with<R>(f: impl FnOnce(&mut HashMap<usize, (usize, usize)>) -> R) -> R {
+        f(FIBERS.lock().unwrap().get_or_insert_with(HashMap::new))
+    }
+
+    /// The resumer switches into the fiber whose stack top is `top`.
+    pub unsafe fn enter(top: *mut u8) {
+        unsafe {
+            let resumer = __tsan_get_current_fiber() as usize;
+            let fiber = with(|m| {
+                let e = m.entry(top as usize).or_insert_with(|| (__tsan_create_fiber(0) as usize, 0));
+                e.1 = resumer;
+                e.0
+            });
+            __tsan_switch_to_fiber(fiber as *mut c_void, 0);
+        }
+    }
+
+    /// The fiber at `top` switches back to its resumer.
+    pub unsafe fn leave(top: *mut u8) {
+        unsafe {
+            let resumer = with(|m| m[&(top as usize)].1);
+            __tsan_switch_to_fiber(resumer as *mut c_void, 0);
+        }
+    }
+
+    /// The fiber at `from` hands its resumer to the fiber at `to` and
+    /// switches to it.
+    pub unsafe fn handoff(from: *mut u8, to: *mut u8) {
+        unsafe {
+            let fiber = with(|m| {
+                let resumer = m[&(from as usize)].1;
+                let e = m.entry(to as usize).or_insert_with(|| (__tsan_create_fiber(0) as usize, 0));
+                e.1 = resumer;
+                e.0
+            });
+            __tsan_switch_to_fiber(fiber as *mut c_void, 0);
+        }
+    }
+
+    /// The fiber at `top` returned; its stack may host another fiber next.
+    pub unsafe fn finished(top: *mut u8) {
+        if let Some((fiber, _)) = with(|m| m.remove(&(top as usize))) {
+            unsafe { __tsan_destroy_fiber(fiber as *mut c_void) };
+        }
+    }
+}
