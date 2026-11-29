@@ -107,6 +107,81 @@ fn emit_reloc(sink: &mut MachBuffer<Inst>, kind: Reloc, name: &ExternalName, add
     sink.add_reloc(kind, name, addend);
 }
 
+/// Emits a `JmpTableSeq`. greent patch: with `share`, it uses the table already
+/// bound at `table` and emits none; otherwise it emits the table inline, binds
+/// `table` at its start and returns its offset.
+pub(crate) fn emit_jump_table_seq(
+    inst: &Inst,
+    table: MachLabel,
+    share: bool,
+    sink: &mut MachBuffers<Inst>,
+    info: &EmitInfo,
+    state: &mut EmitState,
+) -> Option<CodeOffset> {
+    let &Inst::JmpTableSeq {
+        idx,
+        tmp1,
+        tmp2,
+        ref targets,
+        ref default_target,
+    } = inst
+    else {
+        unreachable!()
+    };
+
+    // We generate the following sequence. Note that the only read of %idx is before the
+    // write to %tmp2, so regalloc may use the same register for both; fix x64/inst/mod.rs
+    // if you change this.
+    // lea start_of_jump_table_offset(%rip), %tmp1
+    // movslq [%tmp1, %idx, 4], %tmp2 ;; shift of 2, viz. multiply index by 4
+    // addq %tmp2, %tmp1
+    // j *%tmp1
+    // $start_of_jump_table:
+    // -- jump table entries
+
+    // Load base address of jump table.
+    asm::inst::leaq_rm::new(tmp1, Amode::rip_relative(table)).emit(sink, info, state);
+
+    // Load value out of the jump table. It's a relative offset to the target block, so it
+    // might be negative; use a sign-extension.
+    let inst = Inst::movsx_rm_r(
+        ExtMode::LQ,
+        RegMem::mem(Amode::imm_reg_reg_shift(
+            0,
+            Gpr::unwrap_new(tmp1.to_reg()),
+            Gpr::unwrap_new(idx),
+            2,
+        )),
+        tmp2,
+    );
+    inst.emit(sink, info, state);
+
+    // Add base of jump table to jump-table-sourced block offset.
+    asm::inst::addq_rm::new(tmp1, tmp2).emit(sink, info, state);
+
+    // Branch to computed address.
+    asm::inst::jmpq_m::new(tmp1.to_reg()).emit(sink, info, state);
+
+    if share {
+        return None;
+    }
+
+    // Emit jump table (table of 32-bit offsets).
+    sink.bind_label(table, state.ctrl_plane_mut());
+    let jt_off = sink.cur_offset();
+    for &target in targets.iter().chain(core::iter::once(default_target)) {
+        let word_off = sink.cur_offset();
+        // off_into_table is an addend here embedded in the label to be later patched at
+        // the end of codegen. The offset is initially relative to this jump table entry;
+        // with the extra addend, it'll be relative to the jump table's start, after
+        // patching.
+        let off_into_table = word_off - jt_off;
+        sink.use_label_at_offset(word_off, target, LabelUse::PCRel32);
+        sink.put4(off_into_table);
+    }
+    Some(jt_off)
+}
+
 /// The top-level emit function.
 ///
 /// Important!  Do not add improved (shortened) encoding cases to existing
@@ -725,14 +800,7 @@ pub(crate) fn emit(
             uncond_jmp(sink, *not_taken);
         }
 
-        &Inst::JmpTableSeq {
-            idx,
-            tmp1,
-            tmp2,
-            ref targets,
-            ref default_target,
-            ..
-        } => {
+        Inst::JmpTableSeq { .. } => {
             // This sequence is *one* instruction in the vcode, and is expanded only here at
             // emission time, because we cannot allow the regalloc to insert spills/reloads in
             // the middle; we depend on hardcoded PC-rel addressing below.
@@ -741,54 +809,8 @@ pub(crate) fn emit(
             // maximum range of 2 GB. If we later consider using shorter-range label references,
             // this will need to be revisited.
 
-            // We generate the following sequence. Note that the only read of %idx is before the
-            // write to %tmp2, so regalloc may use the same register for both; fix x64/inst/mod.rs
-            // if you change this.
-            // lea start_of_jump_table_offset(%rip), %tmp1
-            // movslq [%tmp1, %idx, 4], %tmp2 ;; shift of 2, viz. multiply index by 4
-            // addq %tmp2, %tmp1
-            // j *%tmp1
-            // $start_of_jump_table:
-            // -- jump table entries
-
-            // Load base address of jump table.
-            let start_of_jumptable = sink.get_label();
-            asm::inst::leaq_rm::new(tmp1, Amode::rip_relative(start_of_jumptable))
-                .emit(sink, info, state);
-
-            // Load value out of the jump table. It's a relative offset to the target block, so it
-            // might be negative; use a sign-extension.
-            let inst = Inst::movsx_rm_r(
-                ExtMode::LQ,
-                RegMem::mem(Amode::imm_reg_reg_shift(
-                    0,
-                    Gpr::unwrap_new(tmp1.to_reg()),
-                    Gpr::unwrap_new(idx),
-                    2,
-                )),
-                tmp2,
-            );
-            inst.emit(sink, info, state);
-
-            // Add base of jump table to jump-table-sourced block offset.
-            asm::inst::addq_rm::new(tmp1, tmp2).emit(sink, info, state);
-
-            // Branch to computed address.
-            asm::inst::jmpq_m::new(tmp1.to_reg()).emit(sink, info, state);
-
-            // Emit jump table (table of 32-bit offsets).
-            sink.bind_label(start_of_jumptable, state.ctrl_plane_mut());
-            let jt_off = sink.cur_offset();
-            for &target in targets.iter().chain(core::iter::once(default_target)) {
-                let word_off = sink.cur_offset();
-                // off_into_table is an addend here embedded in the label to be later patched at
-                // the end of codegen. The offset is initially relative to this jump table entry;
-                // with the extra addend, it'll be relative to the jump table's start, after
-                // patching.
-                let off_into_table = word_off - jt_off;
-                sink.use_label_at_offset(word_off, target, LabelUse::PCRel32);
-                sink.put4(off_into_table);
-            }
+            let table = sink.get_label();
+            emit_jump_table_seq(inst, table, false, sink, info, state);
         }
 
         Inst::TrapIf { cc, trap_code } => {

@@ -1414,6 +1414,14 @@ impl MachInst for Inst {
         }
     }
 
+    fn is_uncond_jump(&self) -> bool {
+        matches!(self, Inst::JmpKnown { .. })
+    }
+
+    fn is_jump_table_seq(&self) -> bool {
+        matches!(self, Inst::JmpTableSeq { .. })
+    }
+
     fn is_mem_access(&self) -> bool {
         panic!("TODO FILL ME OUT")
     }
@@ -1673,6 +1681,17 @@ impl MachInstEmit for Inst {
 
     fn emit(&self, sink: &mut MachBuffers<Inst>, info: &Self::Info, state: &mut Self::State) {
         emit::emit(self, sink, info, state);
+    }
+
+    fn emit_jump_table_seq(
+        &self,
+        table: MachLabel,
+        share: bool,
+        sink: &mut MachBuffers<Inst>,
+        info: &Self::Info,
+        state: &mut Self::State,
+    ) -> Option<CodeOffset> {
+        emit::emit_jump_table_seq(self, table, share, sink, info, state)
     }
 
     fn pretty_print_inst(&self, _: &mut Self::State) -> String {
