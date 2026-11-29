@@ -5406,6 +5406,97 @@
 (rule 6 (emit_icmp cond rn @ (value_type (ty_32_or_64 ty)) (u64_from_iconst (imm12_from_u64 c)))
   (CondResult.Cond (cmp_imm (operand_size ty) rn c) (cond_code cond)))
 
+;; greent patch (on unless `GREENT_CRANELIFT_SADD_OVERFLOW=0`): the signed
+;; overflow check of `s = a + b` written as `((a ^ s) & (b ^ s)) < 0` (how
+;; wasm, which has no overflow flag, says it) as `adds` and `b.vs`; the `adds`
+;; also gives `s` when nothing else needs it computed.
+(decl pure sadd_overflow_enabled () bool)
+(extern constructor sadd_overflow_enabled sadd_overflow_enabled)
+(decl sadd_overflow_cond (Type Value Value Value) CondResult)
+(rule (sadd_overflow_cond ty a b s)
+  (let ((producer ProducesFlags (alu_rrr_with_flags_paired ty a b (ALUOp.AddS))))
+    (CondResult.Cond (produces_flags_opportunistic_def producer s) (Cond.Vs))))
+(rule 10 (emit_icmp (IntCC.SignedLessThan)
+                    (band _ (bxor _ a s @ (iadd (ty_32_or_64 ty) a b)) (bxor _ b s))
+                    (u64_from_iconst 0))
+      (if-let true (sadd_overflow_enabled))
+  (sadd_overflow_cond ty a b s))
+(rule 11 (emit_icmp (IntCC.SignedLessThan)
+                    (band _ (bxor _ s @ (iadd (ty_32_or_64 ty) a b) a) (bxor _ s b))
+                    (u64_from_iconst 0))
+      (if-let true (sadd_overflow_enabled))
+  (sadd_overflow_cond ty a b s))
+
+;; greent patch (on unless `GREENT_CRANELIFT_CMN=0`): compare with a small negative
+;; constant as `cmn` with its negation (the same flags) instead of
+;; materializing it.
+(decl pure partial imm12_from_negated (Type u64) Imm12)
+(extern constructor imm12_from_negated imm12_from_negated)
+(decl cmn_imm (OperandSize Reg Imm12) ProducesFlags)
+(rule (cmn_imm size src1 src2)
+      (ProducesFlags.ProducesFlagsSideEffect
+       (MInst.AluRRImm12 (ALUOp.AddS) size (writable_zero_reg)
+        src1 src2)))
+(rule 9 (emit_icmp cond rn @ (value_type (ty_32_or_64 ty)) (u64_from_iconst c))
+      (if-let imm (imm12_from_negated ty c))
+  (CondResult.Cond (cmn_imm (operand_size ty) rn imm) (cond_code cond)))
+
+;; greent patch (on unless `GREENT_CRANELIFT_CMP_CONST=0`): compare with the neighbouring
+;; constant when that one takes fewer instructions to materialize, e.g.
+;; `x >= 0xfffffff7_00000000` (a `mov` and a `movk`) as
+;; `x > 0xfffffff6_ffffffff` (one `movn`). A rule per type: `ty_32_or_64`
+;; would overlap the i128 rule's priority.
+(decl pure partial cheaper_cmp_const (Type u64 bool bool) u64)
+(extern constructor cheaper_cmp_const cheaper_cmp_const)
+(rule 4 (emit_icmp (IntCC.UnsignedGreaterThanOrEqual) a @ (value_type $I32) (u64_from_iconst b))
+      (if-let c (cheaper_cmp_const $I32 b false false))
+  (CondResult.Cond (cmp (operand_size $I32) a (imm $I32 (ImmExtend.Zero) c)) (Cond.Hi)))
+(rule 4 (emit_icmp (IntCC.UnsignedLessThan) a @ (value_type $I32) (u64_from_iconst b))
+      (if-let c (cheaper_cmp_const $I32 b false false))
+  (CondResult.Cond (cmp (operand_size $I32) a (imm $I32 (ImmExtend.Zero) c)) (Cond.Ls)))
+(rule 4 (emit_icmp (IntCC.UnsignedGreaterThan) a @ (value_type $I32) (u64_from_iconst b))
+      (if-let c (cheaper_cmp_const $I32 b false true))
+  (CondResult.Cond (cmp (operand_size $I32) a (imm $I32 (ImmExtend.Zero) c)) (Cond.Hs)))
+(rule 4 (emit_icmp (IntCC.UnsignedLessThanOrEqual) a @ (value_type $I32) (u64_from_iconst b))
+      (if-let c (cheaper_cmp_const $I32 b false true))
+  (CondResult.Cond (cmp (operand_size $I32) a (imm $I32 (ImmExtend.Zero) c)) (Cond.Lo)))
+(rule 4 (emit_icmp (IntCC.SignedGreaterThanOrEqual) a @ (value_type $I32) (u64_from_iconst b))
+      (if-let c (cheaper_cmp_const $I32 b true false))
+  (CondResult.Cond (cmp (operand_size $I32) a (imm $I32 (ImmExtend.Zero) c)) (Cond.Gt)))
+(rule 4 (emit_icmp (IntCC.SignedLessThan) a @ (value_type $I32) (u64_from_iconst b))
+      (if-let c (cheaper_cmp_const $I32 b true false))
+  (CondResult.Cond (cmp (operand_size $I32) a (imm $I32 (ImmExtend.Zero) c)) (Cond.Le)))
+(rule 4 (emit_icmp (IntCC.SignedGreaterThan) a @ (value_type $I32) (u64_from_iconst b))
+      (if-let c (cheaper_cmp_const $I32 b true true))
+  (CondResult.Cond (cmp (operand_size $I32) a (imm $I32 (ImmExtend.Zero) c)) (Cond.Ge)))
+(rule 4 (emit_icmp (IntCC.SignedLessThanOrEqual) a @ (value_type $I32) (u64_from_iconst b))
+      (if-let c (cheaper_cmp_const $I32 b true true))
+  (CondResult.Cond (cmp (operand_size $I32) a (imm $I32 (ImmExtend.Zero) c)) (Cond.Lt)))
+(rule 4 (emit_icmp (IntCC.UnsignedGreaterThanOrEqual) a @ (value_type $I64) (u64_from_iconst b))
+      (if-let c (cheaper_cmp_const $I64 b false false))
+  (CondResult.Cond (cmp (operand_size $I64) a (imm $I64 (ImmExtend.Zero) c)) (Cond.Hi)))
+(rule 4 (emit_icmp (IntCC.UnsignedLessThan) a @ (value_type $I64) (u64_from_iconst b))
+      (if-let c (cheaper_cmp_const $I64 b false false))
+  (CondResult.Cond (cmp (operand_size $I64) a (imm $I64 (ImmExtend.Zero) c)) (Cond.Ls)))
+(rule 4 (emit_icmp (IntCC.UnsignedGreaterThan) a @ (value_type $I64) (u64_from_iconst b))
+      (if-let c (cheaper_cmp_const $I64 b false true))
+  (CondResult.Cond (cmp (operand_size $I64) a (imm $I64 (ImmExtend.Zero) c)) (Cond.Hs)))
+(rule 4 (emit_icmp (IntCC.UnsignedLessThanOrEqual) a @ (value_type $I64) (u64_from_iconst b))
+      (if-let c (cheaper_cmp_const $I64 b false true))
+  (CondResult.Cond (cmp (operand_size $I64) a (imm $I64 (ImmExtend.Zero) c)) (Cond.Lo)))
+(rule 4 (emit_icmp (IntCC.SignedGreaterThanOrEqual) a @ (value_type $I64) (u64_from_iconst b))
+      (if-let c (cheaper_cmp_const $I64 b true false))
+  (CondResult.Cond (cmp (operand_size $I64) a (imm $I64 (ImmExtend.Zero) c)) (Cond.Gt)))
+(rule 4 (emit_icmp (IntCC.SignedLessThan) a @ (value_type $I64) (u64_from_iconst b))
+      (if-let c (cheaper_cmp_const $I64 b true false))
+  (CondResult.Cond (cmp (operand_size $I64) a (imm $I64 (ImmExtend.Zero) c)) (Cond.Le)))
+(rule 4 (emit_icmp (IntCC.SignedGreaterThan) a @ (value_type $I64) (u64_from_iconst b))
+      (if-let c (cheaper_cmp_const $I64 b true true))
+  (CondResult.Cond (cmp (operand_size $I64) a (imm $I64 (ImmExtend.Zero) c)) (Cond.Ge)))
+(rule 4 (emit_icmp (IntCC.SignedLessThanOrEqual) a @ (value_type $I64) (u64_from_iconst b))
+      (if-let c (cheaper_cmp_const $I64 b true true))
+  (CondResult.Cond (cmp (operand_size $I64) a (imm $I64 (ImmExtend.Zero) c)) (Cond.Lt)))
+
 ;; For direct equality comparisons to zero transform the other operand into a
 ;; nonzero comparison and then invert the whole conditional to test for zero.
 (rule 7 (emit_icmp (IntCC.Equal) a (u64_from_iconst 0)) (cond_result_invert (is_nonzero a)))

@@ -345,6 +345,29 @@ impl<'a, 'b, 'c> generated_code::Context for IsleContext<'a, 'b, 'c> {
         is_all_zero.then_some(ty)
     }
 
+    fn high_mask_shift(&mut self, ty: Type, mask: u64, k: u64) -> Option<u64> {
+        if !mask_cmp_enabled() || !ty.is_int() || ty.bits() > 64 {
+            return None;
+        }
+        let bits = ty.bits();
+        let ones = if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
+        let (mask, k) = (mask & ones, k & ones);
+        let s = mask.trailing_zeros();
+        // Only when the shifted constant is small (an immediate on most
+        // targets); a large one can cost more than the mask did.
+        (s > 0
+            && s < bits
+            && mask == (ones << s) & ones
+            && k & ((1u64 << s) - 1) == 0
+            && k >> s < MASK_CMP_MAX_SHIFTED)
+            .then_some(u64::from(s))
+    }
+
+    fn u64_shr_greent(&mut self, ty: Type, k: u64, s: u64) -> u64 {
+        let ones = if ty.bits() >= 64 { u64::MAX } else { (1u64 << ty.bits()) - 1 };
+        (k & ones) >> s
+    }
+
     fn remat(&mut self, value: Value) -> Value {
         trace!("remat: {}", value);
         self.ctx.remat_values.insert(value);
@@ -461,4 +484,18 @@ impl<'a, 'b, 'c> generated_code::Context for IsleContext<'a, 'b, 'c> {
             shift_by: shift_by.try_into().unwrap(),
         }
     }
+}
+
+/// greent patch: the shifted constant must be below this (`imm12` on aarch64).
+const MASK_CMP_MAX_SHIFTED: u64 = 4096;
+
+#[cfg(feature = "std")]
+fn mask_cmp_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GREENT_CRANELIFT_MASK_CMP").is_none_or(|v| v != "0"))
+}
+
+#[cfg(not(feature = "std"))]
+fn mask_cmp_enabled() -> bool {
+    true
 }
