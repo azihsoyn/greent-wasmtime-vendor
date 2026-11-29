@@ -507,9 +507,14 @@ macro_rules! for_each_vm_type {
                 /// `replay_control` it is present even without the `rr` feature.
                 pub recording: u32,
 
-                /// greent patch: puts `thread_globals` on a 16-byte boundary
-                /// (checked in `vmcontext.rs`).
-                pub thread_globals_pad: u64,
+                /// greent patch: the collector's JIT-accessible data for this
+                /// store's GC heap (what `VMContext::gc_heap_data` holds for the
+                /// instance's own store), or null without a GC heap. It also
+                /// puts `thread_globals` on a 16-byte boundary (checked in
+                /// `vmcontext.rs`).
+                #[readonly]
+                #[can_move]
+                pub gc_heap_data: usize,
 
                 /// greent patch: the module's first `NUM_THREAD_GLOBALS`
                 /// mutable globals (`Module::thread_globals`), each laid out
