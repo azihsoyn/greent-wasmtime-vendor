@@ -96,6 +96,9 @@ pub(crate) struct Elaborator<'a> {
     ctrl_plane: &'a mut ControlPlane,
     /// Whether loop-invariant code motion is enabled.
     enable_licm: bool,
+    /// greent patch (off unless `GREENT_CRANELIFT_LICM_MAX_BLOCKS=N`): loops
+    /// with more than N blocks, which nothing is hoisted out of.
+    licm_blocked: Option<SecondaryMap<Loop, bool>>,
 }
 
 /// Sentinel for `Elaborator::loop_stack_index`: this loop is not currently on
@@ -207,7 +210,40 @@ impl<'a> Elaborator<'a> {
             stats,
             ctrl_plane,
             enable_licm,
+            licm_blocked: None,
         }
+        .with_licm_limit()
+    }
+
+    /// greent patch: an invariant hoisted out of a loop is live, and in a
+    /// large loop usually spilled, across the whole loop, and computed and
+    /// stored on every entry even when only a rarely taken path uses it (an
+    /// interpreter loop with a block per opcode).
+    fn with_licm_limit(mut self) -> Self {
+        let limit = licm_max_blocks();
+        if limit == 0 || !self.enable_licm {
+            return self;
+        }
+        let mut counts: SecondaryMap<Loop, u32> = SecondaryMap::with_default(0);
+        for block in self.func.layout.blocks() {
+            let mut lp = self.loop_analysis.innermost_loop(block);
+            while let Some(l) = lp {
+                counts[l] += 1;
+                lp = self.loop_analysis.loop_parent(l);
+            }
+        }
+        let mut blocked = SecondaryMap::with_default(false);
+        let mut any = false;
+        for l in self.loop_analysis.loops() {
+            if counts[l] > limit {
+                blocked[l] = true;
+                any = true;
+            }
+        }
+        if any {
+            self.licm_blocked = Some(blocked);
+        }
+        self
     }
 
     fn start_block(&mut self, idom: Option<Block>, block: Block) {
@@ -664,6 +700,21 @@ impl<'a> Elaborator<'a> {
                         })
                         .max()
                         .unwrap_or(active_loop_depth.saturating_sub(1));
+                    let mut loop_hoist_level = loop_hoist_level;
+                    if let Some(blocked) = &self.licm_blocked {
+                        let contains = |i: usize| {
+                            self.loop_analysis
+                                .is_in_loop(self.cur_block, self.loop_stack[i].lp)
+                        };
+                        if let Some(j) = (loop_hoist_level..active_loop_depth)
+                            .rev()
+                            .find(|&i| blocked[self.loop_stack[i].lp] && contains(i))
+                        {
+                            loop_hoist_level = (j + 1..active_loop_depth)
+                                .find(|&i| contains(i))
+                                .unwrap_or(active_loop_depth);
+                        }
+                    }
                     trace!(
                         " -> loop hoist level: {:?}; cur loop depth: {:?}, loop_stack: {:?}",
                         loop_hoist_level, active_loop_depth, self.loop_stack,
@@ -957,4 +1008,20 @@ impl<'a> Elaborator<'a> {
         self.elaborate_domtree(&self.domtree);
         self.stats.elaborate_func_post_insts += self.func.dfg.num_insts() as u64;
     }
+}
+
+#[cfg(feature = "std")]
+fn licm_max_blocks() -> u32 {
+    static N: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        std::env::var("GREENT_CRANELIFT_LICM_MAX_BLOCKS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    })
+}
+
+#[cfg(not(feature = "std"))]
+fn licm_max_blocks() -> u32 {
+    0
 }
