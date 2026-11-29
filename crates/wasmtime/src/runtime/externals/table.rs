@@ -264,7 +264,7 @@ impl Table {
                     HeapTopType::Extern => {
                         Ref::from(gc_ref.map(|r| Unrooted::<ExternRef>::new(store, r)))
                     }
-                    // The host sees a waitqueue as the i31 key it is.
+                    // The host sees a waitqueue as an `AnyRef`.
                     HeapTopType::Any | HeapTopType::Waitqueue => {
                         Ref::from(gc_ref.map(|r| Unrooted::<AnyRef>::new(store, r)))
                     }

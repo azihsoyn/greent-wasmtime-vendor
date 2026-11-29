@@ -95,6 +95,12 @@ define_tunables! {
         /// no epoch checks.
         pub async_preemption: bool,
 
+        /// greent patch: with `async_preemption`, wasm functions have a
+        /// patchable call (NOPs until `Module::set_gc_safepoints`) where epoch
+        /// checks would be, so that a collection of a shared GC heap can stop
+        /// every thread where its frames have stack maps.
+        pub gc_safepoint_sites: bool,
+
         /// greent patch: wasm functions use the platform's C calling
         /// convention (System V / AAPCS) so that code from an
         /// `ExternalFunctionCompiler` and Cranelift's can call each other.
@@ -323,6 +329,7 @@ impl Tunables {
             debug_symbols: true,
             pinned_store_context: false,
             async_preemption: false,
+            gc_safepoint_sites: false,
             external_wasm_abi: false,
         }
     }

@@ -341,8 +341,14 @@ impl Instance {
         }
         store.bump_resource_counts(module)?;
 
-        // Allocate the GC heap, if necessary.
-        if module.env_module().needs_gc_heap {
+        // Allocate the GC heap, if necessary. greent patch: unless the first
+        // allocation in it does (`Module::gc_heap_allocated_lazily`), so that a
+        // thread that never throws never maps one.
+        if module.env_module().needs_gc_heap
+            && !module
+                .env_module()
+                .gc_heap_allocated_lazily(store.engine().tunables())
+        {
             store.ensure_gc_store(limiter.as_deref_mut()).await?;
         }
 
@@ -397,7 +403,13 @@ impl Instance {
     /// they are now, for other stores to start their per-thread copies from
     /// (`Store::adopt_shared_module`). Take it right after instantiating.
     pub fn thread_template(&self, mut store: impl AsContextMut) -> Result<crate::ThreadTemplate> {
-        let store = store.as_context_mut().0;
+        self.thread_template_opaque(store.as_context_mut().0)
+    }
+
+    pub(crate) fn thread_template_opaque(
+        &self,
+        store: &mut StoreOpaque,
+    ) -> Result<crate::ThreadTemplate> {
         let mut template = self.id.get_mut(store).thread_template()?;
         template.modules = store.shareable_modules();
         Ok(template)

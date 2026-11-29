@@ -36,12 +36,14 @@ pub struct SharedGcHeapInner {
     /// The stores allocating in this heap, whose roots a collection traces.
     pub(crate) stores: Mutex<Vec<crate::vm::SendSyncPtr<crate::store::StoreOpaque>>>,
     /// Runs a collection with every other store's wasm stopped.
-    stop_the_world: Mutex<Option<Arc<StopTheWorld>>>,
+    stop_the_world: Mutex<Option<Arc<dyn crate::StopTheWorld>>>,
     /// Completed collections.
     collections: AtomicU64,
     /// GC objects hold function references as ids in this table, which every
     /// store must resolve the same way.
     pub(crate) func_refs: Arc<Mutex<FuncRefTable>>,
+    /// The keys of the waitqueues in this heap.
+    pub(crate) waitqueues: Arc<super::WaitqueueKeys>,
 }
 
 impl SharedGcHeapInner {
@@ -60,6 +62,7 @@ impl SharedGcHeapInner {
             stop_the_world: Default::default(),
             collections: AtomicU64::new(0),
             func_refs: Default::default(),
+            waitqueues: Default::default(),
         }))
     }
 
@@ -119,13 +122,13 @@ impl SharedGcHeapInner {
         self.collections.load(Ordering::Relaxed)
     }
 
-    /// Set what runs a collection: it must stop every other store's wasm at a
-    /// safepoint, call its argument, and let them go on.
-    pub fn set_stop_the_world(&self, f: Arc<StopTheWorld>) {
+    /// Set what stops every other store's wasm at a safepoint for a
+    /// collection, and lets them go on after it.
+    pub fn set_stop_the_world(&self, f: Arc<dyn crate::StopTheWorld>) {
         *self.stop_the_world.lock() = Some(f);
     }
 
-    pub(crate) fn stop_the_world(&self) -> Option<Arc<StopTheWorld>> {
+    pub(crate) fn stop_the_world(&self) -> Option<Arc<dyn crate::StopTheWorld>> {
         self.stop_the_world.lock().clone()
     }
 
@@ -147,12 +150,6 @@ impl SharedGcHeapInner {
     }
 }
 
-/// The embedder's stop-the-world for a shared heap: given a collection, runs it
-/// while no other store attached to the heap runs wasm, then returns. Every
-/// stopped store must be at a safepoint: outside wasm, or in a call out of wasm
-/// (a host function or libcall, including an epoch callback), never stopped by
-/// a signal in a wasm function body, which has no stack map.
-pub type StopTheWorld = dyn Fn(&mut dyn FnMut()) + Send + Sync;
 
 struct SharedGcHeapView(Arc<SharedGcHeapInner>);
 

@@ -275,7 +275,7 @@ impl From<DynamicContTable> for Table {
 pub(crate) fn wasm_to_table_type(ty: WasmRefType) -> TableElementType {
     match ty.heap_type.top() {
         WasmHeapTopType::Func => TableElementType::Func,
-        // Waitqueues are i31-tagged references.
+        // Waitqueues are objects in the GC heap.
         WasmHeapTopType::Any | WasmHeapTopType::Extern | WasmHeapTopType::Waitqueue => {
             TableElementType::GcRef
         }
@@ -284,7 +284,15 @@ pub(crate) fn wasm_to_table_type(ty: WasmRefType) -> TableElementType {
     }
 }
 
-/// Allocate dynamic table elements of the given length.
+/// greent patch: the most elements a shared table of an engine with
+/// `pinned_store_context` makes room for when it is created, so that growing
+/// it never moves its elements: threads of other stores read them without
+/// the table's owner knowing. The room is zeroed memory from the global
+/// allocator, which the OS maps as it is touched.
+pub(crate) const SHARED_TABLE_ROOM: usize = 1 << 24;
+
+/// Allocate dynamic table elements of the given length (greent patch: with
+/// room for `capacity` of them).
 ///
 /// Relies on the fact that our tables' elements are initialized to `None`,
 /// which is represented by zero, to allocate pre-zeroed memory from the global
@@ -294,7 +302,13 @@ pub(crate) fn wasm_to_table_type(ty: WasmRefType) -> TableElementType {
 ///
 /// Should only ever be called with a `T` that is a table element type and where
 /// `Option<T>`'s `None` variant is represented with zero.
-unsafe fn alloc_dynamic_table_elements<T>(len: usize) -> Result<TryVec<Option<T>>> {
+unsafe fn alloc_dynamic_table_elements<T>(
+    len: usize,
+    capacity: usize,
+) -> Result<TryVec<Option<T>>> {
+    debug_assert!(len <= capacity);
+    let len_wanted = len;
+    let len = capacity;
     debug_assert!(
         unsafe {
             core::mem::MaybeUninit::<Option<T>>::zeroed()
@@ -323,7 +337,7 @@ unsafe fn alloc_dynamic_table_elements<T>(len: usize) -> Result<TryVec<Option<T>
         return Err(OutOfMemory::new(size).into());
     }
 
-    let elems = unsafe { TryVec::<Option<T>>::from_raw_parts(ptr.cast(), len, len) };
+    let elems = unsafe { TryVec::<Option<T>>::from_raw_parts(ptr.cast(), len_wanted, len) };
     debug_assert!(elems.iter().all(|e| e.is_none()));
 
     Ok(elems)
@@ -336,15 +350,27 @@ impl Table {
         tunables: &Tunables,
         limiter: Option<&mut StoreResourceLimiter<'_>>,
     ) -> Result<Self> {
-        let (minimum, maximum) = Self::limit_new(ty, limiter).await?;
+        let (minimum, mut maximum) = Self::limit_new(ty, limiter).await?;
+        // greent patch: a shared table takes its room up front, and that room
+        // is as far as it grows (`SHARED_TABLE_ROOM`).
+        let capacity = if ty.shared
+            && tunables.pinned_store_context
+            && wasm_to_table_type(ty.ref_type) != TableElementType::Cont
+        {
+            let room = maximum.unwrap_or(usize::MAX).min(SHARED_TABLE_ROOM).max(minimum);
+            maximum = Some(room);
+            room
+        } else {
+            minimum
+        };
         match wasm_to_table_type(ty.ref_type) {
             TableElementType::Func => Ok(Self::from(DynamicFuncTable {
-                elements: unsafe { alloc_dynamic_table_elements(minimum)? },
+                elements: unsafe { alloc_dynamic_table_elements(minimum, capacity)? },
                 maximum,
                 lazy_init: tunables.table_lazy_init,
             })),
             TableElementType::GcRef => Ok(Self::from(DynamicGcRefTable {
-                elements: unsafe { alloc_dynamic_table_elements(minimum)? },
+                elements: unsafe { alloc_dynamic_table_elements(minimum, capacity)? },
                 maximum,
             })),
             TableElementType::Cont => {

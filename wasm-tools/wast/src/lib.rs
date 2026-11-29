@@ -571,6 +571,8 @@ pub mod kw {
     custom_keyword!(thread_spawn_ref = "thread.spawn-ref");
     custom_keyword!(thread_spawn_indirect = "thread.spawn-indirect");
     custom_keyword!(thread_available_parallelism = "thread.available_parallelism");
+    // greent patch: the component model's spelling.
+    custom_keyword!(thread_available_parallelism_hyphen = "thread.available-parallelism");
     custom_keyword!(backpressure_inc = "backpressure.inc");
     custom_keyword!(backpressure_dec = "backpressure.dec");
     custom_keyword!(task_return = "task.return");
