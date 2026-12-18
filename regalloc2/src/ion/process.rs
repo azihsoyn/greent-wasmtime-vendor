@@ -348,7 +348,12 @@ impl<'a, F: Function> Env<'a, F> {
                 let (many, boost) = long_boost();
                 let uses: usize =
                     self.ctx.bundles[bundle].ranges.iter().map(|e| self.ctx.ranges[e.index].uses.len()).sum();
-                let boost = if uses >= many { boost } else { 1.0 };
+                let boost = if many < 1_000_000 && slope() > 0.0 {
+                    // max(1, uses / MANY) to the power of SLOPE, at most FACTOR.
+                    let x = uses as f32 / many as f32;
+                    let y = if x <= 1.0 { 1.0 } else if slope() == 1.0 { x } else if slope() == 2.0 { x * x } else { { extern crate std; std::primitive::f32::sqrt(x) } };
+                    y.min(boost)
+                } else if uses >= many { boost } else { 1.0 };
                 let final_weight = ((total.to_f32() * boost) as u32) / self.ctx.bundles[bundle].prio;
                 trace!(
                     " -> dividing by prio {}; final weight {}",
@@ -1606,4 +1611,10 @@ fn long_boost() -> (usize, f32) {
             .and_then(|v| v.split_once(',').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap())))
             .unwrap_or((usize::MAX, 1.0))
     })
+}
+
+fn slope() -> f32 {
+    extern crate std;
+    static N: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("GREENT_CRANELIFT_LONG_SLOPE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0))
 }
