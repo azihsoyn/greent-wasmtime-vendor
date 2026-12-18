@@ -345,7 +345,11 @@ impl<'a, F: Function> Env<'a, F> {
             }
 
             if self.ctx.bundles[bundle].prio > 0 {
-                let final_weight = (total.to_f32() as u32) / self.ctx.bundles[bundle].prio;
+                let (many, boost) = long_boost();
+                let uses: usize =
+                    self.ctx.bundles[bundle].ranges.iter().map(|e| self.ctx.ranges[e.index].uses.len()).sum();
+                let boost = if uses >= many { boost } else { 1.0 };
+                let final_weight = ((total.to_f32() * boost) as u32) / self.ctx.bundles[bundle].prio;
                 trace!(
                     " -> dividing by prio {}; final weight {}",
                     self.ctx.bundles[bundle].prio,
@@ -433,7 +437,7 @@ impl<'a, F: Function> Env<'a, F> {
         // to a "minimal bundles and spill bundle" setup for this
         // bundle. See the doc-comment on
         // `split_into_minimal_bundles()` above for more.
-        if self.ctx.spillsets[spillset].splits >= MAX_SPLITS_PER_SPILLSET {
+        if self.ctx.spillsets[spillset].splits >= max_splits() {
             self.split_into_minimal_bundles(bundle, hint);
             return;
         }
@@ -1581,4 +1585,25 @@ fn minimal_range_for_use(u: &Use) -> CodeRange {
             to: next_early,
         },
     }
+}
+
+/// Experiment: `GREENT_CRANELIFT_SPLITS=N` instead of `MAX_SPLITS_PER_SPILLSET`.
+fn max_splits() -> u8 {
+    extern crate std;
+    static N: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        std::env::var("GREENT_CRANELIFT_SPLITS").ok().and_then(|v| v.parse().ok()).unwrap_or(MAX_SPLITS_PER_SPILLSET)
+    })
+}
+
+/// Experiment: `GREENT_CRANELIFT_LONG=USES,FACTOR` multiplies the weight of a bundle with that many uses.
+fn long_boost() -> (usize, f32) {
+    extern crate std;
+    static N: std::sync::OnceLock<(usize, f32)> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        std::env::var("GREENT_CRANELIFT_LONG")
+            .ok()
+            .and_then(|v| v.split_once(',').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap())))
+            .unwrap_or((usize::MAX, 1.0))
+    })
 }
