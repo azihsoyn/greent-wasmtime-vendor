@@ -949,6 +949,30 @@ impl<I: VCodeInst> VCode<I> {
             }
             assert_eq!(buffer.cur_offset(), new_offset);
 
+            // Experiment (`GREENT_CRANELIFT_SHIFT=N`): move all code by N * 4
+            // bytes, to tell luck with the layout from a real difference.
+            if block.index() == 0 {
+                let end = buffer.cur_offset() + 4 * code_shift();
+                while end > buffer.cur_offset() {
+                    let nop = I::gen_nop((end - buffer.cur_offset()) as usize);
+                    nop.emit(&mut buffer, &self.emit_info, &mut Default::default());
+                }
+            }
+
+            // greent experiment (`GREENT_CRANELIFT_ALIGN_LOOPS=N`): start loops
+            // at a multiple of N bytes.
+            let align = loop_alignment();
+            if align > 1
+                && !self.block_order.is_cold(block)
+                && self.block_preds(block).iter().any(|pred| pred.index() >= block.index())
+            {
+                let aligned = buffer.cur_offset().next_multiple_of(align);
+                while aligned > buffer.cur_offset() {
+                    let nop = I::gen_nop((aligned - buffer.cur_offset()) as usize);
+                    nop.emit(&mut buffer, &self.emit_info, &mut Default::default());
+                }
+            }
+
             // The buffer maintains its deadline invariant per-`MachInst`:
             // after each instruction, ensure that the worst-case end of any
             // island the buffer might emit lies before the soonest deadline,
@@ -2238,4 +2262,24 @@ fn threaded_dispatch_enabled() -> bool {
 #[cfg(not(feature = "std"))]
 fn threaded_dispatch_enabled() -> bool {
     true
+}
+
+/// `GREENT_CRANELIFT_ALIGN_LOOPS`, a power of two of at most 32; 1 if unset.
+fn loop_alignment() -> u32 {
+    static ALIGN: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ALIGN.get_or_init(|| {
+        std::env::var("GREENT_CRANELIFT_ALIGN_LOOPS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|n: &u32| n.is_power_of_two() && *n <= 32)
+            .unwrap_or(1)
+    })
+}
+
+fn code_shift() -> u32 {
+    static SHIFT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *SHIFT.get_or_init(|| {
+        let v = std::env::var("GREENT_CRANELIFT_SHIFT").ok();
+        v.and_then(|v| v.parse().ok()).unwrap_or(0)
+    })
 }
