@@ -466,6 +466,18 @@ impl<'a, 'b, 'c> generated_code::Context for IsleContext<'a, 'b, 'c> {
         remat_cmp_enabled()
     }
 
+    fn remat_iconst(&mut self, k: u64) -> bool {
+        // One movz, or one movn, on aarch64 (32-bit constants included).
+        remat_const_mode() == 0
+            || k < 0x1_0000
+            || !k < 0x1_0000
+            || (k <= 0xffff_ffff && (!k & 0xffff_ffff) < 0x1_0000)
+    }
+
+    fn remat_alu_imm(&mut self) -> bool {
+        remat_const_mode() < 2
+    }
+
     fn div_const_magic_s64(&mut self, d: i64) -> generated_code::DivConstMagicS64 {
         let div_const::MS64 { mul_by, shift_by } = div_const::magic_s64(d);
         generated_code::DivConstMagicS64::S64 {
@@ -484,6 +496,23 @@ fn and_not_enabled() -> bool {
 #[cfg(not(feature = "std"))]
 fn and_not_enabled() -> bool {
     true
+}
+
+/// greent experiment: 0 by default, 1 with `GREENT_CRANELIFT_REMAT_CONST=big`,
+/// 2 with `=all`.
+#[cfg(feature = "std")]
+fn remat_const_mode() -> u8 {
+    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("GREENT_CRANELIFT_REMAT_CONST").as_deref() {
+        Ok("big") => 1,
+        Ok("all") => 2,
+        _ => 0,
+    })
+}
+
+#[cfg(not(feature = "std"))]
+fn remat_const_mode() -> u8 {
+    0
 }
 
 #[cfg(feature = "std")]

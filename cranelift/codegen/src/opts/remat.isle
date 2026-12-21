@@ -2,12 +2,16 @@
 ;; used. This is neutral (add-with-imm) or positive (iconst) for
 ;; register pressure, and these ops are very cheap.
 (rule (simplify x @ (iadd _ (iconst _ _) _))
+      (if-let true (remat_alu_imm))
       (remat x))
 (rule (simplify x @ (iadd _ _ (iconst _ _)))
+      (if-let true (remat_alu_imm))
       (remat x))
 (rule (simplify x @ (isub _ (iconst _ _) _))
+      (if-let true (remat_alu_imm))
       (remat x))
 (rule (simplify x @ (isub _ _ (iconst _ _)))
+      (if-let true (remat_alu_imm))
       (remat x))
 (rule (simplify x @ (band _ (iconst _ _) _))
       (remat x))
@@ -35,8 +39,17 @@
 (extern constructor remat_cmp remat_cmp)
 (rule (simplify x @ (bnot _ _))
       (remat x))
-(rule (simplify x @ (iconst _ _))
+;; greent experiment (`GREENT_CRANELIFT_REMAT_CONST=big`): a constant that
+;; takes more than one instruction to build is computed once, in front of a
+;; loop, and kept in a register. With `=all`, an add or subtract of a constant
+;; is not rematerialized either.
+(rule (simplify x @ (iconst_u _ k))
+      (if-let true (remat_iconst k))
       (remat x))
+(decl pure remat_iconst (u64) bool)
+(extern constructor remat_iconst remat_iconst)
+(decl pure remat_alu_imm () bool)
+(extern constructor remat_alu_imm remat_alu_imm)
 (rule (simplify x @ (f32const _ _))
       (remat x))
 (rule (simplify x @ (f64const _ _))
