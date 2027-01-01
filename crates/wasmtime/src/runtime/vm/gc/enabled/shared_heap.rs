@@ -14,8 +14,13 @@
 //! of the active semi-space. What refers to them from the old part is found
 //! through the card table: compiled code and the host mark the cards they
 //! store references in. Large objects are allocated in the old part.
+//!
+//! A heap for one store (`one_store`) is the same without a stop-the-world.
+//! It may be far larger than the program needs, so it is also collected as a
+//! whole once its old part has grown to several times what was live.
 
 use crate::prelude::*;
+use super::copying::LARGE;
 use crate::LinearMemory;
 use crate::runtime::vm::{FuncRefTable, Mmap, mmap::AlignedLength};
 use crate::sync::Mutex;
@@ -43,9 +48,6 @@ const RETRY: u64 = 1 << 20;
 /// survived. It doubles each time in a row that happens.
 const DIRECT: u64 = 32 << 20;
 
-/// The least size of the old part's two semi-spaces.
-const MIN_OLD: usize = 32 << 20;
-
 /// `GREENT_GC_YOUNG`: how many bytes of the young part to use, whatever
 /// survives. Tests set little, so that there are many collections.
 fn young_fixed() -> Option<u64> {
@@ -56,6 +58,16 @@ fn young_fixed() -> Option<u64> {
     })
 }
 
+/// A heap for one store is collected as a whole when its old part reaches
+/// this, or `FULL_FACTOR` times what the last such collection left.
+const FULL_MIN: u64 = 128 << 20;
+const FULL_FACTOR: u64 = 4;
+
+/// `FULL_MIN`, or less with little of the young part in use (tests).
+fn full_min() -> u64 {
+    young_fixed().map_or(FULL_MIN, |young| (young * 8).min(FULL_MIN))
+}
+
 /// With less free in the old part, every collection is one of the whole heap,
 /// so allocate as much as there is before the next.
 const NEARLY_FULL: u64 = 24 << 20;
@@ -63,8 +75,9 @@ const NEARLY_FULL: u64 = 24 << 20;
 /// Room in the old part that collecting threads may leave unused.
 const SLACK: u64 = 2 << 20;
 
-/// GC heap indices are `u32`s, and index 0 is null.
-const MAX_LEN: u64 = (u32::MAX & !(ALIGN - 1)) as u64;
+/// GC heap indices are `u32`s, and index 0 is null. The end of the heap's last
+/// card is one too.
+const MAX_LEN: u64 = (u32::MAX - (1 << CARD_SHIFT) + 1) as u64;
 
 /// The storage, allocation finger and function-reference table that every
 /// store attached to one shared GC heap uses.
@@ -103,6 +116,12 @@ pub struct SharedGcHeapInner {
     failed: AtomicU64,
     /// Whether the next collection must be one of the whole heap.
     want_full: core::sync::atomic::AtomicBool,
+    /// Whether only one store may use the heap.
+    pub(crate) one_store: bool,
+    /// Collect the whole heap once the old part's finger is past this.
+    full_at: AtomicU64,
+    /// The size of the last large object there was no room for.
+    wanted: AtomicU64,
     /// GC objects hold function references as ids in this table, which every
     /// store must resolve the same way.
     pub(crate) func_refs: Arc<Mutex<FuncRefTable>>,
@@ -111,14 +130,24 @@ pub struct SharedGcHeapInner {
 }
 
 impl SharedGcHeapInner {
+    /// The least size of the old part's two semi-spaces.
+    pub(crate) const MIN_OLD: usize = 32 << 20;
+    /// The most, for a round number of MiB.
+    pub(crate) const MAX_OLD: usize = ((MAX_LEN - YOUNG_MAX as u64) >> 20 << 20) as usize;
+
     /// Map `size` bytes (rounded up to pages, at most 4 GiB) for the heap.
     /// If `generational`, the young part is mapped besides.
-    pub fn new(size: usize, dense: bool, generational: bool) -> Result<Arc<Self>> {
+    pub fn new(
+        size: usize,
+        dense: bool,
+        generational: bool,
+        one_store: bool,
+    ) -> Result<Arc<Self>> {
         let (nursery, start, size) = if generational {
             // A 32-bit host has no room for the tables.
             let table = usize::try_from(CARD_TABLE_SIZE)?;
             ensure!(
-                size >= MIN_OLD && size as u64 + u64::from(YOUNG_MAX) <= MAX_LEN,
+                size >= Self::MIN_OLD && size as u64 + u64::from(YOUNG_MAX) <= MAX_LEN,
                 "a generational GC heap of {size} bytes"
             );
             (YOUNG_MAX, table * 5, size + YOUNG_MAX as usize)
@@ -147,6 +176,9 @@ impl SharedGcHeapInner {
             failed: Default::default(),
             direct_end: Default::default(),
             want_full: Default::default(),
+            one_store,
+            full_at: AtomicU64::new(if one_store { nursery + full_min() } else { u64::MAX }),
+            wanted: Default::default(),
             stores: Default::default(),
             stop_the_world: Default::default(),
             collections: AtomicU64::new(0),
@@ -225,8 +257,10 @@ impl SharedGcHeapInner {
         // A collection of the young part may need this much of the old one.
         let end = self.end.load(Ordering::Relaxed);
         let end = end.saturating_sub(self.young_end.load(Ordering::Relaxed) + SLACK);
+        let end = end.min(self.full_at.load(Ordering::Relaxed));
         let at = Self::take(&self.next, end, size, size.into());
         if at.is_none() {
+            self.wanted.store(size.into(), Ordering::Relaxed);
             self.want_full.store(true, Ordering::Relaxed);
         }
         let at = at?.start;
@@ -241,6 +275,7 @@ impl SharedGcHeapInner {
         let free = self.end.load(Ordering::Relaxed) - next;
         let full = self.want_full.swap(false, Ordering::Relaxed)
             || self.nursery == 0
+            || next >= self.full_at.load(Ordering::Relaxed)
             || free < 2 * (self.young_end.load(Ordering::Relaxed) + SLACK);
         (!full).then(|| u32::try_from(next).unwrap())
     }
@@ -249,6 +284,15 @@ impl SharedGcHeapInner {
     /// young part, `survived` bytes of that went to the old one.
     pub(crate) fn reset_nursery(&self, survived: Option<u32>, stores: usize) {
         let used = self.young_next.load(Ordering::Relaxed);
+        if self.one_store && survived.is_none() {
+            let next = self.next.load(Ordering::Relaxed);
+            let start = u64::from(self.spaces().0.start);
+            let full = full_min().max((next - start) * FULL_FACTOR);
+            // The allocation that asked for this collection must fit now.
+            let wanted = self.wanted.swap(0, Ordering::Relaxed);
+            self.full_at
+                .store((start + full).max(next + wanted), Ordering::Relaxed);
+        }
         let mut limit = self.young_limit.load(Ordering::Relaxed);
         let was_direct = self.direct.load(Ordering::Relaxed);
         let mut direct = false;
@@ -263,6 +307,9 @@ impl SharedGcHeapInner {
                 let next = self.next.load(Ordering::Relaxed);
                 let end = next + (young_fixed().unwrap_or(DIRECT) << failed);
                 let end = end.min(self.end.load(Ordering::Relaxed));
+                // Past `full_at` only far enough to find that out.
+                let full_at = self.full_at.load(Ordering::Relaxed);
+                let end = end.min(full_at.max(next + u64::from(LARGE) + u64::from(CHUNK)));
                 self.direct_end.store(end, Ordering::Relaxed);
             }
             Some(survived) => {

@@ -44,6 +44,9 @@ pub(crate) struct StoreGcData {
     /// refinement of `VMGcRef`, but rooting APIs right now make it difficult to
     /// work with that directly so this is stored as `VMGcRef` instead.
     pending_exception: Option<VMGcRef>,
+    /// greent patch: `Store::max_own_gc_heap_size`.
+    #[cfg(feature = "gc-copying")]
+    max_own_heap: Option<usize>,
 }
 
 /// greent patch: the embedder's stop-the-world for a [`SharedGcHeap`]. A store
@@ -96,7 +99,18 @@ impl SharedGcHeap {
                 size,
                 engine.dense_memories(),
                 engine.tunables().generational_gc,
+                false,
             )?,
+        })
+    }
+
+    /// A generational heap for one store only, which collects it without a
+    /// [`StopTheWorld`]. `size` may be far more than it needs: the heap is
+    /// also collected once it has grown to several times what was live.
+    fn for_one_store(engine: &Engine, size: usize) -> Result<Self> {
+        Ok(Self {
+            engine: engine.clone(),
+            inner: vm::SharedGcHeapInner::new(size, engine.dense_memories(), true, true)?,
         })
     }
 
@@ -126,6 +140,14 @@ impl<T> Store<T> {
     #[cfg(feature = "gc-copying")]
     pub fn set_shared_gc_heap(&mut self, heap: &SharedGcHeap) -> Result<()> {
         self.inner.set_shared_gc_heap(heap)
+    }
+
+    /// greent patch: with `Config::generational_gc`, a store that was not given
+    /// a [`SharedGcHeap`] makes a generational heap of its own, which takes
+    /// about `bytes` at most, but at least some 40 MiB.
+    #[cfg(feature = "gc-copying")]
+    pub fn max_own_gc_heap_size(&mut self, bytes: usize) {
+        self.inner.gc_data.max_own_heap = Some(bytes);
     }
 
     /// Perform garbage collection.
@@ -805,6 +827,11 @@ impl StoreOpaque {
         else {
             return Ok(Ok(()));
         };
+        if shared.one_store {
+            let requester = SendSyncPtr::new(NonNull::from(&mut *self));
+            // SAFETY: no other store uses the heap, and this one is in this call.
+            return unsafe { Self::collect_shared(&shared, requester) };
+        }
         let Some(stop_the_world) = shared.stop_the_world() else {
             log::trace!("not collecting a shared GC heap without a stop-the-world");
             return Ok(Ok(()));
@@ -1357,11 +1384,17 @@ impl StoreOpaque {
             .gc_runtime()
             .context("no GC runtime: GC disabled at compile time or configuration time")?;
 
-        // greent patch: compiled code marks cards, which only a shared heap has.
-        ensure!(
-            !engine.tunables().generational_gc,
-            "generational_gc needs a shared GC heap in every store"
-        );
+        // greent patch: compiled code marks cards, which only the heap kind
+        // that stores can share has.
+        #[cfg(feature = "gc-copying")]
+        if engine.tunables().generational_gc {
+            let engine = engine.clone();
+            // The young part takes up to a sixth of the old one's size besides.
+            let size = self.gc_data.max_own_heap.map_or(usize::MAX, |max| max / 7 * 6);
+            let size = size.clamp(vm::SharedGcHeapInner::MIN_OLD, vm::SharedGcHeapInner::MAX_OLD);
+            self.set_shared_gc_heap(&SharedGcHeap::for_one_store(&engine, size)?)?;
+            return Ok(self.gc_store.as_deref_mut().unwrap());
+        }
 
         // First, allocate the memory that will be our GC heap's storage.
         let mut request = InstanceAllocationRequest {
